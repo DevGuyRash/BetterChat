@@ -1,15 +1,23 @@
--- Highlights chat lines that mention the player: an accent-coloured "@"
--- before the line, so a mention stands out while scrolling back. The match
--- itself is the engine's (BetterChat.mentionsPlayer: literal, whole-word).
+-- Highlights chat lines that mention the player: a coloured "@" before the
+-- line, so a mention stands out while scrolling back. The match itself is the
+-- engine's (BetterChat.mentionsPlayer: literal, case-insensitive, whole-word).
 --
--- Vanilla registers ISChat.addLineInChat with OnAddMessage by function
--- identity inside ISChat.createChat, so the decorator replaces the global
--- before the chat exists and swaps the registration when it already does.
+-- No vanilla function is replaced. Event listeners run in the order they were
+-- added, and install() runs after ISChat.createChat registered vanilla's
+-- addLineInChat, so this listener sees each line right after vanilla appended
+-- it. That keeps working alongside other mods that wrap addLineInChat.
 local Theme = require("BetterChat/UI/Theme")
 
 local Mentions = {}
 
-local vanillaAdd = nil
+local installed = false
+-- Messages marked as mentions, so a vanilla rebuild of the lines (timestamp,
+-- tag or font toggles) can mark them again. Weak keys: nothing is retained.
+local marked = setmetatable({}, { __mode = "k" })
+
+local function marker()
+	return Theme.rgbTag(Theme.get().warn) .. "@ "
+end
 
 local function rebuild(chatText)
 	local text = ""
@@ -25,30 +33,34 @@ local function rebuild(chatText)
 	chatText:paginate()
 end
 
-local function decorate(message, tabID)
-	vanillaAdd(message, tabID)
-	local chat = ISChat.instance
+local function mentionsMe(message)
 	local player = getPlayer()
-	if not chat or not player or not message or not BetterChat.mentionsPlayer then
-		return
+	if not player or not message or not BetterChat.mentionsPlayer then
+		return false
 	end
 	local author = message:getAuthor()
 	if author == nil or author == player:getUsername() or message:isServerAlert() then
-		return
+		return false
 	end
-	if not BetterChat.mentionsPlayer(message:getText(), player:getUsername(), player:getFullName()) then
+	return BetterChat.mentionsPlayer(message:getText(), player:getUsername(), player:getFullName())
+end
+
+local function onMessage(message, tabID)
+	local chat = ISChat.instance
+	if not chat or not mentionsMe(message) then
 		return
 	end
 	for _, tab in ipairs(chat.tabs or {}) do
-		-- Only when vanilla actually added this message (a muted author is
-		-- skipped by vanilla, and then there is nothing to mark).
+		-- Only when vanilla actually added this message (it skips muted
+		-- authors, and then there is nothing to mark).
 		if tab.tabID == tabID and tab.chatMessages[#tab.chatMessages] == message then
 			local lines = tab.chatTextLines
 			local last = lines[#lines]
 			if last then
 				local vscroll = tab.vscroll
 				local atBottom = tab:getScrollHeight() <= tab:getHeight() or (vscroll and vscroll.pos == 1)
-				lines[#lines] = Theme.rgbTag(Theme.get().accent) .. "@ " .. last
+				lines[#lines] = marker() .. last
+				marked[message] = true
 				rebuild(tab)
 				if atBottom then
 					tab:setYScroll(-10000)
@@ -59,15 +71,37 @@ local function decorate(message, tabID)
 	end
 end
 
+-- Vanilla's rebuild writes one line per retained message, in order; mark the
+-- ones that were mentions again. This runs only when the player toggles a
+-- chat display option.
+local function remark(chat)
+	for _, tab in ipairs(chat.tabs or {}) do
+		local any = false
+		local lines, messages = tab.chatTextLines, tab.chatMessages
+		if #lines == #messages then
+			for i = 1, #messages do
+				if marked[messages[i]] then
+					lines[i] = marker() .. lines[i]
+					any = true
+				end
+			end
+		end
+		if any then
+			rebuild(tab)
+		end
+	end
+end
+
 function Mentions.install()
-	if vanillaAdd then
+	if installed then
 		return
 	end
-	vanillaAdd = ISChat.addLineInChat
-	ISChat.addLineInChat = decorate
-	if ISChat.instance then
-		Events.OnAddMessage.Remove(vanillaAdd)
-		Events.OnAddMessage.Add(decorate)
+	installed = true
+	Events.OnAddMessage.Add(onMessage)
+	local updatePrefixes = ISChat.updateChatPrefixSettings
+	ISChat.updateChatPrefixSettings = function(self, ...)
+		updatePrefixes(self, ...)
+		remark(self)
 	end
 end
 
