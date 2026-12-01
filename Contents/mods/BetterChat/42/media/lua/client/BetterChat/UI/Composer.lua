@@ -19,7 +19,7 @@ local GAP = 3
 -- Placeholder text that says where the message will go.
 local PLACEHOLDERS = {
 	say = "Say something nearby",
-	shout = "Shout, heard far away",
+	yell = "Shout, heard far away",
 	whisper = "Whisper",
 	faction = "Message your faction",
 	safehouse = "Message your safehouse",
@@ -28,6 +28,15 @@ local PLACEHOLDERS = {
 }
 
 local state = nil
+local listening = false
+
+-- Vanilla's unfocus makes the message entry non-editable, so every path that
+-- puts the keyboard into the composer goes through the chat's own focus first.
+local function ensureChatFocus()
+	if not ISChat.focused and ISChat.instance then
+		ISChat.instance:focus()
+	end
+end
 
 local function setIfChanged(el, x, w)
 	if el:getX() ~= x then
@@ -193,6 +202,7 @@ end
 -- none, otherwise the message.
 function Composer.focusNext()
 	local s = state
+	ensureChatFocus()
 	if wantsRecipient() and not Port.composition().recipient then
 		s.recipient:focus()
 	else
@@ -224,11 +234,15 @@ function Composer.attach(chat, mode)
 
 	local recipient = RecipientField:new(0, entry:getY(), h, {
 		onSubmit = function()
+			ensureChatFocus()
 			chat.textEntry:focus()
 		end,
+		onActivate = ensureChatFocus,
 		onKey = function(key)
 			if key == Keyboard.KEY_ESCAPE then
 				if not routeKey("escape") then
+					-- The chat's unfocus only releases its own entry; release ours.
+					state.recipient:unfocus()
 					ISChat.instance:unfocus()
 				end
 			end
@@ -258,11 +272,14 @@ function Composer.attach(chat, mode)
 		Composer.renderStatus()
 	end
 
-	Port.onChange(function(what)
-		if what == "composition" or what == "stream" then
-			recipient:syncFromComposition()
-		end
-	end)
+	if not listening then
+		listening = true
+		Port.onChange(function(what)
+			if state and (what == "composition" or what == "stream") then
+				state.recipient:syncFromComposition()
+			end
+		end)
+	end
 	entry:bringToTop()
 	Composer.reflow()
 end

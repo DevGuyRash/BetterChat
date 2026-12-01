@@ -43,6 +43,9 @@ function RecipientField:createChildren()
 			return
 		end
 		Port.resetCompletion()
+		-- What the player typed is the completion prefix until they type
+		-- again; names Tab inserts never become the new prefix.
+		field.fragment = field.entry:getInternalText() or ""
 		field:updateGhost()
 		field:commitText()
 	end
@@ -132,6 +135,7 @@ function RecipientField:acceptGhost()
 end
 
 function RecipientField:setName(name)
+	self.fragment = nil
 	self.settingText = true
 	self.entry:setText(name or "")
 	self.settingText = false
@@ -140,8 +144,8 @@ function RecipientField:setName(name)
 end
 
 function RecipientField:cycle(backwards)
-	local typed = self.entry:getInternalText() or ""
-	local pick = Port.complete(typed, backwards and -1 or 1)
+	local prefix = self.fragment or self.entry:getInternalText() or ""
+	local pick = Port.complete(prefix, backwards and -1 or 1)
 	if pick then
 		-- Keep the completion session alive: our own setText must not look
 		-- like typing, or the next Tab would start a new session.
@@ -154,7 +158,16 @@ function RecipientField:cycle(backwards)
 end
 
 function RecipientField:focus()
+	if self.hooks.onActivate then
+		self.hooks.onActivate()
+	end
 	self.entry:focus()
+end
+
+function RecipientField:unfocus()
+	if self.entry and self.entry:isFocused() then
+		self.entry:unfocus()
+	end
 end
 
 function RecipientField:isFocused()
@@ -170,6 +183,10 @@ function RecipientField:openPicker()
 		end
 	end, function()
 		field.pickerClosedAt = getTimestampMs()
+		-- Give the keyboard back to the name box rather than the game.
+		if ISChat.focused then
+			field:focus()
+		end
 	end)
 end
 
@@ -186,12 +203,15 @@ function RecipientField:onMouseDown(x, _y)
 		end
 		return true
 	end
-	self.entry:focus()
+	self:focus()
 	return true
 end
 
 function RecipientField:prerender()
 	local t = Theme.get()
+	if self.entry.font ~= t.font then
+		self.entry:setFont(t.font)
+	end
 	local accent = Theme.stream("whisper")
 	local focused = self:isFocused()
 	Draw.fill(self, 0, 0, self.width, self.height, t.input)
@@ -224,7 +244,7 @@ function RecipientField:prerender()
 	Draw.fill(self, bx, 3, 1, self.height - 6, t.inputBorder)
 	Draw.caret(self, bx + math.floor(BUTTON_W / 2), math.floor(self.height / 2) - 1, 3, t.dim, self:isPickerOpen())
 	-- Entry text colour follows the whisper accent so the name reads as a name.
-	self.entry:setTextRGBA(accent.r, accent.g, accent.b, 1)
+	self.entry:setTextRGBA(accent.r, accent.g, accent.b, self.bcAlpha or 1)
 end
 
 -- Problem (if any) with the current name, for the composer's status line.

@@ -131,7 +131,14 @@ function RecipientPicker.open(anchor, initialQuery, onPick, onClose)
 		onPick = function(row)
 			onPick(row.username)
 		end,
-		onClose = onClose,
+		onClose = function()
+			if search:isFocused() then
+				search:unfocus()
+			end
+			if onClose then
+				onClose()
+			end
+		end,
 	})
 	popup:initialise()
 	popup:instantiate()
@@ -168,6 +175,7 @@ function RecipientPicker.open(anchor, initialQuery, onPick, onClose)
 	end
 	search.onOtherKey = function(_, key)
 		if key == Keyboard.KEY_ESCAPE then
+			search:unfocus()
 			popup:close()
 		end
 	end
