@@ -9,7 +9,8 @@ local authorOrder = {}
 local observationId = 0
 local confirmedTypes = { say = "say", shout = "shout", general = "general" }
 local sequence, cycle, cursor = 0, {}, 0
-local defaults = {}
+local mentionWords = {}
+local streams = {}
 
 function B.composition()
 	return { stream = draft.stream, recipient = draft.recipient, message = draft.message }
@@ -29,7 +30,7 @@ function B.subscribe(fn)
 	end
 end
 
-function B.setComposition(d)
+local function setDraft(d)
 	assert(
 		type(d.stream) == "string" and type(d.recipient) == "string" and type(d.message) == "string",
 		"invalid composition"
@@ -41,6 +42,16 @@ function B.setComposition(d)
 	for fn in pairs(listeners) do
 		fn(B.composition())
 	end
+end
+
+function B.setComposition(d)
+	for _, stream in ipairs(streams) do
+		if stream.name == d.stream then
+			setDraft(d)
+			return true
+		end
+	end
+	return false, "unknown-stream"
 end
 
 function B.snapshot(source, names)
@@ -60,20 +71,49 @@ function B.resetSession()
 	sources = { nearby = {}, scoreboard = {}, author = {} }
 	histories, observed, authorOrder = {}, {}, {}
 	B.resetCycle()
-	B.setComposition({ stream = "say", recipient = "", message = "" })
+	setDraft({ stream = "say", recipient = "", message = "" })
 end
 
-function B.cycle(prefix)
-	prefix = prefix or ""
+local function matches(prefix)
 	if prefix ~= cycle.prefix or #cycle.rows == 0 then
-		cycle = { prefix = prefix, rows = B.roster(prefix) }
+		local partners, attemptedAt = {}, {}
+		for i, attempt in ipairs(histories.whisper or {}) do
+			if attempt.outcome == "handed-to-game" then
+				partners[attempt.recipient] = i
+				attemptedAt[attempt.recipient] = attempt.at
+			end
+		end
+		B.refreshRoster()
+		local completionSources =
+			{ nearby = sources.nearby, scoreboard = sources.scoreboard, author = sources.author, partner = attemptedAt }
+		cycle = { prefix = prefix, rows = BetterChatRoster.search(completionSources, prefix, "recent", partners) }
 		cursor = 0
 	end
-	if #cycle.rows == 0 then
+	return cycle.rows
+end
+
+function B.candidates(prefix)
+	local names = {}
+	for i, row in ipairs(matches(prefix or "")) do
+		names[i] = row.name
+	end
+	return names
+end
+
+function B.cycle(prefix, step)
+	local rows = matches(prefix or "")
+	if #rows == 0 then
 		return nil
 	end
-	cursor = cursor % #cycle.rows + 1
-	return cycle.rows[cursor].name
+	local index = cursor
+	if step == -1 and index == 0 then
+		index = 1
+	end
+	index = (index - 1 + #rows + (step == -1 and -1 or 1)) % #rows + 1
+	if step ~= 0 then
+		cursor = index
+	end
+	return rows[index].name
 end
 
 local function append(list, item, cap)
@@ -83,7 +123,45 @@ local function append(list, item, cap)
 	list[#list + 1] = item
 end
 
-function B.observe(record)
+function B.setMentionWords(words)
+	mentionWords = {}
+	for i = 1, math.min(#words, 32) do
+		local word = words[i]
+		if type(word) == "string" and #word > 0 and #word <= 128 then
+			mentionWords[#mentionWords + 1] = word:lower()
+		end
+	end
+end
+
+local function mentions(text, term)
+	if not term or term == "" then
+		return false
+	end
+	local start = 1
+	while true do
+		local first, last = text:find(term, start, true)
+		if not first then
+			return false
+		end
+		if
+			(first == 1 or not text:sub(first - 1, first - 1):match("[%w_]"))
+			and not text:sub(last + 1, last + 1):match("[%w_]")
+		then
+			return true
+		end
+		start = first + 1
+	end
+end
+
+function B.observe(record, username, character)
+	local text = (record.message or ""):lower()
+	record.mention = mentions(text, username and username:lower()) or mentions(text, character and character:lower())
+	for _, term in ipairs(mentionWords) do
+		if record.mention then
+			break
+		end
+		record.mention = mentions(text, term)
+	end
 	observationId = observationId + 1
 	record.id = observationId
 	record.classification = confirmedTypes[record.rawType] or "unknown"
@@ -124,69 +202,37 @@ function B.history(stream)
 	return records(histories[stream])
 end
 
-function B.canSend()
-	local wire, reason = C.payload(draft, B.policy(draft.stream))
-	return wire ~= nil, reason
-end
+function B.bindSend(chatStreams, policyFor, dispatch, now)
+	assert(not B.send, "send gate already installed")
+	streams = chatStreams
+	function B.canSend()
+		local wire, reason = C.payload(draft, policyFor(draft.stream))
+		return wire ~= nil, reason
+	end
 
-function B.send()
-	local d = B.composition()
-	local policy = B.policy(d.stream)
-	local wire, reason = C.payload(d, policy)
-	if not wire then
-		return false, reason
-	end
-	sequence = sequence + 1
-	local id = sequence
-	local ok, result = pcall(B.dispatch, d.stream, wire, policy)
-	d.id = id
-	d.outcome = ok and "handed-to-game" or "outcome-unknown"
-	if ok and d.stream == "whisper" and result ~= d.recipient then
-		d.outcome = "parser-rejected"
-	end
-	histories[d.stream] = histories[d.stream] or {}
-	append(histories[d.stream], d, 50)
-	if d.outcome == "handed-to-game" then
-		B.setComposition({ stream = d.stream, recipient = d.recipient, message = "" })
-		return true, d.outcome, id
-	end
-	return false, d.outcome, id
-end
-
-function B.registerSetting(key, default)
-	assert(type(key) == "string" and #key <= 64 and #key > 0, "invalid setting key")
-	assert(
-		type(default) == "boolean" or type(default) == "number" or type(default) == "string",
-		"invalid setting default"
-	)
-	if defaults[key] == nil then
-		local count = 0
-		for _ in pairs(defaults) do
-			count = count + 1
+	function B.send()
+		local d = B.composition()
+		local policy = policyFor(d.stream)
+		local wire, reason = C.payload(d, policy)
+		if not wire then
+			return false, reason
 		end
-		assert(count < 128, "setting limit")
+		d.at = now()
+		local ok, result = pcall(dispatch, d.stream, wire, policy)
+		d.outcome = ok and "handed-to-game" or "outcome-unknown"
+		if ok and d.stream == "whisper" and result ~= d.recipient then
+			d.outcome = "parser-rejected"
+		end
+		sequence = sequence + 1
+		local id = sequence
+		d.id = id
+		histories[d.stream] = histories[d.stream] or {}
+		append(histories[d.stream], d, 50)
+		if d.outcome == "handed-to-game" then
+			B.setComposition({ stream = d.stream, recipient = d.recipient, message = "" })
+			return true, d.outcome, id
+		end
+		return false, d.outcome, id
 	end
-	defaults[key] = default
-end
-
-function B.setting(key)
-	local data = B.settingsData()
-	local value = data and data[key]
-	if type(value) == type(defaults[key]) then
-		return value
-	end
-	return defaults[key]
-end
-
-function B.setSetting(key, value)
-	if defaults[key] == nil or type(value) ~= type(defaults[key]) or (type(value) == "string" and #value > 1024) then
-		return false
-	end
-	local data = B.settingsData()
-	if not data then
-		return false
-	end
-	data[key] = value
-	return true
 end
 return B

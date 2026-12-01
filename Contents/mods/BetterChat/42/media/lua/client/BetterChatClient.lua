@@ -6,6 +6,8 @@ if B.installed then
 end
 B.installed = true
 local chat, syncing, line, pendingPrefix
+local localCommand
+local mode = "classic"
 local connected = true
 local lastNear, lastBoard = -60000, -60000
 local streams = ISChat.allChatStreams
@@ -19,18 +21,6 @@ local sends = {
 	admin = processAdminChatMessage,
 }
 
-function B.settingsData()
-	local p = getPlayer()
-	if not p then
-		return nil
-	end
-	local data = p:getModData()
-	if type(data.BetterChatSettings) ~= "table" then
-		data.BetterChatSettings = {}
-	end
-	return data.BetterChatSettings
-end
-
 local function unavailable(s)
 	local p = getPlayer()
 	if not connected or not isClient() or not chat or not p or p:isDead() then
@@ -39,11 +29,11 @@ local function unavailable(s)
 	if not s or not sends[s.name] then
 		return "unknown-stream"
 	end
+	if not chat.chatText or chat.currentTabID ~= s.tabID then
+		return "wrong-tab"
+	end
 	if not checkPlayerCanUseChat(s.command) then
 		return "stream-unavailable"
-	end
-	if not chat.chatText or chat.chatText.tabID + 1 ~= s.tabID then
-		return "wrong-tab"
 	end
 end
 
@@ -56,7 +46,7 @@ function B.streams()
 	return rows
 end
 
-function B.policy(stream)
+local function policyFor(stream)
 	local selected
 	for _, s in ipairs(streams) do
 		if s.name == stream then
@@ -77,12 +67,14 @@ function B.policy(stream)
 	}
 end
 
-function B.dispatch(stream, wire, policy)
+local function dispatch(stream, wire, policy)
 	if policy.cooldown then
 		chat.timerMessageSlowMode = getTimestampMs() + policy.cooldown
 	end
 	return sends[stream](wire)
 end
+
+B.bindSend(streams, policyFor, dispatch, getTimestampMs)
 
 function B.refreshRoster()
 	if not connected or not isClient() or not getPlayer() then
@@ -121,6 +113,7 @@ Events.OnAddMessage.Add(function(m, tab)
 		return
 	end
 	local channel = m:getChat()
+	local player = getPlayer()
 	B.observe({
 		author = m:getAuthor(),
 		message = m:getText(),
@@ -131,7 +124,7 @@ Events.OnAddMessage.Add(function(m, tab)
 		serverAuthor = m:isServerAuthor(),
 		serverAlert = m:isServerAlert(),
 		fromDiscord = m:isFromDiscord(),
-	})
+	}, player and player:getUsername(), player and player:getFullName())
 end)
 
 local function write(text, caret)
@@ -145,17 +138,38 @@ local function write(text, caret)
 end
 
 local function fallback()
-	local s = chat.chatText and ISChat.defaultTabStream[chat.chatText.tabID + 1]
+	local s = chat and chat.chatText and ISChat.defaultTabStream[chat.chatText.tabID + 1]
 	return s and s.name or "unknown"
 end
 
-local function read()
+local function render(d)
+	return mode == "segmented" and d.message or C.render(d, streams)
+end
+
+local function read(typing)
 	if syncing or not ISChat.focused then
 		return
 	end
 	local text = chat.textEntry:getInternalText()
 	if text == line then
 		return
+	end
+	if mode == "segmented" then
+		line = text
+		local d = B.composition()
+		if typing and d.stream ~= "whisper" and d.message == "/w" and text == "/w " then
+			d.stream, d.message = "whisper", ""
+		else
+			d.message = text
+		end
+		B.setComposition(d)
+		return
+	end
+	local prefix, rest = text:match("^(/[^ ]+ )(.*)$")
+	local newCommand = prefix and rest:match("^%s*(/.*)$")
+	if newCommand and line and line:sub(1, #prefix) == prefix and not line:sub(#prefix + 1):find("%S") then
+		write(newCommand)
+		text = newCommand
 	end
 	local implicit = fallback()
 	if line and line ~= "" and line:sub(1, 1) ~= "/" then
@@ -165,47 +179,84 @@ local function read()
 	B.resetCycle()
 	pendingPrefix = nil
 	local parsed = C.parse(text, streams, implicit)
+	localCommand = parsed.stream == "command"
+	if localCommand then
+		parsed = { stream = B.composition().stream, recipient = "", message = "" }
+	elseif parsed.stream == "whisper" and not parsed.editing then
+		local raw = text:match("^/[^ ]+ (.*)$")
+		if raw and raw:sub(1, 1) ~= '"' then
+			C.resolveUnquoted(parsed, raw, B.roster(parsed.recipient))
+		end
+	end
 	syncing = true
 	B.setComposition(parsed)
 	syncing = false
 	if parsed.stream == "whisper" and not parsed.editing and parsed.recipient ~= "" then
-		local prefix, raw = text:match("^(/[^ ]+ )(.*)$")
-		if prefix and raw:sub(1, 1) ~= '"' and not parsed.recipient:find('"', 1, true) then
+		local command, raw = text:match("^(/[^ ]+ )(.*)$")
+		if command and raw:sub(1, 1) ~= '"' and not parsed.recipient:find('"', 1, true) then
 			local caret = chat.textEntry:getCursorPos()
-			write(prefix .. C.quote(parsed.recipient) .. " " .. parsed.message, caret + 2)
+			write(command .. C.quote(parsed.recipient) .. " " .. parsed.message, caret + 2)
 		end
 	end
 end
 
 B.subscribe(function(d)
 	if not syncing then
+		localCommand = false
 		pendingPrefix = nil
-		write(C.render(d, streams))
+		write(render(d))
 	end
 end)
 
+function B.setInputMode(nextMode)
+	if nextMode ~= "classic" and nextMode ~= "segmented" then
+		return false
+	end
+	if mode ~= nextMode then
+		if chat then
+			read()
+		end
+		if localCommand then
+			return false
+		end
+		mode = nextMode
+		pendingPrefix = nil
+		B.resetCycle()
+		write(render(B.composition()))
+	end
+	return true
+end
+
 local function switch()
-	if not chat or not ISChat.focused then
+	if not ISChat.focused then
 		return
 	end
 	read()
+	if localCommand then
+		return
+	end
 	local d = B.composition()
-	local parsed = C.parse(line or "", streams, fallback())
-	local fragment = parsed.editing and parsed.recipient or nil
-	if d.stream == "whisper" and not fragment and not pendingPrefix then
+	local fragment = pendingPrefix
+	if mode == "classic" and d.stream == "whisper" and not fragment then
+		local parsed = C.parse(line or "", streams, fallback())
+		fragment = parsed.editing and parsed.recipient
+		if d.message == "" and d.recipient ~= "" and not fragment and line ~= C.render(d, streams) then
+			fragment = d.recipient
+		end
+	end
+	if mode == "classic" and d.stream == "whisper" and not fragment then
 		local left = (line or ""):sub(1, chat.textEntry:getCursorPos())
 		local partial = C.parse(left, streams, fallback())
 		if partial.stream == "whisper" and partial.editing then
 			fragment = partial.recipient
 		end
 	end
-	if d.stream == "whisper" and (pendingPrefix or (fragment and fragment ~= "")) then
-		local prefix = pendingPrefix or fragment
-		local name = B.cycle(prefix)
+	if mode == "classic" and d.stream == "whisper" and fragment and fragment ~= "" then
+		local name = B.cycle(fragment)
 		if name then
 			B.setComposition({ stream = "whisper", recipient = name, message = d.message })
-			write(C.render(B.composition(), streams))
-			pendingPrefix = prefix
+			write(render(B.composition()))
+			pendingPrefix = fragment
 		end
 		return
 	end
@@ -220,7 +271,7 @@ local function switch()
 		if not unavailable(s) then
 			d.stream = s.name
 			B.setComposition(d)
-			write(C.render(d, streams))
+			write(render(d))
 			return
 		end
 	end
@@ -230,49 +281,50 @@ local function enter()
 	read()
 	local d = B.composition()
 	-- Only an explicit local slash command goes through the stock command handler.
-	if d.stream == "command" and d.message:sub(1, 1) == "/" then
+	if mode == "classic" and localCommand then
 		if not ISChat.focused or C.parse(chat.textEntry:getInternalText(), streams, fallback()).stream ~= "command" then
 			return
 		end
 		ISChat.onCommandEntered(chat.textEntry)
 		if not ISChat.focused then
+			line, localCommand = nil, false
 			B.setComposition({ stream = fallback(), recipient = "", message = "" })
 		end
 		return
 	end
-	local original = line
+	if not d.message:find("%S") then
+		B.lastResult = "empty-message"
+		chat:unfocus()
+		return
+	end
+	local original = mode == "classic" and line or C.render(d, streams)
 	local ok, reason = B.send()
 	if ok then
 		chat:logChatCommand(original)
 		chat:unfocus()
 		doKeyPress(false)
 		chat.timerTextEntry = 20
+	elseif reason == "wrong-tab" then
+		for _, stream in ipairs(streams) do
+			if stream.name == d.stream then
+				showWrongChatTabMessage(
+					chat.currentTabID - 1,
+					stream.tabID - 1,
+					(mode == "classic" and (line or ""):match("^(/[^ ]+ )")) or stream.shortCommand or stream.command
+				)
+			end
+		end
 	elseif reason == "slow-mode" then
 		chat.showSlowModeFeedback = true
+	elseif getPlayer() then
+		getPlayer():setHaloNote("BetterChat: " .. reason)
 	end
 	B.lastResult = reason
 end
 
-local vanillaAdd = ISChat.addLineInChat
-ISChat.addLineInChat = function(message, tabID)
-	vanillaAdd(message, tabID)
-	for _, tab in ipairs(ISChat.instance.tabs) do
-		if tab.tabID == tabID and #tab.chatMessages > ISChat.maxLine + 1 then
-			if #tab.chatMessages == ISChat.maxLine + 2 then
-				table.remove(tab.chatMessages, 1)
-				break
-			end
-			local retained = {}
-			for i = #tab.chatMessages - ISChat.maxLine, #tab.chatMessages do
-				retained[#retained + 1] = tab.chatMessages[i]
-			end
-			tab.chatMessages = retained
-			break
-		end
-	end
-end
-local originalSwitch = ISChat.onSwitchStream
-ISChat.onSwitchStream = switch
+-- Core sends Tab to the active entry before broadcasting SwitchChatStream.
+Events.SwitchChatStream.Remove(ISChat.onSwitchStream)
+ISChat.onSwitchStream = function() end
 
 local function install()
 	local window = ISChat.instance
@@ -282,16 +334,28 @@ local function install()
 	chat = window
 	local entry = chat.textEntry
 	local focus, unfocus = chat.focus, chat.unfocus
-	entry.onTextChange = read
+	local otherKey = entry.onOtherKey
+	entry.onOtherKey = function(self, key)
+		if key == Keyboard.KEY_TAB then
+			switch()
+		else
+			otherKey(self, key)
+		end
+	end
+	entry.onTextChange = function()
+		read(true)
+	end
 	entry.onCommandEntered = enter
 	chat.focus = function(self)
 		syncing = true
 		focus(self)
 		syncing = false
-		if not line and fallback() ~= "unknown" then
+		if not line and mode == "classic" and entry:getInternalText() ~= "" then
+			read()
+		elseif not line and fallback() ~= "unknown" then
 			B.setComposition({ stream = fallback(), recipient = "", message = "" })
 		end
-		write(line or C.render(B.composition(), streams))
+		write(line or render(B.composition()))
 	end
 	chat.unfocus = function(self)
 		read()
@@ -304,20 +368,13 @@ local function install()
 	end
 end
 
-if ISChat.instance then
-	Events.OnAddMessage.Remove(vanillaAdd)
-	Events.OnAddMessage.Add(ISChat.addLineInChat)
-	Events.SwitchChatStream.Remove(originalSwitch)
-	Events.SwitchChatStream.Remove(switch)
-	Events.SwitchChatStream.Add(switch)
-end
 Events.OnGameStart.Add(install)
 Events.OnChatWindowInit.Add(install)
 Events.OnDisconnect.Add(function()
 	connected = false
 	chat = nil
 	B.resetSession()
-	line, pendingPrefix = nil, nil
+	line, pendingPrefix, localCommand = nil, nil, false
 	lastNear, lastBoard = -60000, -60000
 end)
 Events.OnGameStart.Add(function()
