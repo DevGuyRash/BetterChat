@@ -104,7 +104,15 @@ attachment = "attachment"
 step()
 equal(engine:status().active, true)
 equal(engine:observe({ stream = "whisper", target = gameCounterpart, author = Text.toGame(expected),
-    classified = true, routeable = true, muted = false, body = Text.toGame(expected) }), true)
+    classified = true, routeable = true, origin = "game", selfEcho = false, muted = false, body = Text.toGame(expected) }), true)
+local unverified = { stream = "whisper", target = gameCounterpart, author = gameCounterpart,
+    classified = true, routeable = true, muted = false, selfEcho = false }
+local bodyReads = 0
+unverified.readBody = function() bodyReads = bodyReads + 1; return "private" end
+equal(engine:observe(unverified), false)
+unverified.origin, unverified.selfEcho = "game", nil
+equal(engine:observe(unverified), false)
+equal(bodyReads, 0)
 step()
 local exported = assert(Wire.decode(disk["outbox-0.log"])).records[1]
 equal(exported[3], counterpart)
@@ -144,11 +152,11 @@ equal(wildcard:accept({ attachment = "challenge_wildcard", generation = 1, recor
     { "send", "allowed", "whisper", "Eve", "hello Eve", "1100" },
 } }, 1000), true)
 equal(wildcard:observe({ stream = "whisper", target = "Bob", author = "Bob", body = "hello",
-    classified = true, routeable = true, muted = false }, 1000), false)
+    classified = true, routeable = true, origin = "game", selfEcho = false, muted = false }, 1000), false)
 equal(wildcard:observe({ stream = "whisper", target = "Eve", author = "Eve", body = "hello",
-    classified = true, routeable = true, muted = false }, 1000), true)
+    classified = true, routeable = true, origin = "game", selfEcho = false, muted = false }, 1000), true)
 equal(wildcard:observe({ stream = "whisper", target = "", author = "Eve", body = "hello",
-    classified = true, routeable = true, muted = false }, 1000), false)
+    classified = true, routeable = true, origin = "game", selfEcho = false, muted = false }, 1000), false)
 equal(wildcard:command(1000).id, "allowed")
 equal(wildcard:command(1000).target, "Eve")
 wildcard:setSelections({ { "select", "whisper", "", "body", "1" }, { "select", "whisper", "Eve", "off", "0" } })

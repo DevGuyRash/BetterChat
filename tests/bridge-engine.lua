@@ -106,7 +106,7 @@ local function fixture(localSelections)
     end
     function f.observe(extra)
         local observation = { stream = "whisper", target = "Bob Smith", author = "Bob Smith",
-            body = "private body", classified = true, routeable = true, muted = false }
+            body = "private body", classified = true, routeable = true, muted = false, origin = "game", selfEcho = false }
         for name, value in pairs(extra or {}) do observation[name] = value end
         return f.engine:observe(observation)
     end
@@ -164,7 +164,7 @@ local function suite()
     equal(notice.observe({ classified = false }), false, "unknown classification")
     equal(notice.observe({ muted = true }), false, "muted")
     local unknownMute = { stream = "whisper", target = "Bob Smith", author = "Bob Smith",
-        body = "private", classified = true, routeable = true }
+        body = "private", classified = true, routeable = true, origin = "game", selfEcho = false }
     equal(notice.engine:observe(unknownMute), false, "unknown mute state")
     equal(notice.observe({ origin = "companion" }), false, "loop suppression")
     equal(notice.observe({ routeable = false }), false, "unknown counterpart")

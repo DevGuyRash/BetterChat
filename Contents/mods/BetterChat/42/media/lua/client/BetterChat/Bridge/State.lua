@@ -308,7 +308,7 @@ end
 function State:observationMode(observation, now)
     self:tick(now)
     if not self.live or type(observation) ~= "table" or observation.classified ~= true
-        or observation.muted ~= false or observation.origin == "companion" or observation.selfEcho == true
+        or observation.muted ~= false or observation.origin ~= "game" or observation.selfEcho ~= false
         or not exportStreams[observation.stream] or not text(observation.target, State.LIMITS.nameBytes, true)
         or not text(observation.author, State.LIMITS.nameBytes) then return nil, "not_exportable" end
     if (targeted[observation.stream] == true) ~= (observation.target ~= "") then return nil, "unrouteable" end
