@@ -155,6 +155,6 @@ fn whisper_notification_and_phone_reply_through_lua_and_file_exchange() {
     assert_eq!(posted.len(), 3, "{posted:?}");
     assert_eq!(posted[0], "New whisper from Test User");
     assert!(posted[1].ends_with("queued"));
-    assert!(posted[2].ends_with("handed to the game"));
+    assert!(posted[2].ends_with("handed to the game"), "{posted:?}");
     assert!(!format!("{posted:?}").contains("private game body"));
 }

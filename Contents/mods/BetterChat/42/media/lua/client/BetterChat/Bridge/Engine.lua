@@ -99,23 +99,25 @@ function Engine:_dispatch(now)
         self.state:reject(command.id)
         return
     end
-    local consumed = false
+    local consumed, gateOpen = false, true
     local target = Text.toGame(command.target, State.LIMITS.nameBytes)
     local body = Text.toGame(command.body, State.LIMITS.bodyBytes)
     if not target or not body then self.state:reject(command.id); return end
     local intent = { id = command.id, attachment = command.attachment, stream = command.stream,
         target = target, body = body, origin = "companion" }
     local function permit()
-        if consumed or self.stopped then return false end
+        if not gateOpen or consumed or self.stopped then return false end
         local latestNow = call(self.config.unixSeconds)
         if type(latestNow) ~= "number" then self.state:invalidate("invalid_clock"); return false end
         if not self:_sameIdentity() or not self:_refresh(latestNow) then return false end
+        if self.state:command(latestNow) ~= command then return false end
         local current = self.state:consume(command.id, latestNow)
         if not current then return false end
         consumed = true
         return true
     end
     local ok, outcome, reason = pcall(self.config.sendGate, intent, permit)
+    gateOpen = false
     if consumed then
         self.state:complete(command.id, ok and outcome == true and "handed_to_game" or "outcome_unknown")
     elseif not (ok and outcome == false and reason == "deferred") then
@@ -159,6 +161,8 @@ function Engine:poll()
     self.state:tick(now)
     self:_refresh(now)
     self:_dispatch(now)
+    now = call(self.config.unixSeconds)
+    if type(now) ~= "number" then self.state:invalidate("invalid_clock"); return nil, "invalid_clock" end
     self.state:reserveBatch(now)
     for index = 1, 2 do
         local slot = self.state.slots[index]

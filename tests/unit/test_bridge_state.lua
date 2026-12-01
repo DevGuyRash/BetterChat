@@ -89,6 +89,7 @@ end
 gate = function(intent, permit)
     equal(intent.target, gameCounterpart)
     equal(intent.body, Text.toGame(expected))
+    now = now + 1
     if not permit() then return false end
     sendCount = sendCount + 1
     return true
@@ -113,6 +114,7 @@ equal(exported[7], "1001")
 local request = { "send", "once", "whisper", counterpart, expected, "1100" }
 step({ request })
 equal(sendCount, 1)
+equal(engine:status().active, true)
 step({ request })
 equal(sendCount, 1)
 equal(gateCount, 1)

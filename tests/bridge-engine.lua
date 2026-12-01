@@ -138,6 +138,18 @@ local function suite()
     equal(off.observe({ readBody = function() error("body accessed while off") end }), false, "local off")
     equal(off.engine:status().queuedObservations, 0, "off queue empty")
 
+    local boundary = fixture()
+    boundary.attach()
+    local gameGate = boundary.gate
+    boundary.gate = function(intent, permit)
+        boundary.now = boundary.now + 1
+        return gameGate(intent, permit)
+    end
+    boundary.step({ command("clock_boundary") })
+    equal(boundary.sends, 1, "one send across the wall-clock boundary")
+    equal(boundary.engine:status().active, true, "later permit time preserves the attachment")
+    equal(boundary.result("clock_boundary"), "handed_to_game", "terminal report survives the boundary")
+
     local notice = fixture({ selection("notice") })
     notice.attach()
     equal(notice.observe({ readBody = function() error("notice accessed body") end }), true, "notice accepted")
