@@ -141,13 +141,26 @@ fn whisper_notification_and_phone_reply_through_lua_and_file_exchange() {
         ("7", "8", "9")
     );
     relay.resume().unwrap();
-    let mut lua = Command::new("lua5.1")
+    // The round trip drives the mod's Lua with a real interpreter. Where
+    // lua5.1 is not installed the test is skipped, unless
+    // BETTERCHAT_REQUIRE_LUA is set (CI's Linux job sets it).
+    let spawned = Command::new("lua5.1")
         .arg("tests/support/peer.lua")
         .arg(&dir)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
-        .spawn()
-        .unwrap();
+        .spawn();
+    let mut lua = match spawned {
+        Ok(child) => child,
+        Err(e)
+            if e.kind() == std::io::ErrorKind::NotFound
+                && std::env::var_os("BETTERCHAT_REQUIRE_LUA").is_none() =>
+        {
+            eprintln!("skipping the Lua round trip: lua5.1 is not installed");
+            return;
+        }
+        Err(e) => panic!("cannot start lua5.1: {e}"),
+    };
     let mut input = lua.stdin.take().unwrap();
     let mut output = BufReader::new(lua.stdout.take().unwrap());
     let mut step = |cmd: &str| {
