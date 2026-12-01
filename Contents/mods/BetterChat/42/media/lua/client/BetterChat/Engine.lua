@@ -9,6 +9,8 @@ local authorOrder = {}
 local observationId = 0
 local confirmedTypes = { say = "say", shout = "shout", general = "general" }
 local sequence, cycle, cursor = 0, {}, 0
+local mentionWords = {}
+local streams = {}
 
 function B.composition()
 	return { stream = draft.stream, recipient = draft.recipient, message = draft.message }
@@ -27,9 +29,6 @@ function B.subscribe(fn)
 		listeners[fn] = nil
 	end
 end
-
-local mentionWords = {}
-local streams = {}
 
 local function setDraft(d)
 	assert(
@@ -75,17 +74,46 @@ function B.resetSession()
 	setDraft({ stream = "say", recipient = "", message = "" })
 end
 
-function B.cycle(prefix)
-	prefix = prefix or ""
+local function matches(prefix)
 	if prefix ~= cycle.prefix or #cycle.rows == 0 then
-		cycle = { prefix = prefix, rows = B.roster(prefix) }
+		local partners, attemptedAt = {}, {}
+		for i, attempt in ipairs(histories.whisper or {}) do
+			if attempt.outcome == "handed-to-game" then
+				partners[attempt.recipient] = i
+				attemptedAt[attempt.recipient] = attempt.at
+			end
+		end
+		B.refreshRoster()
+		local completionSources =
+			{ nearby = sources.nearby, scoreboard = sources.scoreboard, author = sources.author, partner = attemptedAt }
+		cycle = { prefix = prefix, rows = BetterChatRoster.search(completionSources, prefix, "recent", partners) }
 		cursor = 0
 	end
-	if #cycle.rows == 0 then
+	return cycle.rows
+end
+
+function B.candidates(prefix)
+	local names = {}
+	for i, row in ipairs(matches(prefix or "")) do
+		names[i] = row.name
+	end
+	return names
+end
+
+function B.cycle(prefix, step)
+	local rows = matches(prefix or "")
+	if #rows == 0 then
 		return nil
 	end
-	cursor = cursor % #cycle.rows + 1
-	return cycle.rows[cursor].name
+	local index = cursor
+	if step == -1 and index == 0 then
+		index = 1
+	end
+	index = (index - 1 + #rows + (step == -1 and -1 or 1)) % #rows + 1
+	if step ~= 0 then
+		cursor = index
+	end
+	return rows[index].name
 end
 
 local function append(list, item, cap)
