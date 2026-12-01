@@ -6,6 +6,7 @@ if B.installed then
 end
 B.installed = true
 local chat, syncing, line, pendingPrefix
+local localCommand
 local connected = true
 local lastNear, lastBoard = -60000, -60000
 local streams = ISChat.allChatStreams
@@ -44,7 +45,7 @@ function B.streams()
 	return rows
 end
 
-function B.policy(stream)
+local function policyFor(stream)
 	local selected
 	for _, s in ipairs(streams) do
 		if s.name == stream then
@@ -65,12 +66,14 @@ function B.policy(stream)
 	}
 end
 
-function B.dispatch(stream, wire, policy)
+local function dispatch(stream, wire, policy)
 	if policy.cooldown then
 		chat.timerMessageSlowMode = getTimestampMs() + policy.cooldown
 	end
 	return sends[stream](wire)
 end
+
+B.bindSend(streams, policyFor, dispatch, getTimestampMs)
 
 function B.refreshRoster()
 	if not connected or not isClient() or not getPlayer() then
@@ -153,6 +156,8 @@ local function read()
 	B.resetCycle()
 	pendingPrefix = nil
 	local parsed = C.parse(text, streams, implicit)
+	localCommand = parsed.stream == "command"
+	if localCommand then parsed = {stream=B.composition().stream,recipient="",message=""} end
 	syncing = true
 	B.setComposition(parsed)
 	syncing = false
@@ -167,6 +172,7 @@ end
 
 B.subscribe(function(d)
 	if not syncing then
+		localCommand = false
 		pendingPrefix = nil
 		write(C.render(d, streams))
 	end
@@ -218,12 +224,13 @@ local function enter()
 	read()
 	local d = B.composition()
 	-- Only an explicit local slash command goes through the stock command handler.
-	if d.stream == "command" and d.message:sub(1, 1) == "/" then
+	if localCommand then
 		if not ISChat.focused or C.parse(chat.textEntry:getInternalText(), streams, fallback()).stream ~= "command" then
 			return
 		end
 		ISChat.onCommandEntered(chat.textEntry)
 		if not ISChat.focused then
+			line, localCommand = nil, false
 			B.setComposition({ stream = fallback(), recipient = "", message = "" })
 		end
 		return

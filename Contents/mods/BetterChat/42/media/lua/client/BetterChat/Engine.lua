@@ -28,7 +28,9 @@ function B.subscribe(fn)
 	end
 end
 
-function B.setComposition(d)
+local streams = {}
+
+local function setDraft(d)
 	assert(
 		type(d.stream) == "string" and type(d.recipient) == "string" and type(d.message) == "string",
 		"invalid composition"
@@ -40,6 +42,16 @@ function B.setComposition(d)
 	for fn in pairs(listeners) do
 		fn(B.composition())
 	end
+end
+
+function B.setComposition(d)
+	for _, stream in ipairs(streams) do
+		if stream.name == d.stream then
+			setDraft(d)
+			return true
+		end
+	end
+	return false, "unknown-stream"
 end
 
 function B.snapshot(source, names)
@@ -59,7 +71,7 @@ function B.resetSession()
 	sources = { nearby = {}, scoreboard = {}, author = {} }
 	histories, observed, authorOrder = {}, {}, {}
 	B.resetCycle()
-	B.setComposition({ stream = "say", recipient = "", message = "" })
+	setDraft({ stream = "say", recipient = "", message = "" })
 end
 
 function B.cycle(prefix)
@@ -123,33 +135,37 @@ function B.history(stream)
 	return records(histories[stream])
 end
 
-function B.canSend()
-	local wire, reason = C.payload(draft, B.policy(draft.stream))
-	return wire ~= nil, reason
-end
+function B.bindSend(chatStreams, policyFor, dispatch, now)
+	assert(not B.send, "send gate already installed")
+	streams = chatStreams
+	function B.canSend()
+		local wire, reason = C.payload(draft, policyFor(draft.stream))
+		return wire ~= nil, reason
+	end
 
-function B.send()
-	local d = B.composition()
-	local policy = B.policy(d.stream)
-	local wire, reason = C.payload(d, policy)
-	if not wire then
-		return false, reason
+	function B.send()
+		local d = B.composition()
+		local policy = policyFor(d.stream)
+		local wire, reason = C.payload(d, policy)
+		if not wire then
+			return false, reason
+		end
+		d.at = now()
+		local ok, result = pcall(dispatch, d.stream, wire, policy)
+		d.outcome = ok and "handed-to-game" or "outcome-unknown"
+		if ok and d.stream == "whisper" and result ~= d.recipient then
+			d.outcome = "parser-rejected"
+		end
+		sequence = sequence + 1
+		local id = sequence
+		d.id = id
+		histories[d.stream] = histories[d.stream] or {}
+		append(histories[d.stream], d, 50)
+		if d.outcome == "handed-to-game" then
+			B.setComposition({ stream = d.stream, recipient = d.recipient, message = "" })
+			return true, d.outcome, id
+		end
+		return false, d.outcome, id
 	end
-	sequence = sequence + 1
-	local id = sequence
-	local ok, result = pcall(B.dispatch, d.stream, wire, policy)
-	d.id = id
-	d.outcome = ok and "handed-to-game" or "outcome-unknown"
-	if ok and d.stream == "whisper" and result ~= d.recipient then
-		d.outcome = "parser-rejected"
-	end
-	histories[d.stream] = histories[d.stream] or {}
-	append(histories[d.stream], d, 50)
-	if d.outcome == "handed-to-game" then
-		B.setComposition({ stream = d.stream, recipient = d.recipient, message = "" })
-		return true, d.outcome, id
-	end
-	return false, d.outcome, id
 end
-
 return B
