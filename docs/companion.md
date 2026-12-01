@@ -21,7 +21,7 @@ Choose **Set up relay for this folder** once. The relay always starts paused.
 
 Follow your service's own guide; this page doesn't repeat their screenshots. Keep the token page open; you need the token in step 3.
 
-**Discord**: [Discord's getting-started guide](https://docs.discord.com/developers/quick-start/getting-started). Create an application, add a bot, and copy its token. Then add the bot to a server you are in, so that you can send it a direct message. BetterChat only uses direct messages, which need no privileged intents.
+**Discord**: [Discord's getting-started guide](https://docs.discord.com/developers/quick-start/getting-started). Create an application, add a bot, and copy its token. Then add the bot to a server you are in, so that you can send it a direct message. Direct messages, the default and recommended destination, need no privileged intents.
 
 **Slack**: [Slack's Socket Mode guide](https://docs.slack.dev/apis/events-api/using-socket-mode/). Create an app and turn on Socket Mode. Then:
 
@@ -42,7 +42,9 @@ In the companion, choose **Set up** on the service's card:
 
 Start Project Zomboid and join a server that lists BetterChat. The server appears in the companion as **Waiting for your approval**, and nothing is captured until you approve it.
 
-- **Choose where messages go**: only you (direct messages), or a shared channel others can read.
+- **Choose where messages go**: only you (direct messages), or a shared channel others can read. Direct messages are the most reliable, and the only place replies always work. For a shared channel:
+  - Put the bot in that channel, and paste the channel's ID into the companion. In Discord, turn on Developer Mode, then right-click the channel and choose **Copy Channel ID**. In Slack, the ID is at the bottom of the channel's details.
+  - Replying from inside a shared channel can need permissions the setup above doesn't include: Discord's Message Content intent, or Slack's `channels:history` scope and `message.channels` event. Replies always work from your direct messages with the bot.
 - **For each stream, choose what may leave the game**: Off, Notify only or Full text.
 - **Reply as me**: tick it for each stream you want to be able to reply to.
 - **Whispers**: limit to one exact name, or allow everyone.
