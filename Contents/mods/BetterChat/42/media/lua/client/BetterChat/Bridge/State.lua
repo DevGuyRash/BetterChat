@@ -187,8 +187,7 @@ local function parseSnapshot(frame)
             grants[#grants + 1] = record
         elseif record[1] == "send" then
             if #record ~= 6 or not text(record[2], State.LIMITS.idBytes) or not sendStreams[record[3]]
-                or not text(record[4], State.LIMITS.nameBytes, true) or type(record[5]) ~= "string"
-                or #record[5] == 0 or #record[5] > State.LIMITS.bodyBytes or not Wire.validUtf8(record[5])
+                or not text(record[4], State.LIMITS.nameBytes, true) or not text(record[5], State.LIMITS.bodyBytes) or not Wire.validUtf8(record[5])
                 or not number(record[6], 0) then return nil end
         elseif record[1] == "ack" then
             if #record ~= 6 or (record[2] ~= "0" and record[2] ~= "1")
@@ -324,7 +323,7 @@ function State:observe(observation, now)
     if not mode then return false, error end
     local body = ""
     if mode == "body" then
-        if type(observation.body) ~= "string" or #observation.body > State.LIMITS.bodyBytes
+        if not text(observation.body, State.LIMITS.bodyBytes, true)
             or not Wire.validUtf8(observation.body) then return false, "body_limit" end
         body = observation.body
     end

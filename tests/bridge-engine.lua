@@ -1,5 +1,5 @@
 local prefix = "Contents/mods/BetterChat/42/media/lua/"
-package.path = prefix .. "client/?.lua;" .. prefix .. "shared/?.lua;" .. package.path
+package.path = prefix .. "client/?.lua;" .. package.path
 
 local Engine = require "BetterChat/Bridge/Engine"
 local Wire = require "BetterChat/Bridge/Wire"
