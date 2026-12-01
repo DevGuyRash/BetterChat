@@ -9,63 +9,103 @@ local listeners = {}
 
 -- Bound by the integration layer with the engine's real interface.
 function Port.bind(api)
-    engine = api
+	engine = api
 end
 
 function Port.ready()
-    return engine ~= nil
+	return engine ~= nil
 end
 
 local function call(name, ...)
-    if not engine or not engine[name] then return nil end
-    return engine[name](...)
+	if not engine or not engine[name] then
+		return nil
+	end
+	return engine[name](...)
 end
 
 -- Streams the player could pick, in display order:
 -- { id, label, command, available = bool, reason = string|nil }
-function Port.streams() return call("streams") or {} end
+function Port.streams()
+	return call("streams") or {}
+end
 
 -- The current composition: { stream = id, recipient = username|nil, text = string }
-function Port.composition() return call("composition") or { text = "" } end
-function Port.setStream(id) return call("setStream", id) end
-function Port.setRecipient(username) return call("setRecipient", username) end
-function Port.setText(text) return call("setText", text) end
+function Port.composition()
+	return call("composition") or { text = "" }
+end
+function Port.setStream(id)
+	return call("setStream", id)
+end
+function Port.setRecipient(username)
+	return call("setRecipient", username)
+end
+function Port.setText(text)
+	return call("setText", text)
+end
 
 function Port.onChange(fn)
-    listeners[#listeners + 1] = fn
+	listeners[#listeners + 1] = fn
 end
 
 -- Called by the integration layer when the engine reports a change.
 function Port.changed(what)
-    for i = 1, #listeners do listeners[i](what) end
+	for i = 1, #listeners do
+		listeners[i](what)
+	end
 end
 
 -- Completion for a recipient fragment. `step` is 1 (Tab), -1 (Shift+Tab) or
 -- 0 (preview only). Returns the chosen username or nil.
-function Port.complete(fragment, step) return call("complete", fragment, step) end
-function Port.resetCompletion() return call("resetCompletion") end
+function Port.complete(fragment, step)
+	return call("complete", fragment, step)
+end
+function Port.resetCompletion()
+	return call("resetCompletion")
+end
 
 -- Roster entries matching `query` ("" for all), already ranked:
 -- { username, displayName, source, seenAgo, pinned, recent }
-function Port.roster(query) return call("roster", query or "") or {} end
-function Port.setPinned(username, pinned) return call("setPinned", username, pinned) end
+function Port.roster(query)
+	return call("roster", query or "") or {}
+end
+function Port.setPinned(username, pinned)
+	return call("setPinned", username, pinned)
+end
 
 -- Whether the composition can be sent now, and why not.
-function Port.canSend() return call("canSend") end
-function Port.send() return call("send") end
-function Port.slowModeRemainingMs() return call("slowModeRemainingMs") or 0 end
-function Port.characterLimit() return call("characterLimit") end
+function Port.canSend()
+	return call("canSend")
+end
+function Port.send()
+	return call("send")
+end
+function Port.slowModeRemainingMs()
+	return call("slowModeRemainingMs") or 0
+end
+function Port.characterLimit()
+	return call("characterLimit")
+end
 
 -- Whether a username can be represented on the wire, and why not.
-function Port.recipientProblem(username) return call("recipientProblem", username) end
+function Port.recipientProblem(username)
+	return call("recipientProblem", username)
+end
 
-function Port.historyStep(step) return call("historyStep", step) end
+function Port.historyStep(step)
+	return call("historyStep", step)
+end
 
 -- Whisper conversations, newest first:
 -- { partner, last, at, outgoing = bool, unread = n }
-function Port.conversations() return call("conversations") or {} end
-function Port.markConversationsRead() return call("markConversationsRead") end
+function Port.conversations()
+	return call("conversations") or {}
+end
+function Port.markConversationsRead()
+	return call("markConversationsRead")
+end
 -- Turn the composer into a whisper to `username` and focus the message.
-function Port.whisperTo(username) return call("whisperTo", username) end
+function Port.whisperTo(username)
+	return call("whisperTo", username)
+end
 
 return Port
