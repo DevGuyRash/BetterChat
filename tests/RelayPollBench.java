@@ -26,6 +26,22 @@ public final class RelayPollBench {
             }
             return frame.push(loaded.rawget(module));
         });
+        if (args.length > 4 && args[4].equals("game-files")) {
+            Path cache = Files.createTempDirectory(Path.of(".").toAbsolutePath(), "relay-cache-");
+            Path exchange = Files.createDirectories(cache.resolve("Lua/BetterChat"));
+            Files.write(exchange.resolve("binary.probe"), new byte[]{0, (byte) 255});
+            zombie.ZomboidFileSystem.instance.setCacheDir(cache.toString());
+            var converters = new se.krka.kahlua.converter.KahluaConverterManager();
+            zombie.Lua.KahluaNumberConverter.install(converters);
+            var exposer = new zombie.Lua.LuaManager.Exposer(converters, platform, env);
+            for (Class<?> type : new Class<?>[]{java.io.BufferedReader.class, java.io.DataInputStream.class,
+                    zombie.Lua.LuaManager.GlobalObject.LuaFileWriter.class}) {
+                exposer.setExposed(type);
+                exposer.exposeLikeJavaRecursively(type, env);
+            }
+            exposer.exposeGlobalFunctions(new zombie.Lua.LuaManager.GlobalObject());
+            env.rawset("REAL_FILES", true);
+        }
         var bean = ManagementFactory.getPlatformMXBean(ThreadMXBean.class);
         bean.setThreadAllocatedMemoryEnabled(true);
         env.rawset("allocated", (JavaFunction) (frame, count) -> frame.push((double) bean.getCurrentThreadAllocatedBytes()));

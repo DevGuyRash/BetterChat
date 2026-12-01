@@ -6,6 +6,27 @@ local selection = { "select", "general", "", "body", "1" }
 local body = string.rep(string.char(195, 169), 1024)
 local evidence = { connectionIdentity = true, boundedRead = true, unicodeByteFraming = true,
     observationStreams = { general = true }, sendStreams = { general = true } }
+local files = REAL_FILES and require "BetterChat/Bridge/GameFiles"
+local function publishInbound(bytes)
+    local w = assert(getFileWriter("BetterChat/inbound.log", true, false))
+    w:write(bytes)
+    w:close()
+end
+if files then
+    local input = assert(getFileInput("BetterChat/binary.probe"))
+    assert(input:available() == 2 and input:readUnsignedByte() == 0)
+    assert(files.readBounded("inbound.log", 4) == nil)
+    publishInbound("a\r\nb")
+    assert(files.readBounded("inbound.log", 4) == "a\r\nb")
+    assert(files.readBounded("inbound.log", 3) == nil)
+    assert(files.readBounded("binary.probe", 2) == nil)
+    publishInbound(string.rep("A", 65536))
+    assert(files.readBounded("inbound.log", 16) == nil)
+    publishInbound(string.char(233))
+    assert(files.readBounded("inbound.log", 16) == nil)
+    assert(input:readUnsignedByte() == 255 and input:available() == 0)
+    endFileInput()
+end
 for _, scenario in ipairs({ "idle", "deferred", "dispatch", "export" }) do
     local now, data, attempts, deferred = 1000, "", 0, 0
     local identity = { server = "server", account = "account", incarnation = "game" }
@@ -14,9 +35,9 @@ for _, scenario in ipairs({ "idle", "deferred", "dispatch", "export" }) do
         identity = function() return identity end,
         selections = { selection }, unixSeconds = function() return now end,
         monotonicMilliseconds = function() return now * 1000 end,
-        io = { readBounded = function() return data end, writeTruncated = function(name, bytes)
+        io = { readBounded = files and files.readBounded or function() return data end, writeTruncated = function(name, bytes)
             if name == "outbox-0.log" then exported = bytes end
-            return true
+            return not files or assert(files.writeTruncated(name, bytes))
         end },
         sendGate = function(_, permit)
             if scenario == "deferred" then deferred = deferred + 1; return false, "deferred" end
@@ -47,6 +68,7 @@ for _, scenario in ipairs({ "idle", "deferred", "dispatch", "export" }) do
             end
         end
         data = assert(Wire.encode({ attachment = "companion", generation = generation, firstSequence = 1, records = records }))
+        if files then publishInbound(data) end
         local bytesBefore = allocated()
         local before = clock()
         assert(engine:poll())
