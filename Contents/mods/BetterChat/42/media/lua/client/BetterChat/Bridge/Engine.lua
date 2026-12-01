@@ -108,7 +108,22 @@ function Engine.new(config, evidence)
 	}, { __index = Engine })
 end
 
+function Engine.productionReady()
+	local ready, reason = supported(BuildEvidence)
+	if not ready then
+		return nil, reason
+	end
+	if BuildEvidence.livePoll ~= true then
+		return nil, "poll_unverified"
+	end
+	return true
+end
+
 function Engine.start(config)
+	local ready, reason = Engine.productionReady()
+	if not ready then
+		return nil, reason
+	end
 	return Engine.new(config, BuildEvidence)
 end
 

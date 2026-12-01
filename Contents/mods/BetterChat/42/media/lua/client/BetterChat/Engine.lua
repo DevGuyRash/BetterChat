@@ -210,7 +210,7 @@ function B.history(stream)
 	return records(histories[stream])
 end
 
-function B.bindSend(chatStreams, policyFor, dispatch, now)
+function B.bindSend(chatStreams, policyFor, dispatch, now, onLocalSend)
 	assert(not B.send, "send gate already installed")
 	streams = chatStreams
 	function B.canSend()
@@ -218,25 +218,58 @@ function B.bindSend(chatStreams, policyFor, dispatch, now)
 		return wire ~= nil, reason
 	end
 
-	function B.send()
-		local d = B.composition()
+	local function send(d, permit)
 		local policy = policyFor(d.stream)
-		local wire, reason = C.payload(d, policy)
+		local wire, reason, body = C.payload(d, policy)
 		if not wire then
 			return false, reason
 		end
 		d.at = now()
-		local ok, result = pcall(dispatch, d.stream, wire, policy)
-		d.outcome = ok and "handed-to-game" or "outcome-unknown"
-		if ok and d.stream == "whisper" and result ~= d.recipient then
-			d.outcome = "parser-rejected"
+		if permit and not permit() then
+			return false, "permission-revoked"
 		end
+		local ok, result = pcall(dispatch, d.stream, wire, policy)
+		if not ok then
+			return false, "outcome-unknown"
+		end
+		if d.stream == "whisper" and result ~= d.recipient then
+			return false, "parser-rejected"
+		end
+		return true, "handed-to-game", body
+	end
+
+	function B.sendRelay(intent, permit)
+		if type(permit) ~= "function" or intent.origin ~= "companion" then
+			return false, "invalid-intent"
+		end
+		-- Group dispatch requires a verified group identity at the send point.
+		if intent.stream == "faction" or intent.stream == "safehouse" or intent.stream == "yell" then
+			return false, "unknown-stream"
+		end
+		if intent.stream ~= "whisper" and intent.target ~= "" then
+			return false, "invalid-recipient"
+		end
+		local stream = intent.stream == "shout" and "yell" or intent.stream
+		local ok, reason = send({ stream = stream, recipient = intent.target, message = intent.body }, permit)
+		return ok, reason == "slow-mode" and "deferred" or reason
+	end
+
+	function B.send()
+		local d = B.composition()
+		local ok, outcome, body = send(d)
+		if not d.at then
+			return false, outcome
+		end
+		d.outcome = outcome
 		sequence = sequence + 1
 		local id = sequence
 		d.id = id
 		histories[d.stream] = histories[d.stream] or {}
 		append(histories[d.stream], d, 50)
-		if d.outcome == "handed-to-game" then
+		if ok then
+			if onLocalSend then
+				pcall(onLocalSend, d, body)
+			end
 			B.setComposition({ stream = d.stream, recipient = d.recipient, message = "" })
 			return true, d.outcome, id
 		end

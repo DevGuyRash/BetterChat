@@ -92,6 +92,7 @@ function C.payload(d, policy)
 	if not policy.emptyLines then
 		body = body:gsub("[\r\n]", " ")
 	end
+	local wire = body
 	if d.stream == "whisper" then
 		local name = d.recipient
 		if name == "" or name:find('[%c"]') then
@@ -100,14 +101,14 @@ function C.payload(d, policy)
 		if body:find("[\r\n]") then
 			return nil, "multiline-whisper"
 		end
-		body = (name:find(" ", 1, true) and C.quote(name) or name) .. " " .. body
+		wire = (name:find(" ", 1, true) and C.quote(name) or name) .. " " .. body
 	end
-	if #body > policy.limit then
+	if #wire > policy.limit then
 		return nil, "character-limit"
 	end
 	if policy.cooling then
 		return nil, "slow-mode"
 	end
-	return body
+	return wire, nil, body
 end
 return C

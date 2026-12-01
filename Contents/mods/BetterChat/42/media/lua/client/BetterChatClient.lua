@@ -1,5 +1,6 @@
 require("Chat/ISChat")
 require("BetterChat/Engine")
+local Relay = require("BetterChat/Bridge/Game")
 local B, C = BetterChat, BetterChatComposer
 if B.installed then
 	return
@@ -74,7 +75,9 @@ local function dispatch(stream, wire, policy)
 	return sends[stream](wire)
 end
 
-B.bindSend(streams, policyFor, dispatch, getTimestampMs)
+B.bindSend(streams, policyFor, dispatch, getTimestampMs, function(d, body)
+	Relay.sent(d, body, chat)
+end)
 
 function B.refreshRoster()
 	if not connected or not isClient() or not getPlayer() then
@@ -114,7 +117,7 @@ Events.OnAddMessage.Add(function(m, tab)
 	end
 	local channel = m:getChat()
 	local player = getPlayer()
-	B.observe({
+	local record = {
 		author = m:getAuthor(),
 		message = m:getText(),
 		at = getTimestampMs(),
@@ -124,7 +127,9 @@ Events.OnAddMessage.Add(function(m, tab)
 		serverAuthor = m:isServerAuthor(),
 		serverAlert = m:isServerAlert(),
 		fromDiscord = m:isFromDiscord(),
-	}, player and player:getUsername(), player and player:getFullName())
+	}
+	B.observe(record, player and player:getUsername(), player and player:getFullName())
+	Relay.received(record)
 end)
 
 local function write(text, caret)
@@ -385,6 +390,7 @@ Events.OnGameStart.Add(install)
 Events.OnChatWindowInit.Add(install)
 Events.OnDisconnect.Add(function()
 	connected = false
+	Relay.disconnect()
 	chat = nil
 	B.resetSession()
 	line, pendingPrefix, localCommand = nil, nil, false
@@ -392,5 +398,6 @@ Events.OnDisconnect.Add(function()
 end)
 Events.OnGameStart.Add(function()
 	connected = true
+	Relay.start()
 end)
 install()
