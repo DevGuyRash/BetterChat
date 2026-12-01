@@ -9,6 +9,7 @@ local Composer = require("BetterChat/UI/Composer")
 local ChatSkin = require("BetterChat/UI/ChatSkin")
 local Toast = require("BetterChat/UI/Toast")
 local Conversations = require("BetterChat/UI/Conversations")
+local Mentions = require("BetterChat/UI/Mentions")
 
 local UI = { attachedTo = nil, cursor = 0 }
 BetterChatUI = UI
@@ -16,12 +17,25 @@ BetterChatUI = UI
 -- The options page must exist before the Options screen is first built.
 Settings.register()
 
+-- The engine refuses a layout change while a classic slash command is half
+-- typed; the composer only follows once the engine has switched, and the
+-- change is retried on the next focus.
 local function applyLayout()
 	local mode = Settings.layout()
-	if BetterChat.setInputMode then
-		BetterChat.setInputMode(mode == "classic" and "classic" or "segmented")
+	local engineMode = mode == "classic" and "classic" or "segmented"
+	if BetterChat.setInputMode(engineMode) then
+		Composer.setMode(mode)
+		UI.pendingLayout = nil
+	else
+		UI.pendingLayout = mode
 	end
-	Composer.setMode(mode)
+end
+
+local function applySettings()
+	BetterChat.setMentionWords(Settings.mentionWords())
+	if UI.attachedTo then
+		applyLayout()
+	end
 end
 
 local function attach()
@@ -34,14 +48,17 @@ local function attach()
 	Settings.load()
 	ChatSkin.attach(chat)
 	Composer.attach(chat, Settings.layout())
-	applyLayout()
+	applySettings()
+	local focus = chat.focus
+	chat.focus = function(self)
+		focus(self)
+		if UI.pendingLayout then
+			applyLayout()
+		end
+	end
 end
 
-Settings.onChange(function()
-	if UI.attachedTo then
-		applyLayout()
-	end
-end)
+Settings.onChange(applySettings)
 
 -- Toasts for incoming whispers while the chat is not being read. Only
 -- messages the engine classified count; an unclassified line never toasts.
@@ -67,7 +84,24 @@ local function onMessage()
 	end
 	local me = getPlayer() and getPlayer():getUsername()
 	for _, m in ipairs(rows) do
-		if m.classification == "whisper" and m.author and m.author ~= me and Settings.flag("toastWhispers") then
+		local fromOther = m.author and m.author ~= "" and m.author ~= me
+		if fromOther and m.mention and m.classification ~= "whisper" and Settings.flag("toastMentions") then
+			Toast.show({
+				kind = "mention",
+				stream = m.classification ~= "unknown" and m.classification or "general",
+				title = '"' .. m.author .. '" mentioned you',
+				body = m.message,
+				onClick = function()
+					if ISChat.instance then
+						ISChat.instance:focus()
+					end
+				end,
+			})
+			if Settings.flag("mentionSound") then
+				getSoundManager():playUISound("UIActivateButton")
+			end
+		end
+		if m.classification == "whisper" and fromOther and Settings.flag("toastWhispers") then
 			local author = m.author
 			Toast.show({
 				kind = "whisper",
@@ -112,6 +146,7 @@ Events.OnDisconnect.Add(function()
 	Bind.reset()
 end)
 extendGearMenu()
+Mentions.install()
 attach()
 
 return UI
