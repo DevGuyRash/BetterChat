@@ -108,6 +108,9 @@ local function exercise(existing)
 	proceedPM = function(text)
 		wire = text
 		calls = calls + 1
+		if text == "Bob still private" then
+			return "Bob"
+		end
 		return rejectPM and "" or "A[ Smith"
 	end
 	processSayMessage = function(body)
@@ -359,6 +362,52 @@ local function exercise(existing)
 	assert(B.composition().stream == "faction" and B.composition().recipient == "" and text == "meet at base")
 	entry:onPressDown()
 	assert(text == "" and not B.canSend())
+	-- Leave the newest public entry and resume the private destination, even with an empty body.
+	c:logChatCommand("/all hi")
+	B.setComposition({ stream = "whisper", recipient = "Bob", message = "" })
+	entry:onPressUp()
+	assert(text == "hi" and B.composition().stream == "general")
+	entry:onPressDown()
+	assert(text == "" and B.composition().stream == "whisper" and B.composition().recipient == "Bob")
+	typeKeys("still private")
+	entry:onPressUp()
+	entry:onPressUp()
+	entry:onPressDown()
+	entry:onPressDown()
+	entry:onPressDown()
+	assert(text == "still private" and B.composition().message == text and B.composition().recipient == "Bob")
+	now = 120000
+	entry:onCommandEntered()
+	assert(B.lastResult == "handed-to-game" and wire == "Bob still private")
+	c:focus()
+
+	-- The chip and whisperTo update the destination, then whisperTo focuses the chat window.
+	typeText("/kick Bob")
+	B.setComposition({ stream = "general", recipient = "", message = "" })
+	assert(text == "/kick Bob" and not B.canSend())
+	B.setComposition({ stream = "whisper", recipient = "Bob", message = "" })
+	c:focus()
+	assert(text == "/kick Bob" and B.composition().recipient == "Bob")
+	entry:onPressUp()
+	assert(text == "still private")
+	entry:onPressDown()
+	assert(text == "/kick Bob" and not B.canSend() and not B.setInputMode("classic"))
+	now = 124000
+	entry:onCommandEntered()
+	assert(stockCommand == "/kick Bob" and not ISChat.focused and wire == "Bob still private" and not said)
+	c:focus()
+	assert(text == "" and B.composition().stream == "whisper" and B.composition().recipient == "Bob")
+
+	-- Vanilla flattens newlines before matching stream prefixes. Retain and explain this ambiguous paste.
+	B.reasonText = function(code)
+		assert(code == "invalid-command")
+		return "Edit the command"
+	end
+	typeText("/f\nprivate")
+	entry:onCommandEntered()
+	assert(B.lastResult == "invalid-command" and notice == "BetterChat: Edit the command")
+	assert(ISChat.focused and text == "/f\nprivate" and stockCommand == "/kick Bob" and faction == "meet at base")
+	B.reasonText = nil
 	for _, cmd in ipairs({ "/kick Bob", "/help", "/me waves" }) do
 		typeText(cmd)
 		assert(not B.canSend() and not B.setInputMode("classic"))

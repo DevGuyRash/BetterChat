@@ -8,6 +8,7 @@ end
 B.installed = true
 local chat, syncing, line, pendingPrefix
 local localCommand
+local historyDrafts = {}
 local mode = "classic"
 local connected = true
 local lastNear, lastBoard = -60000, -60000
@@ -162,14 +163,23 @@ local function parseLine(text, implicit)
 	return parsed
 end
 
+local function showSegmented(d, command, focus)
+	localCommand = command ~= nil
+	B.resetCycle()
+	pendingPrefix = nil
+	write(command or d.message)
+	syncing = true
+	B.setComposition(d, focus)
+	syncing = false
+end
+
 local function readSegmented(text, history)
 	local d = B.composition()
-	local focus
-	localCommand = false
+	local command, focus
 	if text:sub(1, 1) == "/" or (history and text ~= "") then
 		local parsed = history and C.parse(text, streams, fallback()) or parseLine(text, fallback())
 		if parsed.stream == "command" or (not history and not text:find(" ", 1, true)) then
-			localCommand = true
+			command = text
 			d.message = ""
 		else
 			d = parsed
@@ -180,12 +190,7 @@ local function readSegmented(text, history)
 	else
 		d.message = text
 	end
-	B.resetCycle()
-	pendingPrefix = nil
-	write(localCommand and text or d.message)
-	syncing = true
-	B.setComposition(d, focus)
-	syncing = false
+	showSegmented(d, command, focus)
 end
 
 local function read()
@@ -237,7 +242,7 @@ local function read()
 end
 
 B.subscribe(function(d)
-	if not syncing then
+	if not syncing and not (mode == "segmented" and localCommand) then
 		localCommand = false
 		pendingPrefix = nil
 		write(render(d))
@@ -256,6 +261,7 @@ function B.setInputMode(nextMode)
 			return false
 		end
 		mode = nextMode
+		historyDrafts = {}
 		pendingPrefix = nil
 		B.resetCycle()
 		write(render(B.composition()))
@@ -313,6 +319,13 @@ local function switch()
 	end
 end
 
+local function rejectionHalo(reason)
+	local player = getPlayer()
+	if player then
+		player:setHaloNote("BetterChat: " .. ((B.reasonText and B.reasonText(reason)) or reason))
+	end
+end
+
 local function enter()
 	if not chat or not ISChat.focused then
 		return
@@ -328,12 +341,18 @@ local function enter()
 		local raw = chat.textEntry:getText()
 		if raw ~= line or C.parse(raw:gsub("[\r\n]", " "), streams, fallback()).stream ~= "command" then
 			B.lastResult = "invalid-command"
+			rejectionHalo(B.lastResult)
 			return
 		end
 		ISChat.onCommandEntered(chat.textEntry)
 		if not ISChat.focused then
-			line, localCommand = nil, false
-			B.setComposition({ stream = fallback(), recipient = "", message = "" })
+			localCommand = false
+			if mode == "segmented" then
+				write(B.composition().message)
+			else
+				line = nil
+				B.setComposition({ stream = fallback(), recipient = "", message = "" })
+			end
 		end
 		return
 	end
@@ -361,8 +380,8 @@ local function enter()
 		end
 	elseif reason == "slow-mode" then
 		chat.showSlowModeFeedback = true
-	elseif getPlayer() then
-		getPlayer():setHaloNote("BetterChat: " .. ((B.reasonText and B.reasonText(reason)) or reason))
+	else
+		rejectionHalo(reason)
 	end
 	B.lastResult = reason
 end
@@ -376,16 +395,23 @@ local function historyKey(previous, down)
 		if mode ~= "segmented" or not ISChat.focused then
 			return previous(entry)
 		end
+		read()
 		local tab = chat.chatText
+		local saved = historyDrafts[tab.tabID]
+		if tab.logIndex == 0 or not saved then
+			saved = { draft = B.composition(), command = localCommand and line or nil }
+		end
 		syncing = true
 		previous(entry)
 		syncing = false
 		local selected = tab.log[tab.logIndex]
-		if selected or down then
-			local text = entry:getInternalText()
-			if text == (selected or "") then
-				readSegmented(text, true)
-			end
+		local text = entry:getInternalText()
+		if selected and text == selected then
+			historyDrafts[tab.tabID] = saved
+			readSegmented(text, true)
+		elseif down and tab.logIndex == 0 and text == "" then
+			historyDrafts[tab.tabID] = nil
+			showSegmented(saved.draft, saved.command)
 		end
 	end
 end
@@ -396,6 +422,7 @@ local function install()
 		return
 	end
 	chat = window
+	historyDrafts = {}
 	if window.betterChatInstalled then
 		return
 	end
@@ -442,6 +469,7 @@ Events.OnDisconnect.Add(function()
 	connected = false
 	Relay.disconnect()
 	chat = nil
+	historyDrafts = {}
 	B.resetSession()
 	line, pendingPrefix, localCommand = nil, nil, false
 	lastNear, lastBoard = -60000, -60000
