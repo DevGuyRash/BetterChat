@@ -112,6 +112,7 @@ Events.OnAddMessage.Add(function(m, tab)
 		return
 	end
 	local channel = m:getChat()
+	local player = getPlayer()
 	B.observe({
 		author = m:getAuthor(),
 		message = m:getText(),
@@ -122,7 +123,7 @@ Events.OnAddMessage.Add(function(m, tab)
 		serverAuthor = m:isServerAuthor(),
 		serverAlert = m:isServerAlert(),
 		fromDiscord = m:isFromDiscord(),
-	})
+	}, player and player:getUsername(), player and player:getFullName())
 end)
 
 local function write(text, caret)

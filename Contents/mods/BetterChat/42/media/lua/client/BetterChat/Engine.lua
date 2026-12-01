@@ -28,6 +28,7 @@ function B.subscribe(fn)
 	end
 end
 
+local mentionWords = {}
 local streams = {}
 
 local function setDraft(d)
@@ -94,7 +95,45 @@ local function append(list, item, cap)
 	list[#list + 1] = item
 end
 
-function B.observe(record)
+function B.setMentionWords(words)
+	mentionWords = {}
+	for i = 1, math.min(#words, 32) do
+		local word = words[i]
+		if type(word) == "string" and #word > 0 and #word <= 128 then
+			mentionWords[#mentionWords + 1] = word:lower()
+		end
+	end
+end
+
+local function mentions(text, term)
+	if not term or term == "" then
+		return false
+	end
+	local start = 1
+	while true do
+		local first, last = text:find(term, start, true)
+		if not first then
+			return false
+		end
+		if
+			(first == 1 or not text:sub(first - 1, first - 1):match("[%w_]"))
+			and not text:sub(last + 1, last + 1):match("[%w_]")
+		then
+			return true
+		end
+		start = first + 1
+	end
+end
+
+function B.observe(record, username, character)
+	local text = (record.message or ""):lower()
+	record.mention = mentions(text, username and username:lower()) or mentions(text, character and character:lower())
+	for _, term in ipairs(mentionWords) do
+		if record.mention then
+			break
+		end
+		record.mention = mentions(text, term)
+	end
 	observationId = observationId + 1
 	record.id = observationId
 	record.classification = confirmedTypes[record.rawType] or "unknown"
