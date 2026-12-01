@@ -54,9 +54,24 @@ pub enum ExportMode {
     Body,
 }
 
+#[derive(Default, Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Audience {
+    Personal,
+    #[default]
+    Shared,
+}
+impl Audience {
+    fn shared(&self) -> bool {
+        *self == Self::Shared
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Grant {
+    #[serde(default, skip_serializing_if = "Audience::shared")]
+    pub audience: Audience,
     pub id: String,
     pub session: SessionKey,
     pub service: Service,
@@ -250,6 +265,8 @@ impl PrivateState {
         tx.pragma_update(None, "user_version", SCHEMA_VERSION)?;
         tx.commit()?;
         sync_parent(path)?;
+        db.execute_batch("CREATE TEMP TABLE session_grants(id TEXT PRIMARY KEY, data TEXT NOT NULL);
+            CREATE TEMP VIEW allowed_grants AS SELECT * FROM main.grants UNION ALL SELECT * FROM session_grants")?;
         Ok(Self { db, limits })
     }
 
@@ -282,21 +299,37 @@ impl PrivateState {
         tx.execute("DELETE FROM mappings", [])?;
         tx.execute("UPDATE meta SET value='1' WHERE key='paused'", [])?;
         tx.commit()?;
+        db.execute_batch("CREATE TEMP TABLE session_grants(id TEXT PRIMARY KEY, data TEXT NOT NULL);
+            CREATE TEMP VIEW allowed_grants AS SELECT * FROM main.grants UNION ALL SELECT * FROM session_grants")?;
         Ok(Self { db, limits })
     }
 
     pub fn approve_grant(&mut self, grant: &Grant, now: i64) -> Result<(), StateError> {
+        self.save_grant(grant, now, false)
+    }
+    pub(crate) fn clear_session(&mut self) -> Result<(), StateError> {
+        self.db.execute("DELETE FROM session_grants", [])?;
+        Ok(())
+    }
+    pub(crate) fn save_grant(
+        &mut self,
+        grant: &Grant,
+        now: i64,
+        session_only: bool,
+    ) -> Result<(), StateError> {
         validate_grant(grant)?;
         let serialized = serde_json::to_string(grant).map_err(|_| StateError::Invalid)?;
         let tx = self.db.transaction()?;
         clock(&tx, now)?;
         let old: Option<String> = tx
-            .query_row("SELECT data FROM grants WHERE id=?1", [&grant.id], |r| {
-                r.get(0)
-            })
+            .query_row(
+                "SELECT data FROM allowed_grants WHERE id=?1",
+                [&grant.id],
+                |r| r.get(0),
+            )
             .optional()?;
         {
-            let mut stmt = tx.prepare("SELECT data FROM grants WHERE id<>?1")?;
+            let mut stmt = tx.prepare("SELECT data FROM allowed_grants WHERE id<>?1")?;
             let rows = stmt.query_map([&grant.id], |r| r.get::<_, String>(0))?;
             let mut total = 0;
             let mut pair = 0;
@@ -329,7 +362,22 @@ impl PrivateState {
             tx.execute("UPDATE attachment SET active=0", [])?;
             tx.execute("DELETE FROM mappings", [])?;
         }
-        tx.execute("INSERT INTO grants(id,data) VALUES (?1,?2) ON CONFLICT(id) DO UPDATE SET data=excluded.data", params![grant.id, serialized])?;
+        let (other, insert) = if session_only {
+            (
+                "DELETE FROM grants WHERE id=?1",
+                "INSERT OR REPLACE INTO session_grants VALUES (?1,?2)",
+            )
+        } else {
+            (
+                "DELETE FROM session_grants WHERE id=?1",
+                "INSERT OR REPLACE INTO grants VALUES (?1,?2)",
+            )
+        };
+        if tx.execute(other, [&grant.id])? != 0 && session_only {
+            // The transaction rolls back so a temporary approval cannot erase a remembered grant.
+            return Err(StateError::OverlappingGrant);
+        }
+        tx.execute(insert, params![grant.id, serialized])?;
         tx.commit()?;
         Ok(())
     }
@@ -337,17 +385,22 @@ impl PrivateState {
     pub fn revoke_grant(&mut self, id: &str, now: i64) -> Result<(), StateError> {
         let tx = self.db.transaction()?;
         clock(&tx, now)?;
-        if tx.execute("DELETE FROM grants WHERE id=?1", [id])? != 0 {
-            retire_commands(&tx, None)?;
-            tx.execute("UPDATE attachment SET active=0", [])?;
-            tx.execute("DELETE FROM mappings", [])?;
+        let removed = tx.execute("DELETE FROM grants WHERE id=?1", [id])?
+            + tx.execute("DELETE FROM session_grants WHERE id=?1", [id])?;
+        if removed == 0 {
+            return Err(StateError::Invalid);
         }
+        retire_commands(&tx, None)?;
+        tx.execute("UPDATE attachment SET active=0", [])?;
+        tx.execute("DELETE FROM mappings", [])?;
         tx.commit()?;
         Ok(())
     }
 
     pub fn grants(&self, session: &SessionKey) -> Result<Vec<Grant>, StateError> {
-        let mut stmt = self.db.prepare("SELECT data FROM grants ORDER BY id")?;
+        let mut stmt = self
+            .db
+            .prepare("SELECT data FROM allowed_grants ORDER BY id")?;
         let mut result = Vec::new();
         for row in stmt.query_map([], |r| r.get::<_, String>(0))? {
             let grant: Grant = serde_json::from_str(&row?).map_err(|_| StateError::Corrupt)?;
@@ -876,7 +929,9 @@ fn validate_attachment(attachment: &Attachment, now: i64) -> Result<(), StateErr
 
 fn load_grant(db: &Connection, id: &str) -> Result<Option<Grant>, StateError> {
     let value: Option<String> = db
-        .query_row("SELECT data FROM grants WHERE id=?1", [id], |r| r.get(0))
+        .query_row("SELECT data FROM allowed_grants WHERE id=?1", [id], |r| {
+            r.get(0)
+        })
         .optional()?;
     value
         .map(|v| {

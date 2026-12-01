@@ -150,6 +150,26 @@ impl Discord {
                     }
                     Some("MESSAGE_CREATE") => {
                         if let Some(reply) = normalize(&event["d"], &installation) {
+                            if reply.reply_to.is_empty() {
+                                let channel = Http::json(
+                                    self.http
+                                        .get(&format!("channels/{}", reply.conversation))?
+                                        .header(
+                                            "Authorization",
+                                            token_header("Bot ", &self.token)?,
+                                        ),
+                                    false,
+                                )
+                                .await?;
+                                if channel["type"] != 1
+                                    || channel["id"] != reply.conversation
+                                    || !channel["recipients"].as_array().is_some_and(|users| {
+                                        users.len() == 1 && users[0]["id"] == reply.controller
+                                    })
+                                {
+                                    continue;
+                                }
+                            }
                             return Ok(ReceivedReply {
                                 reply,
                                 receipt: Receipt::Discord,
@@ -228,7 +248,10 @@ fn normalize(message: &Value, installation: &str) -> Option<IncomingReply> {
     {
         return None;
     }
-    let reference = message.get("message_reference")?;
+    let pairing = message.get("guild_id").is_none()
+        && message.get("message_reference").is_none()
+        && pairing_text(message, "content");
+    let reference = &message["message_reference"];
     if reference
         .get("type")
         .and_then(Value::as_u64)
@@ -249,12 +272,20 @@ fn normalize(message: &Value, installation: &str) -> Option<IncomingReply> {
         installation: installation.to_owned(),
         conversation,
         controller: snowflake(message.get("author")?, "id")?,
-        reply_to: snowflake(reference, "message_id")?,
+        reply_to: if pairing {
+            String::new()
+        } else {
+            snowflake(reference, "message_id")?
+        },
         message_id: snowflake(message, "id")?,
         timestamp_unix: OffsetDateTime::parse(message.get("timestamp")?.as_str()?, &Rfc3339)
             .ok()?
             .unix_timestamp(),
-        text: reply_text(message, "content")?,
+        text: if message.get("guild_id").is_some() && message["content"].as_str() == Some("") {
+            String::new()
+        } else {
+            reply_text(message, "content")?
+        },
     })
 }
 
@@ -288,4 +319,24 @@ fn escape(text: &str) -> String {
         }
     }
     result
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn user_identity_in_a_dm_and_empty_guild_reply() {
+        let mut message = json!({"type":0,"id":"3","channel_id":"4","author":{"id":"7","username":"someone else"},"timestamp":"2026-01-01T00:00:00Z","content":"BC-1234567890abcdef"});
+        let pairing = normalize(&message, "2").unwrap();
+        assert!(pairing.reply_to.is_empty());
+        assert_eq!(pairing.controller, "7");
+        message["guild_id"] = json!("11");
+        assert!(normalize(&message, "2").is_none());
+        message["type"] = json!(19);
+        message["message_reference"] = json!({"message_id":"1"});
+        message["content"] = json!("");
+        let reply = normalize(&message, "2").unwrap();
+        assert_eq!(reply.reply_to, "1");
+        assert!(reply.text.is_empty());
+    }
 }

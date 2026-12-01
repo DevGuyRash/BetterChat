@@ -103,6 +103,7 @@ pub struct Step {
     pub status: u16,
     pub response: Value,
     pub drop_response: bool,
+    pub check: Option<fn(&Value)>,
 }
 impl Step {
     pub fn new(method: &'static str, path: &str, response: Value) -> Self {
@@ -114,6 +115,7 @@ impl Step {
             status: 200,
             response,
             drop_response: false,
+            check: None,
         }
     }
     pub fn auth(mut self, authorization: &'static str) -> Self {
@@ -122,6 +124,10 @@ impl Step {
     }
     pub fn body(mut self, body: Value) -> Self {
         self.body = Some(body);
+        self
+    }
+    pub fn check(mut self, check: fn(&Value)) -> Self {
+        self.check = Some(check);
         self
     }
     pub fn status(mut self, status: u16) -> Self {
@@ -150,6 +156,9 @@ pub async fn http(steps: Vec<Step>) -> HttpFixture {
                 request.headers.get("authorization").map(String::as_str),
                 step.authorization
             );
+            if let Some(check) = step.check {
+                check(&request.body);
+            }
             if let Some(body) = step.body {
                 assert_eq!(request.body, body);
             }

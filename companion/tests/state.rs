@@ -18,6 +18,7 @@ fn pair() -> SessionKey {
 
 fn grant() -> Grant {
     Grant {
+        audience: Default::default(),
         id: "grant-1".into(),
         session: pair(),
         service: Service::Discord,

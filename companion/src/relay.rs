@@ -31,6 +31,7 @@ pub struct Status {
     pub phase: &'static str,
     pub identity: Option<SessionKey>,
     pub paused: bool,
+    pub stop_acknowledged: bool,
     pub game_drops: u64,
     pub companion_drops: u64,
     pub recent_transfers: std::collections::VecDeque<(Service, String, &'static str)>,
@@ -51,6 +52,17 @@ pub(crate) const BUILD_EVIDENCE: Capabilities = Capabilities {
     sends: &[],
     services: &[],
 };
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ControllerBinding {
+    pub installation: String,
+    pub conversation: String,
+    pub controller: String,
+}
+struct Pairing {
+    installation: String,
+    code: String,
+    expires: Instant,
+}
 struct Peer {
     hello: Hello,
     seen: Instant,
@@ -75,6 +87,11 @@ pub(crate) struct Relay {
     pub status: Status,
     evidence: Capabilities,
     challenge: String,
+    pairing: HashMap<Service, Pairing>,
+    pub bindings: HashMap<Service, ControllerBinding>,
+    process: String,
+    epoch: u32,
+    publish_failures: u8,
     heartbeat: u32,
     peer: Option<Peer>,
     active: Option<Active>,
@@ -97,6 +114,11 @@ impl Relay {
             },
             evidence,
             challenge: nonce(),
+            pairing: Default::default(),
+            bindings: Default::default(),
+            process: nonce(),
+            epoch: 0,
+            publish_failures: 0,
             heartbeat: 0,
             peer: None,
             active: None,
@@ -109,7 +131,8 @@ impl Relay {
     }
 
     pub fn cut(&mut self) -> Result<()> {
-        self.challenge = nonce();
+        self.epoch = self.epoch.checked_add(1).ok_or("epoch_exhausted")?;
+        self.challenge = format!("{}-{}", self.process, self.epoch);
         self.heartbeat = 0;
         self.acks = [None, None];
         self.ingested_generations = [0; 2];
@@ -125,17 +148,33 @@ impl Relay {
         }
         Ok(())
     }
+    fn publish_stop(&mut self) -> Result<()> {
+        match self.publish(Vec::new()) {
+            Err(reason @ ("exchange_replace" | "exchange_write")) => {
+                self.status.error = Some(reason);
+                Ok(())
+            }
+            result => result,
+        }
+    }
     pub fn revoke_attachment(&mut self) -> Result<()> {
         let retired = self.cut();
+        self.status.stop_acknowledged = false;
         self.status.phase = "stop_requested";
-        let published = self.publish(Vec::new());
+        let published = self.publish_stop();
         retired.and(published)
     }
     pub fn pause(&mut self) -> Result<()> {
+        if self.status.paused
+            && matches!(self.status.phase, "stop_requested" | "game_sending_stopped")
+        {
+            return Ok(());
+        }
         self.status.paused = true;
+        self.status.stop_acknowledged = false;
         self.status.phase = "stop_requested";
         let retired = self.cut();
-        let published = self.publish(Vec::new());
+        let published = self.publish_stop();
         let saved = self.db.pause(now()).map_err(|_| "ledger");
         published.and(retired).and(saved)
     }
@@ -147,7 +186,103 @@ impl Relay {
         self.status.phase = "awaiting_game";
         Ok(())
     }
+    pub fn begin_pairing(&mut self, service: Service) -> Result<String> {
+        let Some(ServiceStatus::Connected { installation, .. }) =
+            self.workers.get(&service).map(|w| w.status())
+        else {
+            return Err("provider_offline");
+        };
+        let code = format!("BC-{}", &nonce()[..16]);
+        self.bindings.remove(&service);
+        self.pairing.insert(
+            service,
+            Pairing {
+                installation,
+                code: code.clone(),
+                expires: Instant::now() + Duration::from_secs(300),
+            },
+        );
+        Ok(code)
+    }
+    pub fn reset_pairing(&mut self, service: Service) {
+        self.pairing.remove(&service);
+        self.bindings.remove(&service);
+    }
+    pub fn confirm_route(&mut self, g: &Grant, session_only: bool) -> Result<()> {
+        if !crate::policy::scope(&g.stream, g.target.as_deref().unwrap_or("")) {
+            return Err("invalid_grant");
+        }
+        let binding = self.bindings.get(&g.service);
+        if let Some(b) = binding
+            && (b.installation != g.installation || b.controller != g.controller)
+        {
+            return Err("controller_binding_changed");
+        }
+        let personal = binding.is_some_and(|b| b.conversation == g.conversation);
+        match g.audience {
+            crate::state::Audience::Personal if !personal => {
+                return Err("personal_destination_requires_pairing");
+            }
+            crate::state::Audience::Shared if personal => {
+                return Err("shared_destination_required");
+            }
+            _ => {}
+        }
+        if session_only && !self.live_session(&g.session) {
+            return Err("session_changed");
+        }
+        self.db
+            .save_grant(g, now(), session_only)
+            .map_err(|_| "grant_rejected")?;
+        self.revoke_attachment()
+    }
+    pub fn revoke_grant(&mut self, id: &str) -> Result<()> {
+        self.db
+            .revoke_grant(id, now())
+            .map_err(|_| "revoke_rejected")?;
+        self.revoke_attachment()
+    }
+    pub fn live_session(&self, session: &SessionKey) -> bool {
+        self.peer.as_ref().is_some_and(|p| {
+            &p.hello.session == session && p.seen.elapsed() < Duration::from_secs(5)
+        })
+    }
+    pub fn poll(&mut self) {
+        match self.tick() {
+            Ok(()) => {
+                self.publish_failures = 0;
+                self.status.error = None;
+            }
+            Err(reason) => {
+                let transient = matches!(reason, "exchange_replace" | "exchange_write");
+                self.publish_failures = if transient {
+                    self.publish_failures.saturating_add(1)
+                } else {
+                    0
+                };
+                if !self.status.paused && (!transient || self.publish_failures >= 3) {
+                    let _ = self.pause();
+                }
+                self.status.error = Some(reason);
+            }
+        }
+    }
     pub fn tick(&mut self) -> Result<()> {
+        if self
+            .peer
+            .as_ref()
+            .is_some_and(|p| p.seen.elapsed() > Duration::from_secs(5))
+        {
+            self.cut()?;
+            self.db.clear_session().map_err(|_| "ledger")?;
+            self.peer = None;
+            self.status.phase = "heartbeat_lost";
+            self.status.identity = None;
+        }
+        let was_paused = self.status.paused;
+        if was_paused {
+            self.events()?;
+        }
         let mut updates = Vec::new();
         for (i, name) in ["control-0.log", "control-1.log"].into_iter().enumerate() {
             match self.exchange.read(name) {
@@ -165,28 +300,20 @@ impl Relay {
                 Err(e) => return Err(e),
             }
         }
-        if self
-            .peer
-            .as_ref()
-            .is_some_and(|p| p.seen.elapsed() > Duration::from_secs(5))
-        {
-            self.cut()?;
-            self.peer = None;
-            self.status.phase = "heartbeat_lost";
-            self.status.identity = None;
-        }
         updates.sort_by_key(|h| (h.challenge == self.challenge, h.generation));
         if let Some(h) = updates.pop() {
             self.observe(h)?;
         }
-        self.events()?;
+        if !was_paused {
+            self.events()?;
+        }
         let mut records = Vec::new();
         if self.active.as_ref().is_some_and(|a| a.confirmed) {
             self.ingest()?;
             let a = self.active.as_ref().unwrap();
             let pending = self.db.pending(&a.id, now()).map_err(|_| "ledger")?;
             let mut ids = Vec::new();
-            for cmd in pending {
+            for cmd in pending.into_iter().take(1) {
                 let permitted = a.grants.iter().any(|g| {
                     g.id == cmd.grant_id
                         && policy::permission(
@@ -236,14 +363,18 @@ impl Relay {
             .active
             .as_ref()
             .is_some_and(|a| a.selection != h.selection);
+        if replaced {
+            self.db.clear_session().map_err(|_| "ledger")?;
+        }
         if replaced || changed {
             self.cut()?;
         }
         self.status.identity = Some(h.session.clone());
         self.status.game_drops = h.drops;
         if h.challenge == self.challenge {
-            if self.status.paused {
+            if self.status.paused || self.status.phase == "stop_requested" {
                 if h.attachment.is_empty() {
+                    self.status.stop_acknowledged = true;
                     self.status.phase = "game_sending_stopped";
                 }
             } else if !self.evidence.identity_and_bounded_read {
@@ -364,7 +495,19 @@ impl Relay {
         for (i, name) in ["outbox-0.log", "outbox-1.log"].into_iter().enumerate() {
             let f = match self.exchange.read(name) {
                 Ok(Some(f)) => f,
-                Ok(None) | Err("invalid_framing" | "checksum_mismatch") => continue,
+                Ok(None)
+                | Err(
+                    "invalid_framing"
+                    | "checksum_mismatch"
+                    | "invalid_utf8"
+                    | "invalid_counter"
+                    | "invalid_record"
+                    | "invalid_escape"
+                    | "invalid_attachment"
+                    | "unsupported_version"
+                    | "invalid_file"
+                    | "frame_too_large",
+                ) => continue,
                 Err(e) => return Err(e),
             };
             let ack = fields(&[
@@ -438,7 +581,7 @@ impl Relay {
         }
         for (g, attachment, target, text, expires) in jobs {
             let id = nonce();
-            if self.send(&g, &id, text, expires) {
+            if self.send(&g, &id, text, expires, false) {
                 self.posted.insert(
                     id,
                     Posting {
@@ -453,7 +596,7 @@ impl Relay {
         }
         Ok(())
     }
-    fn send(&self, g: &Grant, id: &str, text: String, expires_unix: i64) -> bool {
+    fn send(&self, g: &Grant, id: &str, text: String, expires_unix: i64, feedback: bool) -> bool {
         let Some(w) = self.workers.get(&g.service) else {
             return false;
         };
@@ -466,12 +609,17 @@ impl Relay {
             text,
             idempotency_key: id[..id.len().min(24)].into(),
         };
-        w.try_submit(OutgoingJob {
+        let job = OutgoingJob {
             id: id.into(),
             expected_installation: g.installation.clone(),
             expires_unix,
             message,
-        })
+        };
+        if feedback {
+            w.submit_feedback(job)
+        } else {
+            w.try_submit(job)
+        }
         .is_ok()
     }
     fn feedback(&self, g: &Grant, id: &str, outcome: &str) {
@@ -480,6 +628,7 @@ impl Relay {
             &nonce(),
             format!("BetterChat request {id}: {outcome}"),
             now() + 120,
+            true,
         );
     }
     pub fn test_post(&mut self, g: &Grant) -> Result<String> {
@@ -489,7 +638,13 @@ impl Relay {
         let w = self.workers.get(&g.service).ok_or("provider_offline")?;
         w.set_paused(false).map_err(|_| "provider_offline")?;
         let id = nonce();
-        if self.send(g, &id, "BetterChat connection test".into(), now() + 120) {
+        if self.send(
+            g,
+            &id,
+            "BetterChat connection test".into(),
+            now() + 120,
+            false,
+        ) {
             Ok(id)
         } else {
             Err("test_rejected")
@@ -508,95 +663,24 @@ impl Relay {
                 }
             }
         }
+        let mut error = None;
         for (service, event) in events {
-            match event {
-                WorkerEvent::Incoming {
-                    receipt_id,
-                    reply,
-                    paused,
-                } => {
-                    let decision = if paused {
-                        AcceptDecision::Rejected("paused")
-                    } else {
-                        self.db.accept_action(&reply, now()).map_err(|_| "ledger")?
-                    };
-                    let approved = self
-                        .active
-                        .as_ref()
-                        .and_then(|a| {
-                            a.grants.iter().find(|g| {
-                                g.service == service
-                                    && g.installation == reply.installation
-                                    && g.controller == reply.controller
-                                    && g.conversation == reply.conversation
-                            })
-                        })
-                        .cloned();
-                    match decision {
-                        AcceptDecision::Accepted(cmd) => {
-                            let g = self
-                                .active
-                                .as_ref()
-                                .filter(|a| a.confirmed)
-                                .and_then(|a| {
-                                    a.grants.iter().find(|g| {
-                                        g.id == cmd.grant_id
-                                            && policy::permission(
-                                                g,
-                                                &a.selection,
-                                                &cmd.stream,
-                                                cmd.target.as_deref().unwrap_or(""),
-                                            )
-                                            .speak
-                                    })
-                                })
-                                .cloned();
-                            if let Some(g) = g {
-                                self.feedback(&g, &cmd.id, "queued");
-                                self.decisions.insert(cmd.id);
-                            } else {
-                                self.db
-                                    .transition(&cmd.id, CommandStatus::Rejected, now())
-                                    .map_err(|_| "ledger")?;
-                            }
-                        }
-                        AcceptDecision::Rejected(reason) => {
-                            if let Some(g) = approved {
-                                self.feedback(&g, &reply.message_id, reason);
-                            }
-                        }
-                        AcceptDecision::Duplicate { .. } => (),
-                    }
-                    let _ = self.workers[&service].acknowledge(receipt_id);
-                }
-                WorkerEvent::Outgoing { id, outcome } => {
-                    let posting = self.posted.remove(&id);
-                    let outcome = match outcome {
-                        SendOutcome::Posted { message_id } => {
-                            if let Some(p) = posting {
-                                self.db
-                                    .record_post(
-                                        &p.grant.id,
-                                        &p.attachment,
-                                        &message_id,
-                                        p.target.as_deref(),
-                                        now(),
-                                    )
-                                    .map_err(|_| "ledger")?;
-                            }
-                            "posted"
-                        }
-                        SendOutcome::Rejected { .. } => "rejected",
-                        SendOutcome::OutcomeUnknown => "outcome_unknown",
-                    };
-                    if self.status.recent_transfers.len() >= 64 {
-                        self.status.recent_transfers.pop_front();
-                    }
-                    self.status
-                        .recent_transfers
-                        .push_back((service, id, outcome));
+            let receipt = match &event {
+                WorkerEvent::Incoming { receipt_id, .. } => Some(*receipt_id),
+                _ => None,
+            };
+            let decision = self.handle_event(service, event);
+            if let Some(id) = receipt {
+                if self.workers[&service].acknowledge(id).is_err() {
+                    error = Some("worker_stopped");
                 }
             }
+            if let Err(reason) = decision {
+                error = Some(reason);
+            }
+        }
+        if let Some(reason) = error {
+            return Err(reason);
         }
         for id in self.decisions.clone() {
             if self.db.status(&id).map_err(|_| "ledger")? != Some(CommandStatus::Queued) {
@@ -627,6 +711,127 @@ impl Relay {
                     };
                     self.feedback(g, &id, outcome);
                 }
+            }
+        }
+        Ok(())
+    }
+    fn handle_event(&mut self, service: Service, event: WorkerEvent) -> Result<()> {
+        match event {
+            WorkerEvent::Incoming {
+                receipt_id: _,
+                reply,
+                paused,
+            } => {
+                if reply.reply_to.is_empty() {
+                    if self.pairing.get(&service).is_some_and(|p| {
+                        p.expires > Instant::now()
+                            && p.installation == reply.installation
+                            && p.code == reply.text
+                    }) {
+                        self.bindings.insert(
+                            service,
+                            ControllerBinding {
+                                installation: reply.installation,
+                                conversation: reply.conversation,
+                                controller: reply.controller,
+                            },
+                        );
+                        self.pairing.remove(&service);
+                    }
+                    return Ok(());
+                }
+                let decision = if reply.text.is_empty() {
+                    AcceptDecision::Rejected(
+                        "message content unavailable; mention the bot or use a confirmed DM",
+                    )
+                } else if paused {
+                    AcceptDecision::Rejected("paused")
+                } else {
+                    self.db.accept_action(&reply, now()).map_err(|_| "ledger")?
+                };
+                let approved = if let Some(session) = self.status.identity.as_ref() {
+                    self.db
+                        .grants(session)
+                        .map_err(|_| "ledger")?
+                        .into_iter()
+                        .find(|g| {
+                            g.service == service
+                                && g.installation == reply.installation
+                                && g.controller == reply.controller
+                                && g.conversation == reply.conversation
+                        })
+                } else {
+                    None
+                };
+                match decision {
+                    AcceptDecision::Accepted(cmd) => {
+                        let g = self
+                            .active
+                            .as_ref()
+                            .filter(|a| a.confirmed)
+                            .and_then(|a| {
+                                a.grants.iter().find(|g| {
+                                    g.id == cmd.grant_id
+                                        && policy::permission(
+                                            g,
+                                            &a.selection,
+                                            &cmd.stream,
+                                            cmd.target.as_deref().unwrap_or(""),
+                                        )
+                                        .speak
+                                })
+                            })
+                            .cloned();
+                        if let Some(g) = g {
+                            self.feedback(&g, &cmd.id, "queued");
+                            self.decisions.insert(cmd.id);
+                        } else {
+                            self.db
+                                .transition(&cmd.id, CommandStatus::Rejected, now())
+                                .map_err(|_| "ledger")?;
+                        }
+                    }
+                    AcceptDecision::Rejected(reason) => {
+                        if let Some(g) = approved {
+                            self.feedback(&g, &reply.message_id, reason);
+                        }
+                    }
+                    AcceptDecision::Duplicate { .. } => (),
+                }
+            }
+            WorkerEvent::Outgoing { id, outcome } => {
+                let posting = self.posted.remove(&id);
+                let outcome = match outcome {
+                    SendOutcome::Posted { message_id } => {
+                        let mut posted = "posted";
+                        if let Some(p) = posting {
+                            let mapping = self.db.record_post(
+                                &p.grant.id,
+                                &p.attachment,
+                                &message_id,
+                                p.target.as_deref(),
+                                now(),
+                            );
+                            match mapping {
+                                Err(crate::state::StateError::Capacity) => {
+                                    posted = "posted_without_reply_mapping";
+                                    self.status.companion_drops =
+                                        self.status.companion_drops.saturating_add(1);
+                                }
+                                other => other.map_err(|_| "ledger")?,
+                            }
+                        }
+                        posted
+                    }
+                    SendOutcome::Rejected { .. } => "rejected",
+                    SendOutcome::OutcomeUnknown => "outcome_unknown",
+                };
+                if self.status.recent_transfers.len() >= 64 {
+                    self.status.recent_transfers.pop_front();
+                }
+                self.status
+                    .recent_transfers
+                    .push_back((service, id, outcome));
             }
         }
         Ok(())

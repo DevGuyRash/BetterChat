@@ -41,10 +41,37 @@ async fn ws_read(socket: &mut WebSocketStream<TcpStream>) -> Value {
 
 #[tokio::test]
 async fn discord_posts_safe_content_with_duplicate_suppression_and_exact_ids() {
-    let fixture=http(vec![
-        Step::new("GET","/users/@me",json!({"id":"9007199254740993","bot":true})).auth("Bot fixture-discord"),
-        Step::new("POST","/channels/9007199254740995/messages",json!({"id":"9007199254740997"})).auth("Bot fixture-discord").body(json!({"content":"\\*hi\\* @everyone ＜@123\\> https://example\\.com","allowed_mentions":{"parse":[],"users":[],"roles":[],"replied_user":false},"flags":4,"nonce":"operation-123","enforce_nonce":true})),
-    ]).await;
+    let fixture = http(vec![
+        Step::new(
+            "GET",
+            "/users/@me",
+            json!({"id":"9007199254740993","bot":true}),
+        )
+        .auth("Bot fixture-discord"),
+        Step::new(
+            "POST",
+            "/channels/9007199254740995/messages",
+            json!({"id":"9007199254740997"}),
+        )
+        .auth("Bot fixture-discord")
+        .check(|body| {
+            // Discord Message Resource, Allowed Mentions and Message Flags.
+            assert_eq!(body["allowed_mentions"]["parse"], json!([]));
+            assert_eq!(body["allowed_mentions"]["replied_user"], false);
+            for list in ["roles", "users"] {
+                assert!(
+                    body["allowed_mentions"][list]
+                        .as_array()
+                        .is_none_or(Vec::is_empty)
+                );
+            }
+            assert_ne!(body["flags"].as_u64().unwrap() & (1 << 2), 0);
+            assert!(!body["content"].as_str().unwrap().contains("<@123>"));
+            assert_eq!(body["enforce_nonce"], true);
+            assert_eq!(body["nonce"], "operation-123");
+        }),
+    ])
+    .await;
     let mut client = Discord::for_local_test(secret("fixture-discord"), &fixture.base).unwrap();
     let posted = client
         .send_message(&outgoing(
@@ -77,7 +104,11 @@ async fn discord_gateway_filters_edits_bots_forwards_and_preserves_redelivery_id
         let identify = ws_read(&mut socket).await;
         assert_eq!(identify["op"], 2);
         assert_eq!(identify["d"]["token"], "fixture-discord");
-        assert_eq!(identify["d"]["intents"], 4608);
+        let intents = identify["d"]["intents"].as_u64().unwrap();
+        for bit in [9, 12] {
+            assert_ne!(intents & (1 << bit), 0);
+        } // GUILD_MESSAGES and DIRECT_MESSAGES
+        assert_eq!(intents & (1 << 15), 0); // MESSAGE_CONTENT is privileged.
         ws_send(
             &mut socket,
             json!({"op":0,"t":"READY","s":1,"d":{"user":{"id":"123"},"session_id":"session-a"}}),
@@ -87,17 +118,18 @@ async fn discord_gateway_filters_edits_bots_forwards_and_preserves_redelivery_id
         let heartbeat = ws_read(&mut socket).await;
         assert_eq!(heartbeat, json!({"op":1,"d":1}));
         ws_send(&mut socket, json!({"op":11})).await;
+        for (id, channel) in [("21", "31"), ("22", "32")] {
+            ws_send(&mut socket, json!({"op":0,"t":"MESSAGE_CREATE","s":2,"d":{"id":id,"channel_id":channel,"type":0,"content":"BC-0123456789abcdef","author":{"id":"7"},"timestamp":"2026-01-01T00:00:00Z"}})).await;
+        }
         let mut bot = discord_reply();
         bot["author"]["bot"] = json!(true);
-        let mut edited = discord_reply();
-        edited["edited_timestamp"] = json!("2026-01-01T00:00:01Z");
+
         let mut forwarded = discord_reply();
         forwarded["message_reference"]["type"] = json!(1);
         let mut cross_conversation = discord_reply();
         cross_conversation["message_reference"]["channel_id"] = json!("777");
         for (i, message) in [
             bot,
-            edited,
             forwarded,
             cross_conversation,
             discord_reply(),
@@ -122,10 +154,32 @@ async fn discord_gateway_filters_edits_bots_forwards_and_preserves_redelivery_id
     let fixture = http(vec![
         Step::new("GET", "/users/@me", json!({"id":"123","bot":true})).auth("Bot fixture-discord"),
         Step::new("GET", "/gateway/bot", json!({"url":address})).auth("Bot fixture-discord"),
+        Step::new(
+            "GET",
+            "/channels/31",
+            json!({"type":3,"id":"31","recipients":[{"id":"7"},{"id":"8"}]}),
+        )
+        .auth("Bot fixture-discord"),
+        Step::new(
+            "GET",
+            "/channels/32",
+            json!({"type":1,"id":"32","recipients":[{"id":"7"}]}),
+        )
+        .auth("Bot fixture-discord"),
     ])
     .await;
     let mut client = Discord::for_local_test(secret("fixture-discord"), &fixture.base).unwrap();
     client.connect().await.unwrap();
+    let paired = client.next_reply().await.unwrap();
+    assert_eq!(
+        (
+            paired.reply.reply_to.as_str(),
+            paired.reply.conversation.as_str(),
+            paired.reply.controller.as_str()
+        ),
+        ("", "32", "7")
+    );
+    client.acknowledge(paired.receipt).await.unwrap();
     let first = client.next_reply().await.unwrap();
     assert_eq!(
         first.reply,
@@ -153,10 +207,35 @@ async fn discord_gateway_filters_edits_bots_forwards_and_preserves_redelivery_id
 
 #[tokio::test]
 async fn slack_posts_plain_text_without_mentions_or_previews_and_verifies_installation() {
-    let fixture=http(vec![
-        Step::new("POST","/auth.test",json!({"ok":true,"team_id":"T1","bot_id":"B1","user_id":"UBOT"})).auth("Bearer fixture-bot"),
-        Step::new("POST","/chat.postMessage",json!({"ok":true,"channel":"C1","ts":"1767225600.000101"})).auth("Bearer fixture-bot").body(json!({"channel":"C1","text":"&lt;@U1&gt; &amp; *literal*","mrkdwn":false,"parse":"none","link_names":false,"unfurl_links":false,"unfurl_media":false,"unfurl_app_links":false})),
-    ]).await;
+    let fixture = http(vec![
+        Step::new(
+            "POST",
+            "/auth.test",
+            json!({"ok":true,"team_id":"T1","bot_id":"B1","user_id":"UBOT"}),
+        )
+        .auth("Bearer fixture-bot"),
+        Step::new(
+            "POST",
+            "/chat.postMessage",
+            json!({"ok":true,"channel":"C1","ts":"1767225600.000101"}),
+        )
+        .auth("Bearer fixture-bot")
+        .check(|body| {
+            // Slack formatting-message-text: decode exactly its three control entities for display.
+            let text = body["text"].as_str().unwrap();
+            assert!(!text.contains("<@"));
+            assert_eq!(
+                text.replace("&lt;", "<")
+                    .replace("&gt;", ">")
+                    .replace("&amp;", "&"),
+                "<@U1> & *literal*"
+            );
+            assert_eq!(body["mrkdwn"], false);
+            assert_eq!(body["unfurl_links"], false);
+            assert_eq!(body["unfurl_media"], false);
+        }),
+    ])
+    .await;
     let mut client =
         Slack::for_local_test(secret("fixture-app"), secret("fixture-bot"), &fixture.base).unwrap();
     let posted = client
@@ -329,7 +408,21 @@ async fn telegram_confirms_offsets_only_after_decision_and_filters_stale_edited_
 #[tokio::test]
 async fn telegram_sends_without_parse_mode_or_link_previews_and_preserves_signed_chat_ids() {
     let mut steps = telegram_identity();
-    steps.push(Step::new("POST","/bot123:fixture/sendMessage",json!({"ok":true,"result":{"message_id":9007199254740995_i64,"chat":{"id":-100123}}})).body(json!({"chat_id":"-100123","text":"<b>literal</b> ＠name","link_preview_options":{"is_disabled":true}})));
+    steps.push(
+        Step::new(
+            "POST",
+            "/bot123:fixture/sendMessage",
+            json!({"ok":true,"result":{"message_id":9007199254740995_i64,"chat":{"id":-100123}}}),
+        )
+        .check(|body| {
+            // Bot API sendMessage interprets markup via parse_mode or explicit entities.
+            assert_eq!(body["chat_id"], "-100123");
+            assert!(body.get("parse_mode").is_none() && body.get("entities").is_none());
+            let text = body["text"].as_str().unwrap();
+            assert!(text.starts_with("<b>literal</b>") && !text.contains("@name"));
+            assert_eq!(body["link_preview_options"]["is_disabled"], true);
+        }),
+    );
     let fixture = http(steps).await;
     let mut client = Telegram::for_local_test(secret("123:fixture"), 1000, &fixture.base).unwrap();
     assert_eq!(

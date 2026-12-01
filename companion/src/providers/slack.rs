@@ -223,8 +223,15 @@ fn normalize(payload: &Value, installation: &str, team_id: &str) -> Option<Incom
         return None;
     }
     let message_id = nonempty(event, "ts")?;
-    let reply_to = nonempty(event, "thread_ts")?;
-    if message_id == reply_to || timestamp(&reply_to).is_none() {
+    let pairing = event["channel_type"] == "im"
+        && event.get("thread_ts").is_none()
+        && pairing_text(event, "text");
+    let reply_to = if pairing {
+        String::new()
+    } else {
+        nonempty(event, "thread_ts")?
+    };
+    if message_id == reply_to || (!pairing && timestamp(&reply_to).is_none()) {
         return None;
     }
     Some(IncomingReply {
@@ -240,4 +247,24 @@ fn normalize(payload: &Value, installation: &str, team_id: &str) -> Option<Incom
             .replace("&gt;", ">")
             .replace("&amp;", "&"),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn direct_pairing_uses_slack_user_and_team() {
+        let mut payload = json!({"type":"event_callback","team_id":"T1","event":{"type":"message","channel_type":"im","channel":"D2","user":"U3","ts":"1700000000.000001","text":"BC-0123456789abcdef"}});
+        let reply = normalize(&payload, "T1:B1", "T1").unwrap();
+        assert_eq!(
+            (
+                reply.controller.as_str(),
+                reply.conversation.as_str(),
+                reply.reply_to.as_str()
+            ),
+            ("U3", "D2", "")
+        );
+        payload["event"]["channel_type"] = json!("channel");
+        assert!(normalize(&payload, "T1:B1", "T1").is_none());
+    }
 }

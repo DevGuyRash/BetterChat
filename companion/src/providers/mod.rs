@@ -98,7 +98,7 @@ pub struct PostedMessage {
     pub message_id: String,
 }
 
-/// A transport receipt is acknowledged only after the core durably decides the action.
+/// Transport receipt for one incoming event. Its acknowledgement lets the worker receive again.
 #[derive(Debug, PartialEq, Eq)]
 pub enum Receipt {
     Discord,
@@ -141,7 +141,7 @@ impl fmt::Display for ProviderError {
             Self::Unavailable => "provider unavailable",
             Self::Protocol => "invalid provider response",
             Self::Disconnected => "provider connection ended",
-            Self::PendingAcknowledgement => "provider receipt awaits a durable decision",
+            Self::PendingAcknowledgement => "provider receipt awaits acknowledgement",
             Self::WebhookConfigured => "Telegram webhook is configured; polling was not started",
             Self::Ambiguous => "provider send outcome unknown",
         })
@@ -409,6 +409,12 @@ fn snowflake(value: &Value, field: &str) -> Option<String> {
     } else {
         None
     }
+}
+fn pairing_text(message: &Value, field: &str) -> bool {
+    message[field]
+        .as_str()
+        .and_then(|s| s.strip_prefix("BC-"))
+        .is_some_and(|s| s.len() == 16 && s.bytes().all(|b| b.is_ascii_hexdigit()))
 }
 fn reply_text(value: &Value, field: &str) -> Option<String> {
     let text = value.get(field)?.as_str()?;

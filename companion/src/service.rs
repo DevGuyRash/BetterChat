@@ -134,6 +134,7 @@ struct Control {
 }
 
 struct AcceptedJob {
+    feedback: bool,
     job: OutgoingJob,
     permit: OwnedSemaphorePermit,
     pause_epoch: u64,
@@ -243,19 +244,25 @@ impl ProviderWorker {
         }
         self.control.send_if_modified(|state| {
             let changed = state.paused != paused;
-            if changed && paused {
+            if paused {
                 match state.pause_epoch.checked_add(1) {
                     Some(epoch) => state.pause_epoch = epoch,
                     None => state.stopped = true,
                 }
             }
             state.paused = paused;
-            changed
+            changed || paused
         });
         Ok(())
     }
 
     pub fn try_submit(&self, job: OutgoingJob) -> Result<(), WorkerError> {
+        self.submit(job, false)
+    }
+    pub(crate) fn submit_feedback(&self, job: OutgoingJob) -> Result<(), WorkerError> {
+        self.submit(job, true)
+    }
+    fn submit(&self, job: OutgoingJob, feedback: bool) -> Result<(), WorkerError> {
         if job.id.is_empty()
             || job.id.len() > MAX_ID_BYTES
             || job.expected_installation.is_empty()
@@ -274,7 +281,7 @@ impl ProviderWorker {
         if state.stopped || self.jobs.is_closed() {
             return Err(WorkerError::Stopped);
         }
-        if state.paused {
+        if state.paused && !feedback {
             return Err(WorkerError::Paused);
         }
         let permit = self
@@ -284,6 +291,7 @@ impl ProviderWorker {
             .map_err(|_| WorkerError::Full)?;
         self.jobs
             .try_send(AcceptedJob {
+                feedback,
                 job,
                 permit,
                 pause_epoch: state.pause_epoch,
@@ -294,7 +302,7 @@ impl ProviderWorker {
             })
     }
 
-    /// Queue the provider receipt only after the core has committed its durable decision.
+    /// Release the outstanding provider receipt after processing or declining the event.
     pub fn acknowledge(&self, receipt_id: u64) -> Result<(), WorkerError> {
         self.acknowledgements
             .try_send(receipt_id)
@@ -396,9 +404,7 @@ async fn run_worker(
                 .clone(),
             paused: state.paused,
         });
-        if state.paused {
-            cancel_queued(&mut jobs, &events, "paused");
-        }
+
         let receive_enabled = pending_receipt.is_none();
         let ready = tokio::select! {
             biased;
@@ -418,7 +424,7 @@ async fn run_worker(
             Ready::Job(None) | Ready::Acknowledge(None) => break,
             Ready::Job(Some(accepted)) => {
                 let current = *control.borrow();
-                let outcome = if current.paused
+                let outcome = if (current.paused && !accepted.feedback)
                     || current.stopped
                     || accepted.pause_epoch != current.pause_epoch
                 {

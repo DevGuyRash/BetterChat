@@ -240,9 +240,12 @@ fn normalize(update: &Value, installation: &str, started: i64) -> Option<Incomin
     if timestamp_unix < started {
         return None;
     }
-    let original = message.get("reply_to_message")?;
+    let original = &message["reply_to_message"];
+    let pairing = message.pointer("/chat/type").and_then(Value::as_str) == Some("private")
+        && original.is_null()
+        && pairing_text(message, "text");
     let conversation = numeric_id(message.pointer("/chat/id")?)?;
-    if numeric_id(original.pointer("/chat/id")?)? != conversation
+    if (!pairing && numeric_id(original.pointer("/chat/id")?)? != conversation)
         || message.get("external_reply").is_some()
     {
         return None;
@@ -252,7 +255,11 @@ fn normalize(update: &Value, installation: &str, started: i64) -> Option<Incomin
         installation: installation.to_owned(),
         conversation,
         controller: numeric_id(message.pointer("/from/id")?)?,
-        reply_to: numeric_id(original.get("message_id")?)?,
+        reply_to: if pairing {
+            String::new()
+        } else {
+            numeric_id(original.get("message_id")?)?
+        },
         message_id: numeric_id(message.get("message_id")?)?,
         timestamp_unix,
         text: reply_text(message, "text")?,

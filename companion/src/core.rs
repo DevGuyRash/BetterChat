@@ -91,10 +91,7 @@ impl Core {
                 loop {
                     {
                         let Ok(mut r) = worker.lock() else { break };
-                        if let Err(reason) = r.tick() {
-                            let _ = r.pause();
-                            r.status.error = Some(reason);
-                        }
+                        r.poll();
                     }
                     if rx.recv_timeout(Duration::from_secs(1))
                         != Err(mpsc::RecvTimeoutError::Timeout)
@@ -124,21 +121,26 @@ impl Core {
     pub fn command_status(&self, id: &str) -> Result<Option<crate::state::CommandStatus>> {
         self.relay()?.db.status(id).map_err(|_| "ledger")
     }
+    pub fn begin_pairing(&self, service: Service) -> Result<String> {
+        self.relay()?.begin_pairing(service)
+    }
+    pub fn controller_binding(&self, service: Service) -> Result<Option<crate::ControllerBinding>> {
+        Ok(self.relay()?.bindings.get(&service).cloned())
+    }
     pub fn grants(&self, session: &SessionKey) -> Result<Vec<Grant>> {
         self.relay()?.db.grants(session).map_err(|_| "ledger")
     }
     pub fn confirm(&self, g: &Grant) -> Result<()> {
-        if !crate::policy::scope(&g.stream, g.target.as_deref().unwrap_or("")) {
-            return Err("invalid_grant");
-        }
-        let mut r = self.relay()?;
-        r.revoke_attachment()?;
-        r.db.approve_grant(g, now()).map_err(|_| "grant_rejected")
+        self.confirm_route(g, false)
+    }
+    pub fn confirm_session(&self, g: &Grant) -> Result<()> {
+        self.confirm_route(g, true)
+    }
+    fn confirm_route(&self, g: &Grant, session_only: bool) -> Result<()> {
+        self.relay()?.confirm_route(g, session_only)
     }
     pub fn revoke(&self, id: &str) -> Result<()> {
-        let mut r = self.relay()?;
-        r.revoke_attachment()?;
-        r.db.revoke_grant(id, now()).map_err(|_| "ledger")
+        self.relay()?.revoke_grant(id)
     }
     pub fn store_credential(
         &self,
@@ -161,6 +163,7 @@ impl Core {
             r.revoke_attachment()
                 .map_err(|_| crate::credentials::CredentialError::Unavailable)?;
             r.workers.remove(&service);
+            r.reset_pairing(service);
         }
         drop(r);
         OsCredentialStore.store(key, secret)
@@ -172,6 +175,7 @@ impl Core {
             if relay.workers.contains_key(&service) {
                 relay.revoke_attachment()?;
                 relay.workers.remove(&service);
+                relay.reset_pairing(service);
             }
         }
         let worker = ProviderWorker::start(service, &OsCredentialStore, now()).map_err(

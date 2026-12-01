@@ -7,6 +7,6 @@ mod relay;
 pub mod service;
 pub mod state;
 pub mod wire;
-pub use relay::{Capabilities, Status};
+pub use relay::{Capabilities, ControllerBinding, Status};
 mod core;
 pub use core::Core;

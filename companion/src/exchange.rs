@@ -60,6 +60,9 @@ impl Exchange {
 
     pub(crate) fn publish(&self, frame: &Frame) -> Result<(), &'static str> {
         let bytes = wire::encode(frame).map_err(|e| e.code())?;
+        if bytes.len() > 16 * 1024 {
+            return Err("snapshot_limit");
+        }
         let mut tmp =
             tempfile::NamedTempFile::new_in(&self.directory).map_err(|_| "exchange_write")?;
         tmp.write_all(&bytes).map_err(|_| "exchange_write")?;
@@ -72,6 +75,26 @@ impl Exchange {
 #[cfg(all(test, unix))]
 mod tests {
     use super::*;
+    #[test]
+    fn oversized_snapshot_preserves_the_last_publication() {
+        let tmp = tempfile::tempdir().unwrap();
+        let exchange = Exchange::open(tmp.path()).unwrap();
+        let mut frame = Frame {
+            attachment: "game".into(),
+            generation: 1,
+            first_sequence: 1,
+            records: vec![vec!["ok".into()]],
+        };
+        exchange.publish(&frame).unwrap();
+        // Two 8192-byte fields already fill 16 KiB before framing and delimiters.
+        frame.records = vec![vec!["x".repeat(8192), "y".repeat(8192)]];
+        assert_eq!(exchange.publish(&frame), Err("snapshot_limit"));
+        assert_eq!(
+            exchange.read("inbound.log").unwrap().unwrap().records[0][0],
+            "ok"
+        );
+    }
+
     #[test]
     fn untrusted_slot_cannot_redirect_file_io() {
         use std::os::unix::fs::symlink;

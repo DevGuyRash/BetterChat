@@ -17,6 +17,7 @@ fn shared_lifecycle_admission_contract() {
             account: "account".into(),
         };
         let grant = Grant {
+            audience: Default::default(),
             id: "grant".into(),
             session: session.clone(),
             service: Service::Discord,
