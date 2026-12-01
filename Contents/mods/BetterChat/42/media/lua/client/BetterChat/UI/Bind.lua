@@ -1,0 +1,266 @@
+-- Binds the UI port to the engine's public API (the global BetterChat, see
+-- docs/engine.md). All translation between the engine's vocabulary and the
+-- UI's lives here: stream names to labels, reason codes to sentences, roster
+-- sources to sections.
+local Port = require("BetterChat/UI/Port")
+
+local Bind = {}
+
+local LABELS = {
+	say = "Say",
+	yell = "Shout",
+	whisper = "Whisper",
+	faction = "Faction",
+	safehouse = "Safehouse",
+	general = "All",
+	admin = "Admin",
+}
+
+local REASONS = {
+	disconnected = "Not connected to a server",
+	["unknown-stream"] = "Not a chat stream",
+	["stream-unavailable"] = "Not available to you right now",
+	["wrong-tab"] = "Lives on another chat tab",
+	["empty-message"] = "Type a message",
+	["invalid-recipient"] = "This name can't be whispered",
+	["multiline-whisper"] = "Whispers must be one line",
+	["character-limit"] = "Too long for this server",
+	["slow-mode"] = "Slow mode",
+}
+
+function Bind.reason(code)
+	if not code then
+		return nil
+	end
+	return REASONS[code] or code
+end
+
+local function commandFor(name)
+	for _, s in ipairs(ISChat.allChatStreams) do
+		if s.name == name then
+			return string.gsub(s.shortCommand or s.command, "%s+$", "")
+		end
+	end
+	return nil
+end
+
+-- The roster section for a name: the freshest observation's source.
+local function sourceOf(row)
+	local best, at = "author", -1
+	for source, t in pairs(row.sources or {}) do
+		if t > at then
+			best, at = source, t
+		end
+	end
+	if best == "author" then
+		return "seen"
+	end
+	return best
+end
+
+local pinned = {}
+
+local function recentRecipients()
+	local seen, order = {}, {}
+	local list = BetterChat.history("whisper")
+	for i = #list, 1, -1 do
+		local r = list[i].recipient
+		if r and r ~= "" and not seen[r] then
+			seen[r] = true
+			order[#order + 1] = r
+		end
+	end
+	return seen
+end
+
+local function compose(changes)
+	local d = BetterChat.composition()
+	for k, v in pairs(changes) do
+		d[k] = v
+	end
+	BetterChat.setComposition(d)
+end
+
+local api = {}
+
+function api.streams()
+	local rows = {}
+	for _, s in ipairs(BetterChat.streams()) do
+		if LABELS[s.name] then
+			rows[#rows + 1] = {
+				id = s.name,
+				label = LABELS[s.name],
+				command = commandFor(s.name),
+				available = s.available,
+				reason = Bind.reason(s.reason),
+			}
+		end
+	end
+	return rows
+end
+
+function api.composition()
+	local d = BetterChat.composition()
+	return {
+		stream = d.stream,
+		recipient = d.recipient ~= "" and d.recipient or nil,
+		text = d.message,
+	}
+end
+
+function api.setStream(id)
+	compose({ stream = id })
+end
+function api.setRecipient(name)
+	compose({ recipient = name or "" })
+end
+function api.setText(text)
+	compose({ message = text or "" })
+end
+
+function api.complete(fragment, step)
+	if not fragment or fragment == "" then
+		return nil
+	end
+	if step == 0 then
+		local rows = BetterChat.roster(fragment, "recent")
+		return rows[1] and rows[1].name or nil
+	end
+	return BetterChat.cycle(fragment, step)
+end
+
+function api.resetCompletion()
+	BetterChat.resetCycle()
+end
+
+function api.roster(query)
+	local recent = recentRecipients()
+	local rows = {}
+	local now = getTimestampMs()
+	for _, r in ipairs(BetterChat.roster(query, "recent")) do
+		rows[#rows + 1] = {
+			username = r.name,
+			source = sourceOf(r),
+			seenAgo = r.lastSeen and math.max(0, math.floor((now - r.lastSeen) / 1000)) or nil,
+			pinned = pinned[r.name] == true,
+			recent = recent[r.name] == true,
+		}
+	end
+	-- Pinned names stay listed even when no source has seen them lately.
+	for name in pairs(pinned) do
+		local found = false
+		for i = 1, #rows do
+			if rows[i].username == name then
+				found = true
+				break
+			end
+		end
+		local q = string.lower(query or "")
+		if not found and string.sub(string.lower(name), 1, #q) == q then
+			rows[#rows + 1] = { username = name, source = "pinned", pinned = true }
+		end
+	end
+	return rows
+end
+
+function api.setPinned(name, on)
+	pinned[name] = on and true or nil
+end
+
+function api.canSend()
+	local ok, reason = BetterChat.canSend()
+	return ok, Bind.reason(reason)
+end
+
+function api.send()
+	local ok, outcome = BetterChat.send()
+	return ok, Bind.reason(outcome)
+end
+
+function api.slowModeRemainingMs()
+	local chat = ISChat.instance
+	if not chat or not chat.timerMessageSlowMode then
+		return 0
+	end
+	return math.max(0, chat.timerMessageSlowMode - getTimestampMs())
+end
+
+function api.characterLimit()
+	local options = getServerOptions and getServerOptions()
+	return options and options:getInteger("ChatMessageCharacterLimit") or nil
+end
+
+-- Mirrors the engine's own wire rule (BetterChatComposer.payload).
+function api.recipientProblem(name)
+	if not name or name == "" then
+		return nil
+	end
+	if string.find(name, '[%c"]') then
+		return "This name can't be whispered"
+	end
+	return nil
+end
+
+local readUpTo = 0
+
+function api.conversations()
+	local byPartner, order = {}, {}
+	local function touch(partner, at, text, outgoing)
+		local row = byPartner[partner]
+		if not row then
+			row = { partner = partner, unread = 0 }
+			byPartner[partner] = row
+			order[#order + 1] = row
+		end
+		if not row.at or at >= row.at then
+			row.at, row.last, row.outgoing = at, text, outgoing
+		end
+		return row
+	end
+	for _, h in ipairs(BetterChat.history("whisper")) do
+		if h.recipient ~= "" then
+			touch(h.recipient, h.at or 0, h.message, true)
+		end
+	end
+	for _, m in ipairs(BetterChat.messages()) do
+		-- Only whispers the engine has classified count; unknown stays out.
+		if m.classification == "whisper" and m.author then
+			local row = touch(m.author, m.at or 0, m.message, false)
+			if m.id > readUpTo then
+				row.unread = row.unread + 1
+			end
+		end
+	end
+	table.sort(order, function(a, b)
+		return (a.at or 0) > (b.at or 0)
+	end)
+	return order
+end
+
+function api.markConversationsRead()
+	local all = BetterChat.messages()
+	if #all > 0 then
+		readUpTo = all[#all].id
+	end
+end
+
+function api.whisperTo(name)
+	compose({ stream = "whisper", recipient = name, message = "" })
+	if ISChat.instance then
+		ISChat.instance:focus()
+	end
+	Port.changed("composition")
+end
+
+function Bind.install()
+	if Bind.done then
+		return
+	end
+	Bind.done = true
+	Port.bind(api)
+	BetterChat.subscribe(function()
+		Port.changed("composition")
+	end)
+end
+
+return Bind
