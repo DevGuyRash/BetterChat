@@ -62,3 +62,14 @@ for _, case in ipairs({
 	local rows = B.messages()
 	assert(rows[#rows].mention == case[2], case[1])
 end
+
+local online = R.search({ nearby = { Bob = 1, ["Bob Smith"] = 1 } }, "Bob")
+local whisper = { { name = "whisper", command = "/w " } }
+local partial = C.parse("/w Bob Sm", whisper, "say")
+C.resolveUnquoted(partial, "Bob Sm", online)
+assert(partial.editing and partial.recipient == "Bob Sm" and partial.message == "")
+local full = C.parse("/w Bob Smith hello", whisper, "say")
+C.resolveUnquoted(full, "Bob Smith hello", online)
+assert(full.recipient == "Bob Smith" and full.message == "hello")
+local explicit = C.parse('/w "Bob" Smith hello', whisper, "say")
+assert(explicit.recipient == "Bob" and explicit.message == "Smith hello")

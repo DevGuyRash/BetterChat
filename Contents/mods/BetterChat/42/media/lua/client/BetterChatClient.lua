@@ -147,7 +147,7 @@ local function render(d)
 end
 
 local function read(typing)
-	if syncing or not ISChat.focused then
+	if syncing or not chat or not ISChat.focused then
 		return
 	end
 	local text = chat.textEntry:getInternalText()
@@ -167,7 +167,13 @@ local function read(typing)
 	end
 	local prefix, rest = text:match("^(/[^ ]+ )(.*)$")
 	local newCommand = prefix and rest:match("^%s*(/.*)$")
-	if newCommand and line and line:sub(1, #prefix) == prefix and not line:sub(#prefix + 1):find("%S") then
+	if
+		newCommand
+		and not localCommand
+		and line
+		and line:sub(1, #prefix) == prefix
+		and not line:sub(#prefix + 1):find("%S")
+	then
 		write(newCommand)
 		text = newCommand
 	end
@@ -228,7 +234,7 @@ function B.setInputMode(nextMode)
 end
 
 local function switch()
-	if not ISChat.focused then
+	if not chat or not ISChat.focused then
 		return
 	end
 	read()
@@ -278,11 +284,14 @@ local function switch()
 end
 
 local function enter()
+	if not chat or not ISChat.focused then
+		return
+	end
 	read()
 	local d = B.composition()
 	-- Only an explicit local slash command goes through the stock command handler.
 	if mode == "classic" and localCommand then
-		if not ISChat.focused or C.parse(chat.textEntry:getInternalText(), streams, fallback()).stream ~= "command" then
+		if C.parse(chat.textEntry:getInternalText(), streams, fallback()).stream ~= "command" then
 			return
 		end
 		ISChat.onCommandEntered(chat.textEntry)
@@ -332,6 +341,10 @@ local function install()
 		return
 	end
 	chat = window
+	if window.betterChatInstalled then
+		return
+	end
+	window.betterChatInstalled = true
 	local entry = chat.textEntry
 	local focus, unfocus = chat.focus, chat.unfocus
 	local otherKey = entry.onOtherKey
