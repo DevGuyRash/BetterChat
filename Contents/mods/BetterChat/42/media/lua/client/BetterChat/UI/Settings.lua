@@ -12,6 +12,9 @@ local GUIDE_URL = "https://github.com/DevGuyRash/BetterChat/blob/main/docs/compa
 
 local LAYOUTS = { "segmented", "chip", "classic" }
 
+-- The bridge's own record of what this build has verified in a real game.
+local BuildEvidence = require("BetterChat/Bridge/BuildEvidence")
+
 -- Streams the player can allow to relay, in the bridge's wire names. Faction
 -- and safehouse need a stable group identity the game has not been shown to
 -- provide, so they are not offered here yet.
@@ -56,14 +59,26 @@ function Settings.flag(id)
 	return value(id) == true
 end
 
+-- ModOptions.ini is plain text any mod can write, so the work done on it is
+-- bounded: at most this many characters are read and this many words kept.
+local MENTION_TEXT_MAX = 512
+local MENTION_WORDS_MAX = 32
+
 -- Extra words that count as mentions, split on commas, trimmed, lowercased.
 function Settings.mentionWords()
-	local raw = value("mentionWords") or ""
+	local raw = value("mentionWords")
+	if type(raw) ~= "string" then
+		return {}
+	end
+	raw = string.sub(raw, 1, MENTION_TEXT_MAX)
 	local words = {}
 	for part in string.gmatch(raw, "[^,]+") do
 		local w = string.lower((string.gsub(string.gsub(part, "^%s+", ""), "%s+$", "")))
 		if w ~= "" then
 			words[#words + 1] = w
+			if #words >= MENTION_WORDS_MAX then
+				break
+			end
 		end
 	end
 	return words
@@ -73,7 +88,7 @@ end
 -- records. The companion's own grant still has the final say: the effective
 -- permission is the intersection, so this can only narrow what it allows.
 function Settings.relaySelections()
-	local opt = options and options:getOption("relayStreams")
+	local opt = options and options:getOption("relayStreams2")
 	local selections = {}
 	if not opt then
 		return selections
@@ -121,7 +136,6 @@ function Settings.register()
 	layout:addItem("Classic")
 
 	options:addTitle("Notifications")
-	options:addTickBox("toastWhispers", "Pop up whispers while the chat is faded", true)
 	options:addTickBox("toastMentions", "Pop up mentions while the chat is faded", true)
 	options:addTickBox("mentionSound", "Play a sound for whispers and mentions", true)
 	options:addTextEntry(
@@ -135,11 +149,18 @@ function Settings.register()
 	options:addDescription(
 		"The relay needs the free BetterChat companion running on this computer. It is off until you turn it on there, it asks before relaying anything on each server, and your tokens stay in the companion, never in the game."
 	)
+	if not BuildEvidence.connectionIdentity then
+		options:addDescription(
+			"This version keeps relaying from the game switched off until it has been verified in a real game. You can set up the companion and send test messages; chat will start relaying in a later update."
+		)
+	end
 	options:addButton("getCompanion", "Get the companion", "Opens the BetterChat release page.", function()
 		openLink(RELEASES_URL)
 	end)
+	-- A new id: the game restores these ticks by position, and an older build
+	-- listed different streams, so old saved ticks must not land on new rows.
 	local relay = options:addMultipleTickBox(
-		"relayStreams",
+		"relayStreams2",
 		"Streams I allow to relay",
 		"What may leave the game. The companion must also allow it, and it asks before relaying on each server. Whispers relay other players' words; follow your server's rules."
 	)
