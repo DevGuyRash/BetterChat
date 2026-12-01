@@ -44,7 +44,7 @@ fn service_guide(s: Service) -> (&'static str, &'static str) {
     match s {
         Service::Discord => (
             "Create a Discord bot (Discord's guide)",
-            "https://discord.com/developers/docs/quick-start/getting-started",
+            "https://docs.discord.com/developers/quick-start/getting-started",
         ),
         Service::Slack => (
             "Create a Slack app with Socket Mode (Slack's guide)",
