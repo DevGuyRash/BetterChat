@@ -35,10 +35,12 @@ impl Core {
         Self::start(exchange, false)
     }
     fn start(exchange: &Path, initialize: bool) -> Result<Self> {
-        let exchange = exchange.canonicalize().map_err(|_| "exchange_missing")?;
         let dirs =
             ProjectDirs::from("org", "BetterChat", "BetterChat").ok_or("private_directory")?;
-        let base = dirs.data_local_dir();
+        Self::start_in(exchange, initialize, dirs.data_local_dir())
+    }
+    fn start_in(exchange: &Path, initialize: bool, base: &Path) -> Result<Self> {
+        let exchange = exchange.canonicalize().map_err(|_| "exchange_missing")?;
         if base.starts_with(&exchange) || exchange.starts_with(base) {
             return Err("overlapping_directories");
         }
@@ -214,5 +216,54 @@ impl Drop for Core {
         if let Ok(mut r) = self.relay.lock() {
             let _ = r.pause();
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::process::Command;
+
+    #[test]
+    fn lock_is_per_exchange_and_released_on_process_exit() {
+        const CHILD_DIR: &str = "BETTERCHAT_LOCK_TEST_CHILD_DIR";
+        if let Some(root) = std::env::var_os(CHILD_DIR) {
+            let root = Path::new(&root);
+            let data = root.join("data");
+            let other = root.join("other");
+            let alias = other.join("..").join("exchange");
+            assert_eq!(
+                Core::start_in(&alias, false, &data).err(),
+                Some("already_running")
+            );
+            let alternate_case = root.join("EXCHANGE");
+            if alternate_case.try_exists().unwrap() {
+                assert_eq!(
+                    Core::start_in(&alternate_case, false, &data).err(),
+                    Some("already_running")
+                );
+            }
+            let _independent = Core::start_in(&other, true, &data).unwrap();
+            // Exit with the other exchange locked, without running Core::drop.
+            std::process::exit(0);
+        }
+
+        let tmp = tempfile::tempdir().unwrap();
+        let data = tmp.path().join("data");
+        let exchange = tmp.path().join("exchange");
+        let other = tmp.path().join("other");
+        fs::create_dir(&exchange).unwrap();
+        fs::create_dir(&other).unwrap();
+        let _owner = Core::start_in(&exchange, true, &data).unwrap();
+        let child = Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "core::tests::lock_is_per_exchange_and_released_on_process_exit",
+            ])
+            .env(CHILD_DIR, tmp.path())
+            .output()
+            .unwrap();
+        assert!(child.status.success(), "{child:?}");
+        Core::start_in(&other, false, &data).unwrap();
     }
 }
