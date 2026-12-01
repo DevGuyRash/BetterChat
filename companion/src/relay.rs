@@ -687,10 +687,10 @@ impl Relay {
                 _ => None,
             };
             let decision = self.handle_event(service, event);
-            if let Some(id) = receipt {
-                if self.workers[&service].acknowledge(id).is_err() {
-                    error = Some("worker_stopped");
-                }
+            if let Some(id) = receipt
+                && self.workers[&service].acknowledge(id).is_err()
+            {
+                error = Some("worker_stopped");
             }
             if let Err(reason) = decision {
                 error = Some(reason);
