@@ -313,6 +313,11 @@ fn grant_changes_and_revocation_retire_existing_attachment_authority() {
     assert_eq!(state.pending("attachment-1", NOW).unwrap().len(), 1);
     let mut changed = grant();
     changed.controller = "replacement-controller".into();
+    assert_eq!(
+        state.approve_grant(&changed, NOW),
+        Err(StateError::GrantIdConflict)
+    );
+    state.revoke_grant(&changed.id, NOW).unwrap();
     state.approve_grant(&changed, NOW).unwrap();
     assert_eq!(
         state.status(&command.id).unwrap(),
@@ -585,7 +590,10 @@ fn private_grants_are_bounded_per_exact_pair_including_updates() {
     extra.session.account = "other-account".into();
     state.approve_grant(&extra, NOW).unwrap();
     extra.session = pair();
-    assert_eq!(state.approve_grant(&extra, NOW), Err(StateError::Capacity));
+    assert_eq!(
+        state.approve_grant(&extra, NOW),
+        Err(StateError::GrantIdConflict)
+    );
     assert_eq!(state.grants(&pair()).unwrap().len(), 16);
 }
 
@@ -719,12 +727,14 @@ fn outcomes_keep_the_original_exact_grant_and_never_follow_changed_authority() {
     changed.conversation = "different-conversation".into();
     changed.installation = "different-installation".into();
     changed.session.account = "different-account".into();
+    state.revoke_grant(&original.id, NOW).unwrap();
     state.approve_grant(&changed, NOW).unwrap();
     let mut other_attachment = attachment("other-account-attachment", NOW);
     other_attachment.session = changed.session.clone();
     state.attach(&other_attachment, NOW).unwrap();
     assert!(state.take_outcomes(&changed, NOW).unwrap().is_empty());
     assert!(state.take_outcomes(&original, NOW).unwrap().is_empty());
+    state.revoke_grant(&changed.id, NOW).unwrap();
     state.approve_grant(&original, NOW).unwrap();
     state
         .attach(&attachment("original-account-attachment", NOW), NOW)
@@ -891,6 +901,7 @@ fn restricted_whispers_and_group_destinations_require_the_exact_observed_target(
         Err(StateError::Inactive)
     );
     let mut faction = grant();
+    faction.id = "faction-grant".into();
     faction.stream = "faction".into();
     faction.target = Some("faction-instance-1".into());
     state.approve_grant(&faction, NOW).unwrap();
@@ -900,7 +911,7 @@ fn restricted_whispers_and_group_destinations_require_the_exact_observed_target(
     state.attach(&group_attachment, NOW).unwrap();
     assert_eq!(
         state.record_post(
-            "grant-1",
+            &faction.id,
             "group-attachment",
             "new-faction",
             Some("faction-instance-2"),
@@ -910,7 +921,7 @@ fn restricted_whispers_and_group_destinations_require_the_exact_observed_target(
     );
     state
         .record_post(
-            "grant-1",
+            &faction.id,
             "group-attachment",
             "original-faction",
             Some("faction-instance-1"),
@@ -954,11 +965,14 @@ fn overlapping_grants_cannot_assign_one_export_to_multiple_controllers() {
     changed.target = Some("Bob".into());
     assert_eq!(
         state.approve_grant(&changed, NOW),
-        Err(StateError::OverlappingGrant)
+        Err(StateError::GrantIdConflict)
     );
     changed.target = alice.target.clone();
     changed.controller = "controller-3".into();
-    state.approve_grant(&changed, NOW).unwrap();
+    assert_eq!(
+        state.approve_grant(&changed, NOW),
+        Err(StateError::GrantIdConflict)
+    );
     let mut independent = alice;
     independent.id = "independent-conversation".into();
     independent.conversation = "different-conversation".into();
@@ -1003,4 +1017,42 @@ fn unrestricted_whisper_confirmation_requires_an_explicit_target_field() {
     assert!(serde_json::from_value::<Grant>(value.clone()).is_err());
     value["target"] = serde_json::Value::Null;
     assert_eq!(serde_json::from_value::<Grant>(value).unwrap().target, None);
+}
+
+#[test]
+fn colliding_ids_cannot_redirect_approved_routes() {
+    let (_dir, mut state) = setup(Limits::default());
+    let original = grant();
+    let edits: &[fn(&mut Grant)] = &[
+        |g| g.installation = "other-bot".into(),
+        |g| g.controller = "other-controller".into(),
+        |g| g.audience = betterchat_companion::state::Audience::Personal,
+        |g| g.service = Service::Slack,
+        |g| g.conversation = "other-room".into(),
+        |g| g.target = Some("Other User".into()),
+        |g| g.target = None,
+        |g| {
+            g.stream = "general".into();
+            g.target = None;
+        },
+        |g| g.session.server = "other-server".into(),
+        |g| g.session.account = "other-account".into(),
+    ];
+    for edit in edits {
+        let mut collision = original.clone();
+        edit(&mut collision);
+        assert_eq!(
+            state.approve_grant(&collision, NOW),
+            Err(StateError::GrantIdConflict)
+        );
+    }
+    assert_eq!(
+        state.grants(&pair()).unwrap().as_slice(),
+        std::slice::from_ref(&original)
+    );
+    let mut changed = original;
+    changed.mode = ExportMode::Notice;
+    changed.speak = false;
+    state.approve_grant(&changed, NOW).unwrap();
+    assert_eq!(state.grants(&pair()).unwrap(), [changed]);
 }
