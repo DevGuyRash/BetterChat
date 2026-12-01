@@ -31,18 +31,24 @@ fn first_run_lock_restart_and_missing_ledger() {
     writeln!(instance.stdin.take().unwrap(), "confirm {grant}\nquit").unwrap();
     assert!(instance.wait().unwrap().success());
     let mut next = cli("run")
+        .stderr(Stdio::piped())
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .spawn()
         .unwrap();
     writeln!(
         next.stdin.take().unwrap(),
-        "grants {{\"server\":\"server\",\"account\":\"id\"}}\nstatus\nquit"
+        "binding telegram\npair telegram\nconfirm-session {grant}\ngrants {{\"server\":\"server\",\"account\":\"id\"}}\nstatus\nquit"
     )
     .unwrap();
     let result = next.wait_with_output().unwrap();
     let out = String::from_utf8(result.stdout).unwrap();
     assert!(result.status.success());
+    assert!(out.contains("Unpaired"));
+    assert_eq!(
+        String::from_utf8(result.stderr).unwrap(),
+        "provider_offline\nsession_changed\n"
+    );
     assert!(out.contains(grant) && out.contains("paused: true"), "{out}");
     assert!(std::fs::read_dir(&exchange).unwrap().next().is_none());
     let ledger_dir = std::fs::read_dir(data.join("betterchat"))

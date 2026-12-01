@@ -22,7 +22,7 @@ The desktop window and the interactive CLI each hold one `betterchat_companion::
 
 Private state is under the platform's per-user local application data directory, in a subdirectory keyed by the canonical exchange directory. The application locks that subdirectory before opening its ledger. Each provider account needs its own confirmed installation and conversation identifiers. The Discord and Telegram installation keys are bot ids. Slack uses the authenticated workspace and bot ids joined with a colon. OS credential entries use the service name `org.betterchat.companion`. Credential entry, setup and grants run unelevated.
 
-The pairing result supplies the provider-authenticated `installation`, `controller` and private `conversation` IDs. Use the first two fields for either audience. For `Audience::Personal`, use the returned conversation as well. For `Audience::Shared`, obtain the intended shared conversation separately and show its identity before confirmation. The core rejects a shared grant pointing at the paired private conversation with `shared_destination_required`. A stale controller or installation yields `controller_binding_changed`. Pairing proves control of the sending account. Confirming the grant authorizes a particular destination and set of rights. A connection or credential replacement clears pending pairing and its in-memory result. Existing JSON grants without an audience load as shared. Rust callers constructing a `Grant` supply its `audience` field.
+The pairing result supplies the provider-authenticated `installation`, `controller` and private `conversation` IDs. Use the first two fields for either audience. For `Audience::Personal`, use the returned conversation as well. For `Audience::Shared`, obtain the intended shared conversation separately and show its identity before confirmation. The core rejects a shared grant pointing at the paired private conversation with `shared_destination_required`. A stale controller or installation yields `controller_binding_changed`. Pairing proves control of the sending account. Confirming the grant authorizes a particular destination and set of rights. Reconfirming the same rights or resuming an already running relay preserves the attachment and its pending requests. A connection or credential replacement clears pending pairing and its in-memory result. Existing JSON grants without an audience load as shared. Rust callers constructing a `Grant` supply its `audience` field.
 
 Confirmed Discord guild routes can receive a reply with an empty content field. The companion informs the approved controller that content was unavailable and suggests mentioning the bot or using a confirmed DM. Rejection feedback contains the request identifier and reason. It can be sent while game relay is paused. Provider outage or queue saturation can still prevent feedback from reaching the phone.
 
@@ -30,13 +30,15 @@ Confirmed Discord guild routes can receive a reply with an empty content field. 
 
 Build with `taskset -c 0,1 cargo build --manifest-path companion/Cargo.toml -j 2` on Linux. Run `betterchat-companion init EXCHANGE` once, then `betterchat-companion run EXCHANGE`. The interactive process accepts commands on stdin and continues polling between commands. EOF and `quit` shut down the core. For a disposable test, point `EXCHANGE` and `XDG_DATA_HOME` at separate scratch directories.
 
-For a Telegram installation with bot id 7, conversation 8 and controller 9, the following commands approve a notification-only whisper route to an exact correspondent and exercise the provider connection. Replace all example ids with the ones confirmed by the operator. Enter the token only at the credential prompt. Wait for the authenticated installation to appear in status before testing.
+Connect the service, then run `pair telegram`. Send the displayed code from your own account in a private chat with the bot. Run `binding telegram` to read the verified controller, installation and private conversation. The example below assumes those IDs are 9, 7 and 8 respectively. Replace them with the returned values. Use `confirm-session` in place of `confirm` to limit approval to the currently observed game session.
 
 ```text
 credential telegram-bot
 connect telegram
 status
-confirm {"id":"whisper-notice","session":{"server":"server-id","account":"account-id"},"service":"telegram","installation":"7","conversation":"8","controller":"9","stream":"whisper","target":"Exact User","mode":"notice","speak":true}
+pair telegram
+binding telegram
+confirm {"audience":"personal","id":"whisper-notice","session":{"server":"server-id","account":"account-id"},"service":"telegram","installation":"7","conversation":"8","controller":"9","stream":"whisper","target":"Exact User","mode":"notice","speak":true}
 resume
 test ["server-id","account-id","whisper-notice"]
 status

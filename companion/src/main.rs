@@ -9,6 +9,15 @@ use std::{
     path::Path,
 };
 
+fn service(value: &str) -> Result<Service, &'static str> {
+    match value {
+        "discord" => Ok(Service::Discord),
+        "slack" => Ok(Service::Slack),
+        "telegram" => Ok(Service::Telegram),
+        _ => Err("unknown_provider"),
+    }
+}
+
 fn run() -> Result<(), &'static str> {
     let mut args = std::env::args_os().skip(1);
     let mode = args
@@ -34,13 +43,17 @@ fn run() -> Result<(), &'static str> {
         let result = (|| -> Result<(), &'static str> {
             match cmd {
                 "help" => println!(
-                    "status | outcome COMMAND_ID | confirm GRANT_JSON | grants SESSION_JSON | revoke GRANT_ID | credential KEY | credential-status KEY | connect SERVICE | test [SERVER,ACCOUNT,GRANT_ID] | pause | resume | quit"
+                    "status | outcome COMMAND_ID | confirm GRANT_JSON | confirm-session GRANT_JSON | pair SERVICE | binding SERVICE | grants SESSION_JSON | revoke GRANT_ID | credential KEY | credential-status KEY | connect SERVICE | test [SERVER,ACCOUNT,GRANT_ID] | pause | resume | quit"
                 ),
                 "status" => println!("{:?} {:?}", core.status()?, core.capabilities()),
                 "outcome" => println!("{:?}", core.command_status(tail)?),
-                "confirm" => {
+                "confirm" | "confirm-session" => {
                     let grant: Grant = serde_json::from_str(tail).map_err(|_| "invalid_grant")?;
-                    core.confirm(&grant)?;
+                    if cmd == "confirm-session" {
+                        core.confirm_session(&grant)?;
+                    } else {
+                        core.confirm(&grant)?;
+                    }
                 }
                 "grants" => {
                     let session: SessionKey =
@@ -71,12 +84,15 @@ fn run() -> Result<(), &'static str> {
                             .map_err(|error| error.message())?;
                     }
                 }
-                "connect" => core.connect(match tail {
-                    "discord" => Service::Discord,
-                    "slack" => Service::Slack,
-                    "telegram" => Service::Telegram,
-                    _ => return Err("unknown_provider"),
-                })?,
+                "connect" => core.connect(service(tail)?)?,
+                "pair" => println!("{}", core.begin_pairing(service(tail)?)?),
+                "binding" => match core.controller_binding(service(tail)?)? {
+                    Some(b) => println!(
+                        "installation={} controller={} private_conversation={}",
+                        b.installation, b.controller, b.conversation
+                    ),
+                    None => println!("Unpaired"),
+                },
                 "pause" => core.pause()?,
                 "resume" => core.resume()?,
                 "test" => {
