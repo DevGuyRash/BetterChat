@@ -305,7 +305,7 @@ impl PrivateState {
     }
 
     pub fn approve_grant(&mut self, grant: &Grant, now: i64) -> Result<(), StateError> {
-        self.save_grant(grant, now, false)
+        self.save_grant(grant, now, false).map(|_| ())
     }
     pub(crate) fn clear_session(&mut self) -> Result<(), StateError> {
         self.db.execute("DELETE FROM session_grants", [])?;
@@ -316,7 +316,7 @@ impl PrivateState {
         grant: &Grant,
         now: i64,
         session_only: bool,
-    ) -> Result<(), StateError> {
+    ) -> Result<bool, StateError> {
         validate_grant(grant)?;
         let serialized = serde_json::to_string(grant).map_err(|_| StateError::Invalid)?;
         let tx = self.db.transaction()?;
@@ -357,7 +357,8 @@ impl PrivateState {
                 return Err(StateError::Capacity);
             }
         }
-        if old.as_deref() != Some(serialized.as_str()) {
+        let rights_changed = old.as_deref() != Some(serialized.as_str());
+        if rights_changed {
             retire_commands(&tx, None)?;
             tx.execute("UPDATE attachment SET active=0", [])?;
             tx.execute("DELETE FROM mappings", [])?;
@@ -379,7 +380,7 @@ impl PrivateState {
         }
         tx.execute(insert, params![grant.id, serialized])?;
         tx.commit()?;
-        Ok(())
+        Ok(rights_changed)
     }
 
     pub fn revoke_grant(&mut self, id: &str, now: i64) -> Result<(), StateError> {
@@ -445,6 +446,7 @@ impl PrivateState {
         clock(&tx, now)?;
         retire_commands(&tx, None)?;
         tx.execute("DELETE FROM mappings", [])?;
+        tx.execute("UPDATE attachment SET active=0", [])?;
         tx.execute("UPDATE meta SET value='1' WHERE key='paused'", [])?;
         tx.commit()?;
         Ok(())

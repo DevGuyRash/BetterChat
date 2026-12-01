@@ -175,6 +175,12 @@ fn whisper_notification_and_phone_reply_through_lua_and_file_exchange() {
     assert_eq!(relay.revoke_grant("missing"), Err("revoke_rejected"));
     assert_eq!(relay.challenge, epoch);
     assert!(relay.active.as_ref().unwrap().confirmed);
+    relay.confirm_route(&grant, false).unwrap();
+    relay.resume().unwrap();
+    assert_eq!(
+        relay.challenge, epoch,
+        "reapplying existing rights preserves the live attachment"
+    );
     step("observe");
     let mut attempts = 0;
     for _ in 0..150 {
@@ -245,6 +251,18 @@ fn whisper_notification_and_phone_reply_through_lua_and_file_exchange() {
     assert!(posts.lock().unwrap()[4].ends_with("paused"));
     // Force a real replacement error by making the target a directory.
     relay.resume().unwrap();
+    assert!(!relay.status.stop_acknowledged);
+    relay.test_post(&grant).unwrap();
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while posts.lock().unwrap().len() < 6 {
+        assert!(Instant::now() < deadline);
+        relay.events().unwrap();
+        thread::sleep(Duration::from_millis(10));
+    }
+    assert!(matches!(
+        relay.workers[&Service::Telegram].status(),
+        ServiceStatus::Connected { paused: true, .. }
+    ));
     let snapshot = dir.join("inbound.log");
     std::fs::remove_file(&snapshot).unwrap();
     std::fs::create_dir(&snapshot).unwrap();
@@ -296,7 +314,8 @@ fn whisper_notification_and_phone_reply_through_lua_and_file_exchange() {
     provider.join().unwrap();
     assert_eq!(attempts, 1);
     let posted = posts.lock().unwrap();
-    assert_eq!(posted.len(), 5, "{posted:?}");
+    assert_eq!(posted[5], "BetterChat connection test");
+    assert_eq!(posted.len(), 6, "{posted:?}");
     assert_eq!(posted[0], "New whisper from Test User");
     assert!(posted[1].ends_with("queued"));
     assert!(posted[2].ends_with("handed to the game"), "{posted:?}");
@@ -355,4 +374,143 @@ fn approval_ends_with_the_game_incarnation_or_companion_process() {
             .unwrap()
             .is_empty()
     );
+}
+
+#[test]
+fn game_reports_apply_only_to_the_command_in_the_published_snapshot() {
+    let tmp = tempfile::tempdir().unwrap();
+    let grant = Grant {
+        audience: Default::default(),
+        id: "route".into(),
+        session: SessionKey {
+            server: "server".into(),
+            account: "account".into(),
+        },
+        service: Service::Slack,
+        installation: "workspace:bot".into(),
+        conversation: "channel".into(),
+        controller: "user".into(),
+        stream: "general".into(),
+        target: None,
+        mode: ExportMode::Body,
+        speak: true,
+    };
+    let mut db = PrivateState::initialize(&tmp.path().join("ledger"), Limits::default()).unwrap();
+    db.approve_grant(&grant, now()).unwrap();
+    let mut relay = Relay::new(
+        db,
+        Exchange::open(tmp.path()).unwrap(),
+        Capabilities {
+            identity_and_bounded_read: true,
+            exports: &["general"],
+            sends: &["general"],
+            services: &[Service::Slack],
+        },
+    );
+    relay.resume().unwrap();
+    let control = |relay: &mut Relay, generation, attachment: &str, results: Vec<Record>| {
+        let mut records = vec![
+            fields(&[
+                "hello",
+                "server",
+                "account",
+                &relay.challenge,
+                attachment,
+                if attachment.is_empty() { "0" } else { "1" },
+            ]),
+            fields(&["select", "general", "", "body", "1"]),
+        ];
+        records.extend(results);
+        relay
+            .observe(
+                policy::hello(Frame {
+                    attachment: "game".into(),
+                    generation,
+                    first_sequence: 1,
+                    records,
+                })
+                .unwrap(),
+            )
+            .unwrap();
+    };
+    control(&mut relay, 1, "", vec![]);
+    control(&mut relay, 2, "", vec![]);
+    let attachment = relay.active.as_ref().unwrap().id.clone();
+    control(&mut relay, 3, &attachment, vec![]);
+    relay
+        .db
+        .record_post(&grant.id, &attachment, "post", None, now())
+        .unwrap();
+    for message in ["first", "second"] {
+        let reply = crate::providers::IncomingReply {
+            service: grant.service,
+            installation: grant.installation.clone(),
+            conversation: grant.conversation.clone(),
+            controller: grant.controller.clone(),
+            reply_to: "post".into(),
+            message_id: message.into(),
+            timestamp_unix: now(),
+            text: message.into(),
+        };
+        relay
+            .handle_event(
+                grant.service,
+                WorkerEvent::Incoming {
+                    receipt_id: 1,
+                    reply,
+                    paused: false,
+                },
+            )
+            .unwrap();
+    }
+    let queue = relay.db.pending(&attachment, now()).unwrap();
+    assert_eq!(queue.len(), 2);
+    let published_bodies = |relay: &Relay| {
+        relay
+            .exchange
+            .read("inbound.log")
+            .unwrap()
+            .unwrap()
+            .records
+            .into_iter()
+            .filter(|row| row[0] == "send")
+            .map(|row| row[4].clone())
+            .collect::<Vec<_>>()
+    };
+    relay.tick().unwrap();
+    assert_eq!(published_bodies(&relay), ["first"]);
+    control(
+        &mut relay,
+        4,
+        &attachment,
+        vec![
+            fields(&["result", &queue[1].id, "rejected"]),
+            fields(&["result", &queue[0].id, "handed_to_game"]),
+        ],
+    );
+    assert_eq!(
+        relay.db.status(&queue[0].id).unwrap(),
+        Some(CommandStatus::HandedToGame)
+    );
+    assert_eq!(
+        relay.db.status(&queue[1].id).unwrap(),
+        Some(CommandStatus::Queued)
+    );
+    relay.tick().unwrap();
+    assert_eq!(published_bodies(&relay), ["second"]);
+}
+
+#[test]
+fn repeated_pause_reports_a_failed_ledger_write_without_rotating_the_challenge() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mut db = PrivateState::initialize(&tmp.path().join("ledger"), Limits::default()).unwrap();
+    db.pause(now() + 120).unwrap();
+    let mut relay = Relay::new(db, Exchange::open(tmp.path()).unwrap(), BUILD_EVIDENCE);
+    relay.resume().unwrap();
+    assert_eq!(relay.pause(), Err("ledger"));
+    let challenge = relay.challenge.clone();
+    assert!(relay.status.paused);
+    assert!(!relay.db.is_paused().unwrap());
+    assert_eq!(relay.pause(), Err("ledger"));
+    assert_eq!(relay.challenge, challenge);
 }

@@ -199,6 +199,8 @@ impl Telegram {
         })
     }
     pub fn close(&mut self) {
+        // The unconfirmed update remains at the head of the batch for redelivery.
+        self.pending_update = None;
         self.connected = false;
     }
 }

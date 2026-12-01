@@ -98,7 +98,7 @@ pub(crate) struct Relay {
     acks: [Option<Record>; 2],
     ingested_generations: [u32; 2],
     posted: HashMap<String, Posting>,
-    decisions: std::collections::HashSet<String>,
+    published_command: Option<String>,
     seen_slots: [Option<(String, u32)>; 2],
 }
 impl Relay {
@@ -125,7 +125,7 @@ impl Relay {
             acks: [None, None],
             ingested_generations: [0; 2],
             posted: HashMap::new(),
-            decisions: Default::default(),
+            published_command: None,
             seen_slots: [None, None],
         }
     }
@@ -134,10 +134,11 @@ impl Relay {
         self.epoch = self.epoch.checked_add(1).ok_or("epoch_exhausted")?;
         self.challenge = format!("{}-{}", self.process, self.epoch);
         self.heartbeat = 0;
+        self.status.stop_acknowledged = false;
         self.acks = [None, None];
         self.ingested_generations = [0; 2];
         self.posted.clear();
-        self.decisions.clear();
+        self.published_command = None;
         for w in self.workers.values_mut() {
             let _ = w.set_paused(true);
         }
@@ -159,7 +160,6 @@ impl Relay {
     }
     pub fn revoke_attachment(&mut self) -> Result<()> {
         let retired = self.cut();
-        self.status.stop_acknowledged = false;
         self.status.phase = "stop_requested";
         let published = self.publish_stop();
         retired.and(published)
@@ -168,10 +168,9 @@ impl Relay {
         if self.status.paused
             && matches!(self.status.phase, "stop_requested" | "game_sending_stopped")
         {
-            return Ok(());
+            return self.db.pause(now()).map_err(|_| "ledger");
         }
         self.status.paused = true;
-        self.status.stop_acknowledged = false;
         self.status.phase = "stop_requested";
         let retired = self.cut();
         let published = self.publish_stop();
@@ -179,6 +178,9 @@ impl Relay {
         published.and(retired).and(saved)
     }
     pub fn resume(&mut self) -> Result<()> {
+        if !self.status.paused {
+            return Ok(());
+        }
         self.cut()?;
         self.db.resume().map_err(|_| "ledger")?;
         self.status.paused = false;
@@ -231,10 +233,14 @@ impl Relay {
         if session_only && !self.live_session(&g.session) {
             return Err("session_changed");
         }
-        self.db
+        if self
+            .db
             .save_grant(g, now(), session_only)
-            .map_err(|_| "grant_rejected")?;
-        self.revoke_attachment()
+            .map_err(|_| "grant_rejected")?
+        {
+            self.revoke_attachment()?;
+        }
+        Ok(())
     }
     pub fn revoke_grant(&mut self, id: &str) -> Result<()> {
         self.db
@@ -308,12 +314,12 @@ impl Relay {
             self.events()?;
         }
         let mut records = Vec::new();
+        let mut publishing = None;
         if self.active.as_ref().is_some_and(|a| a.confirmed) {
             self.ingest()?;
             let a = self.active.as_ref().unwrap();
             let pending = self.db.pending(&a.id, now()).map_err(|_| "ledger")?;
-            let mut ids = Vec::new();
-            for cmd in pending.into_iter().take(1) {
+            if let Some(cmd) = pending.into_iter().next() {
                 let permitted = a.grants.iter().any(|g| {
                     g.id == cmd.grant_id
                         && policy::permission(
@@ -333,18 +339,20 @@ impl Relay {
                         &cmd.text,
                         &cmd.expires_at.to_string(),
                     ]));
-                    ids.push(cmd.id);
+                    self.db
+                        .mark_published(std::slice::from_ref(&cmd.id))
+                        .map_err(|_| "ledger")?;
+                    publishing = Some(cmd.id);
                 } else {
                     self.db
                         .transition(&cmd.id, CommandStatus::Rejected, now())
                         .map_err(|_| "ledger")?;
                 }
             }
-            if !ids.is_empty() {
-                self.db.mark_published(&ids).map_err(|_| "ledger")?;
-            }
         }
-        self.publish(records)
+        self.publish(records)?;
+        self.published_command = publishing;
+        Ok(())
     }
     fn observe(&mut self, h: Hello) -> Result<()> {
         let replaced = self
@@ -390,13 +398,14 @@ impl Relay {
                         if *status == CommandStatus::Queued {
                             continue;
                         }
-                        if self.decisions.remove(id)
+                        if self.published_command.as_ref() == Some(id)
                             && self.db.status(id).map_err(|_| "ledger")?
                                 == Some(CommandStatus::Queued)
                         {
                             self.db
                                 .transition(id, *status, now())
                                 .map_err(|_| "ledger")?;
+                            self.published_command = None;
                         }
                     }
                 } else if a.confirmed {
@@ -596,7 +605,14 @@ impl Relay {
         }
         Ok(())
     }
-    fn send(&self, g: &Grant, id: &str, text: String, expires_unix: i64, feedback: bool) -> bool {
+    fn send(
+        &self,
+        g: &Grant,
+        id: &str,
+        text: String,
+        expires_unix: i64,
+        while_paused: bool,
+    ) -> bool {
         let Some(w) = self.workers.get(&g.service) else {
             return false;
         };
@@ -615,8 +631,8 @@ impl Relay {
             expires_unix,
             message,
         };
-        if feedback {
-            w.submit_feedback(job)
+        if while_paused {
+            w.submit_control_message(job)
         } else {
             w.try_submit(job)
         }
@@ -635,15 +651,16 @@ impl Relay {
         if self.status.paused {
             return Err("paused");
         }
-        let w = self.workers.get(&g.service).ok_or("provider_offline")?;
-        w.set_paused(false).map_err(|_| "provider_offline")?;
+        if !self.workers.contains_key(&g.service) {
+            return Err("provider_offline");
+        }
         let id = nonce();
         if self.send(
             g,
             &id,
             "BetterChat connection test".into(),
             now() + 120,
-            false,
+            true,
         ) {
             Ok(id)
         } else {
@@ -681,11 +698,6 @@ impl Relay {
         }
         if let Some(reason) = error {
             return Err(reason);
-        }
-        for id in self.decisions.clone() {
-            if self.db.status(&id).map_err(|_| "ledger")? != Some(CommandStatus::Queued) {
-                self.decisions.remove(&id);
-            }
         }
         if let Some(a) = self.active.as_ref().filter(|a| a.confirmed) {
             for g in &a.grants {
@@ -784,7 +796,6 @@ impl Relay {
                             .cloned();
                         if let Some(g) = g {
                             self.feedback(&g, &cmd.id, "queued");
-                            self.decisions.insert(cmd.id);
                         } else {
                             self.db
                                 .transition(&cmd.id, CommandStatus::Rejected, now())

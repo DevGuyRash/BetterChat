@@ -297,7 +297,7 @@ fn pause_distinguishes_unpublished_cancellation_from_uncertain_exposure() {
         state
             .accept_action(&reply("after-resume", NOW), NOW)
             .unwrap(),
-        "unknown_reply",
+        "attachment_inactive",
     );
     assert!(matches!(
         state.transition(&exposed.id, CommandStatus::HandedToGame, NOW),

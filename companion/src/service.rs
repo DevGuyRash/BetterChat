@@ -134,7 +134,7 @@ struct Control {
 }
 
 struct AcceptedJob {
-    feedback: bool,
+    while_paused: bool,
     job: OutgoingJob,
     permit: OwnedSemaphorePermit,
     pause_epoch: u64,
@@ -259,10 +259,10 @@ impl ProviderWorker {
     pub fn try_submit(&self, job: OutgoingJob) -> Result<(), WorkerError> {
         self.submit(job, false)
     }
-    pub(crate) fn submit_feedback(&self, job: OutgoingJob) -> Result<(), WorkerError> {
+    pub(crate) fn submit_control_message(&self, job: OutgoingJob) -> Result<(), WorkerError> {
         self.submit(job, true)
     }
-    fn submit(&self, job: OutgoingJob, feedback: bool) -> Result<(), WorkerError> {
+    fn submit(&self, job: OutgoingJob, while_paused: bool) -> Result<(), WorkerError> {
         if job.id.is_empty()
             || job.id.len() > MAX_ID_BYTES
             || job.expected_installation.is_empty()
@@ -281,7 +281,7 @@ impl ProviderWorker {
         if state.stopped || self.jobs.is_closed() {
             return Err(WorkerError::Stopped);
         }
-        if state.paused && !feedback {
+        if state.paused && !while_paused {
             return Err(WorkerError::Paused);
         }
         let permit = self
@@ -291,7 +291,7 @@ impl ProviderWorker {
             .map_err(|_| WorkerError::Full)?;
         self.jobs
             .try_send(AcceptedJob {
-                feedback,
+                while_paused,
                 job,
                 permit,
                 pause_epoch: state.pause_epoch,
@@ -424,7 +424,7 @@ async fn run_worker(
             Ready::Job(None) | Ready::Acknowledge(None) => break,
             Ready::Job(Some(accepted)) => {
                 let current = *control.borrow();
-                let outcome = if (current.paused && !accepted.feedback)
+                let outcome = if (current.paused && !accepted.while_paused)
                     || current.stopped
                     || accepted.pause_epoch != current.pause_epoch
                 {

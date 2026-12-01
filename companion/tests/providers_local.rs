@@ -363,6 +363,7 @@ async fn telegram_confirms_offsets_only_after_decision_and_filters_stale_edited_
     forwarded["message"]["forward_origin"] =
         json!({"type":"user","date":1500,"sender_user":{"id":777,"is_bot":false}});
     steps.push(Step::new("POST","/bot123:fixture/getUpdates",json!({"ok":true,"result":[telegram_update(10,999,20),edited,forwarded,telegram_update(13,2000,23),telegram_update(14,2001,24)]})).body(json!({"timeout":25,"limit":100,"allowed_updates":["message"]})));
+    steps.extend(telegram_identity());
     steps.push(
         Step::new(
             "POST",
@@ -397,7 +398,12 @@ async fn telegram_confirms_offsets_only_after_decision_and_filters_stale_edited_
         client.acknowledge(Receipt::Telegram(14)).await.unwrap_err(),
         ProviderError::Protocol
     );
-    client.acknowledge(first.receipt).await.unwrap();
+    client.close();
+    client.connect().await.unwrap();
+    let redelivered = client.next_reply().await.unwrap();
+    assert_eq!(redelivered.receipt, Receipt::Telegram(13));
+    assert_eq!(redelivered.reply, first.reply);
+    client.acknowledge(redelivered.receipt).await.unwrap();
     let second = client.next_reply().await.unwrap();
     assert_eq!(second.receipt, Receipt::Telegram(14));
     client.acknowledge(second.receipt).await.unwrap();
