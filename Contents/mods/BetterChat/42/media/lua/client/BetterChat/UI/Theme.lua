@@ -29,7 +29,9 @@ local function streams(overrides)
     return t
 end
 
-Theme.order = { "vanilla", "midnight", "terminal", "parchment", "contrast" }
+-- Every theme keeps a dark panel: message text arrives in the server's chat
+-- colours (mostly light), so a light panel would make chat unreadable.
+Theme.order = { "vanilla", "midnight", "terminal", "campfire", "contrast" }
 
 Theme.themes = {
     vanilla = {
@@ -102,37 +104,27 @@ Theme.themes = {
             whisper = rgba(0.90, 0.75, 1.00),
         }),
     },
-    parchment = {
-        id = "parchment",
-        name = "Parchment",
+    campfire = {
+        id = "campfire",
+        name = "Campfire",
         font = UIFont.Small,
-        panel = rgba(0.93, 0.88, 0.76, 0.92),
-        border = rgba(0.45, 0.33, 0.20, 0.55),
-        text = rgba(0.20, 0.14, 0.08),
-        dim = rgba(0.42, 0.33, 0.22),
-        faint = rgba(0.62, 0.53, 0.40),
-        accent = rgba(0.55, 0.25, 0.10),
-        input = rgba(0.98, 0.95, 0.86, 0.95),
-        inputBorder = rgba(0.45, 0.33, 0.20, 0.40),
-        inputFocus = rgba(0.55, 0.25, 0.10, 0.85),
-        hover = rgba(0.55, 0.25, 0.10, 0.10),
-        selected = rgba(0.55, 0.25, 0.10, 0.20),
-        menu = rgba(0.96, 0.92, 0.82, 0.98),
-        good = rgba(0.15, 0.45, 0.20),
-        warn = rgba(0.65, 0.40, 0.05),
-        bad = rgba(0.70, 0.15, 0.10),
-        mention = rgba(0.85, 0.55, 0.10, 0.25),
-        streams = streams({
-            say = rgba(0.20, 0.14, 0.08),
-            shout = rgba(0.70, 0.30, 0.05),
-            whisper = rgba(0.45, 0.20, 0.55),
-            faction = rgba(0.15, 0.45, 0.20),
-            safehouse = rgba(0.55, 0.40, 0.00),
-            general = rgba(0.10, 0.30, 0.60),
-            admin = rgba(0.70, 0.10, 0.10),
-            radio = rgba(0.10, 0.40, 0.40),
-            server = rgba(0.55, 0.35, 0.00),
-        }),
+        panel = rgba(0.11, 0.07, 0.04, 0.90),
+        border = rgba(0.95, 0.60, 0.25, 0.30),
+        text = rgba(1.00, 0.92, 0.80),
+        dim = rgba(0.85, 0.70, 0.52),
+        faint = rgba(0.55, 0.42, 0.30),
+        accent = rgba(1.00, 0.62, 0.25),
+        input = rgba(0.16, 0.10, 0.06, 0.95),
+        inputBorder = rgba(0.95, 0.60, 0.25, 0.25),
+        inputFocus = rgba(1.00, 0.62, 0.25, 0.85),
+        hover = rgba(1.00, 0.62, 0.25, 0.12),
+        selected = rgba(1.00, 0.62, 0.25, 0.24),
+        menu = rgba(0.13, 0.08, 0.05, 0.98),
+        good = rgba(0.55, 0.85, 0.45),
+        warn = rgba(1.00, 0.80, 0.35),
+        bad = rgba(1.00, 0.45, 0.35),
+        mention = rgba(1.00, 0.62, 0.25, 0.22),
+        streams = streams({ say = rgba(1.00, 0.92, 0.80), shout = rgba(1.00, 0.50, 0.25) }),
     },
     contrast = {
         id = "contrast",
