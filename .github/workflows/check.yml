@@ -1,0 +1,60 @@
+name: Check
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+jobs:
+  rust:
+    name: Rust (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - uses: actions/cache@v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry
+            target
+          key: check-${{ runner.os }}-${{ hashFiles('**/Cargo.lock') }}
+      - name: Linux build dependencies
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends pkg-config libdbus-1-dev
+      - name: Formatting
+        if: runner.os == 'Linux'
+        run: cargo fmt --all --check
+      - name: Lints
+        run: cargo clippy --workspace --all-targets --locked -- -D warnings
+      - name: Tests
+        run: cargo test --workspace --locked -- --test-threads=1
+
+  lua:
+    name: Lua protocol and bridge suites
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - name: Install Lua 5.1
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends lua5.1
+      - name: Syntax
+        run: find Contents -name '*.lua' -print0 | xargs -0 -n1 luac5.1 -p
+      - name: Shared framing and lifecycle contracts
+        run: |
+          lua5.1 tests/protocol.lua
+          lua5.1 tests/protocol-lifecycle.lua
+      - name: Bridge engine
+        run: |
+          export BETTERCHAT_TEST_DIR="$(mktemp -d)"
+          lua5.1 tests/bridge-engine.lua
