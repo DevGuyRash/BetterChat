@@ -26,11 +26,19 @@ local REASONS = {
 	["multiline-whisper"] = "Whispers must be one line",
 	["character-limit"] = "Too long for this server",
 	["slow-mode"] = "Slow mode",
+	["parser-rejected"] = "The game couldn't read that name",
+	["invalid-intent"] = "Couldn't send that",
+	["outcome-unknown"] = "Not sure it was sent; check before sending again",
+	["permission-revoked"] = "Relaying that was switched off",
 }
 
 function Bind.reason(code)
 	if not code then
 		return nil
+	end
+	-- An empty name box is not a bad name: say what to do instead.
+	if code == "invalid-recipient" and BetterChat.composition().recipient == "" then
+		return "Choose who to whisper"
 	end
 	return REASONS[code] or code
 end
@@ -300,9 +308,14 @@ function Bind.install()
 	Port.bind(api)
 	-- The engine's halo note for a rejected send uses the same sentences.
 	BetterChat.reasonText = Bind.reason
-	BetterChat.subscribe(function()
+	-- The engine passes focus == "recipient" when a typed /w still needs a
+	-- name, so the recipient box can take the cursor.
+	BetterChat.subscribe(function(_, focus)
 		compCache = nil
 		Port.changed("composition")
+		if focus == "recipient" then
+			Port.changed("wants-recipient")
+		end
 	end)
 end
 
