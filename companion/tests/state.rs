@@ -235,6 +235,12 @@ fn freshness_and_attachment_creation_are_independent_gates() {
             .unwrap(),
         "predates_attachment",
     );
+    let skewed = accepted(
+        state
+            .accept_action(&reply("provider-five-seconds-ahead", NOW + 5), NOW)
+            .unwrap(),
+    );
+    assert_eq!(skewed.expires_at, NOW + 120);
     let command = accepted(state.accept_action(&reply("fresh", NOW), NOW).unwrap());
     assert!(state.pending("attachment-1", NOW + 120).unwrap().is_empty());
     rejected(
@@ -360,15 +366,31 @@ fn pending_and_ledger_capacity_never_displace_an_accepted_action() {
     state
         .transition(&first.id, CommandStatus::Rejected, NOW)
         .unwrap();
-    let second = accepted(state.accept_action(&reply("second", NOW), NOW).unwrap());
+    rejected(
+        state.accept_action(&reply("second", NOW), NOW).unwrap(),
+        "capacity_fenced",
+    );
+    rejected(
+        state
+            .accept_action(&reply("other-same-second", NOW), NOW)
+            .unwrap(),
+        "capacity_fenced",
+    );
+    let second = accepted(
+        state
+            .accept_action(&reply("new-second", NOW + 1), NOW + 1)
+            .unwrap(),
+    );
     state
-        .transition(&second.id, CommandStatus::Rejected, NOW)
+        .transition(&second.id, CommandStatus::Rejected, NOW + 1)
         .unwrap();
     rejected(
-        state.accept_action(&reply("third", NOW), NOW).unwrap(),
+        state
+            .accept_action(&reply("third", NOW + 2), NOW + 2)
+            .unwrap(),
         "queue_full",
     );
-    match state.accept_action(&reply("first", NOW), NOW).unwrap() {
+    match state.accept_action(&reply("first", NOW), NOW + 2).unwrap() {
         AcceptDecision::Duplicate { command_id, status } => {
             assert_eq!(command_id, first.id);
             assert_eq!(status, CommandStatus::Rejected);
@@ -382,6 +404,127 @@ fn pending_and_ledger_capacity_never_displace_an_accepted_action() {
     );
     assert_ne!(later.id, first.id);
     assert_ne!(later.id, second.id);
+}
+
+#[test]
+fn capacity_rejection_remains_fenced_after_restart_and_does_not_replace_accepted_dedup() {
+    let limits = Limits {
+        max_pending: 1,
+        ..Limits::default()
+    };
+    let (temp, mut state) = setup(limits.clone());
+    let first = accepted(
+        state
+            .accept_action(&reply("accepted-before-overflow", NOW), NOW)
+            .unwrap(),
+    );
+    let rejected_action = reply("rejected-before-restart", NOW);
+    rejected(
+        state.accept_action(&rejected_action, NOW).unwrap(),
+        "queue_full",
+    );
+    drop(state);
+    let mut state = PrivateState::open(&temp.path().join("state.sqlite"), limits).unwrap();
+    state.attach(&attachment("attachment-2", NOW), NOW).unwrap();
+    state.resume().unwrap();
+    state
+        .record_post(
+            "grant-1",
+            "attachment-2",
+            "posted-1",
+            Some("Exact User"),
+            NOW,
+        )
+        .unwrap();
+    rejected(
+        state.accept_action(&rejected_action, NOW).unwrap(),
+        "capacity_fenced",
+    );
+    assert!(state.pending("attachment-2", NOW).unwrap().is_empty());
+    match state
+        .accept_action(&reply("accepted-before-overflow", NOW), NOW)
+        .unwrap()
+    {
+        AcceptDecision::Duplicate { command_id, status } => {
+            assert_eq!(command_id, first.id);
+            assert_eq!(status, CommandStatus::Cancelled);
+        }
+        other => panic!("accepted duplicate lost its outcome: {other:?}"),
+    }
+    let fresh = accepted(
+        state
+            .accept_action(&reply("fresh-after-restart", NOW + 1), NOW + 1)
+            .unwrap(),
+    );
+    assert_eq!(fresh.attachment, "attachment-2");
+}
+
+#[test]
+fn capacity_fence_is_global_and_conservatively_rejects_older_fresh_arrivals() {
+    let limits = Limits {
+        max_pending: 1,
+        ..Limits::default()
+    };
+    let (_temp, mut state) = setup(limits);
+    let mut slack_grant = grant();
+    slack_grant.id = "slack-grant".into();
+    slack_grant.service = Service::Slack;
+    slack_grant.installation = "slack-installation".into();
+    state.approve_grant(&slack_grant, NOW).unwrap();
+    state.attach(&attachment("attachment-2", NOW), NOW).unwrap();
+    state
+        .record_post(
+            "grant-1",
+            "attachment-2",
+            "posted-1",
+            Some("Exact User"),
+            NOW,
+        )
+        .unwrap();
+    state
+        .record_post(
+            "slack-grant",
+            "attachment-2",
+            "slack-post",
+            Some("Exact User"),
+            NOW,
+        )
+        .unwrap();
+    let first = accepted(state.accept_action(&reply("first", NOW), NOW).unwrap());
+    rejected(
+        state
+            .accept_action(&reply("future-capacity-rejection", NOW + 5), NOW)
+            .unwrap(),
+        "queue_full",
+    );
+    state
+        .transition(&first.id, CommandStatus::Rejected, NOW)
+        .unwrap();
+    rejected(
+        state
+            .accept_action(&reply("arrived-later-but-older", NOW + 1), NOW + 1)
+            .unwrap(),
+        "capacity_fenced",
+    );
+    let mut slack_reply = reply("other-provider-after-overflow", NOW + 1);
+    slack_reply.service = Service::Slack;
+    slack_reply.installation = "slack-installation".into();
+    slack_reply.reply_to = "slack-post".into();
+    rejected(
+        state.accept_action(&slack_reply, NOW + 1).unwrap(),
+        "capacity_fenced",
+    );
+    rejected(
+        state
+            .accept_action(&reply("same-fence-timestamp", NOW + 5), NOW + 5)
+            .unwrap(),
+        "capacity_fenced",
+    );
+    accepted(
+        state
+            .accept_action(&reply("strictly-newer", NOW + 6), NOW + 6)
+            .unwrap(),
+    );
 }
 
 #[test]
@@ -850,4 +993,13 @@ fn world_readable_files_and_symlinks_are_refused() {
         PrivateState::open(&link, Limits::default()),
         Err(StateError::PrivatePermissions)
     ));
+}
+
+#[test]
+fn unrestricted_whisper_confirmation_requires_an_explicit_target_field() {
+    let mut value = serde_json::to_value(grant()).unwrap();
+    value.as_object_mut().unwrap().remove("target");
+    assert!(serde_json::from_value::<Grant>(value.clone()).is_err());
+    value["target"] = serde_json::Value::Null;
+    assert_eq!(serde_json::from_value::<Grant>(value).unwrap().target, None);
 }

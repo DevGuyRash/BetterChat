@@ -6,7 +6,7 @@ use std::fs::{self, OpenOptions};
 use std::path::Path;
 
 const APPLICATION_ID: i64 = 0x4243_5231;
-const SCHEMA_VERSION: i64 = 2;
+const SCHEMA_VERSION: i64 = 3;
 
 #[derive(Clone, Debug)]
 pub struct Limits {
@@ -40,6 +40,7 @@ impl Default for Limits {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct SessionKey {
     pub server: String,
     pub account: String,
@@ -54,6 +55,7 @@ pub enum ExportMode {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Grant {
     pub id: String,
     pub session: SessionKey,
@@ -62,6 +64,7 @@ pub struct Grant {
     pub conversation: String,
     pub controller: String,
     pub stream: String,
+    #[serde(deserialize_with = "Option::deserialize")]
     pub target: Option<String>,
     pub mode: ExportMode,
     pub speak: bool,
@@ -238,9 +241,10 @@ impl PrivateState {
                posted_id TEXT NOT NULL, grant_id TEXT NOT NULL, attachment TEXT NOT NULL,
                stream TEXT NOT NULL, target TEXT, created_at INTEGER NOT NULL,
                PRIMARY KEY(service, installation, conversation, posted_id));
-             INSERT INTO meta VALUES ('initialized', 'betterchat-relay-v2');
+             INSERT INTO meta VALUES ('initialized', 'betterchat-relay-v3');
              INSERT INTO meta VALUES ('paused', '1');
-             INSERT INTO meta VALUES ('last_now', '0');"
+             INSERT INTO meta VALUES ('last_now', '0');
+             INSERT INTO meta VALUES ('capacity_fence', '-1');"
         )?;
         tx.pragma_update(None, "application_id", APPLICATION_ID)?;
         tx.pragma_update(None, "user_version", SCHEMA_VERSION)?;
@@ -268,9 +272,10 @@ impl PrivateState {
                 r.get(0)
             })
             .optional()?;
-        if marker.as_deref() != Some("betterchat-relay-v2") {
+        if marker.as_deref() != Some("betterchat-relay-v3") {
             return Err(StateError::Corrupt);
         }
+        capacity_fence(&db)?;
         let tx = db.transaction()?;
         retire_commands(&tx, None)?;
         tx.execute("UPDATE attachment SET active=0", [])?;
@@ -531,13 +536,22 @@ impl PrivateState {
         {
             return reject(tx, "not_authorized");
         }
+        let fence = capacity_fence(&tx)?;
+        if reply.timestamp_unix <= fence {
+            return reject(tx, "capacity_fenced");
+        }
         if count_pending(&tx)? >= self.limits.max_pending
             || count(&tx, "commands")? >= self.limits.max_ledger
         {
+            tx.execute(
+                "UPDATE meta SET value=?1 WHERE key='capacity_fence'",
+                [reply.timestamp_unix.max(fence).to_string()],
+            )?;
             return reject(tx, "queue_full");
         }
         let expires_at = reply
             .timestamp_unix
+            .min(now)
             .saturating_add(self.limits.max_action_age);
         let grant_snapshot = serde_json::to_string(&grant).map_err(|_| StateError::Corrupt)?;
         tx.execute("INSERT INTO commands(service,installation,conversation,action_id,action_at,attachment,grant_id,stream,target,text,created_at,expires_at,status,grant_snapshot) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,'queued',?13)", params![reply.service.as_str(),reply.installation,reply.conversation,reply.message_id,reply.timestamp_unix,attachment.id,grant.id,stream,target,reply.text,now,expires_at,grant_snapshot])?;
@@ -919,6 +933,19 @@ fn check_clock(db: &Connection, now: i64) -> Result<(), StateError> {
         return Err(StateError::ClockRollback);
     }
     Ok(())
+}
+
+fn capacity_fence(db: &Connection) -> Result<i64, StateError> {
+    let value: String = db.query_row(
+        "SELECT value FROM meta WHERE key='capacity_fence'",
+        [],
+        |row| row.get(0),
+    )?;
+    value
+        .parse::<i64>()
+        .ok()
+        .filter(|value| *value >= -1)
+        .ok_or(StateError::Corrupt)
 }
 
 fn outcome_authorized(db: &Connection, grant: &Grant) -> Result<bool, StateError> {
