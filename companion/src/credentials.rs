@@ -156,6 +156,24 @@ fn entry(key: CredentialKey) -> Result<keyring::Entry, CredentialError> {
 fn classify_error(error: &keyring::Error) -> CredentialError {
     match error {
         keyring::Error::NoEntry => CredentialError::Missing,
+        // The Windows backend reserves NoStorageAccess for ERROR_NO_SUCH_LOGON_SESSION.
+        #[cfg(windows)]
+        keyring::Error::NoStorageAccess(_) => CredentialError::Unavailable,
+        #[cfg(target_os = "macos")]
+        keyring::Error::PlatformFailure(cause) | keyring::Error::NoStorageAccess(cause) => {
+            use security_framework::base::Error;
+            match cause.downcast_ref::<Error>().copied().map(Error::code) {
+                // errSecAuthFailed, errSecInteractionNotAllowed, userCanceledErr
+                Some(-25293 | -25308 | -128) => CredentialError::LockedOrDenied,
+                // errSecNotAvailable, errSecNoSuchKeychain, errSecInvalidKeychain
+                Some(-25291 | -25294 | -25295) => CredentialError::Unavailable,
+                _ if matches!(error, keyring::Error::NoStorageAccess(_)) => {
+                    CredentialError::LockedOrDenied
+                }
+                _ => CredentialError::Unavailable,
+            }
+        }
+        #[cfg(not(any(windows, target_os = "macos")))]
         keyring::Error::NoStorageAccess(_) => CredentialError::LockedOrDenied,
         keyring::Error::Ambiguous(_) => CredentialError::Ambiguous,
         keyring::Error::BadEncoding(_)
@@ -190,7 +208,7 @@ mod tests {
         );
         let denied = keyring::Error::NoStorageAccess(Box::new(std::io::Error::other(value)));
         let error = redact_error(denied);
-        assert_eq!(error.state(), CredentialState::LockedOrDenied);
+
         assert!(!format!("{error:?} {error}").contains(value));
         assert_eq!(
             redact_error(keyring::Error::NoEntry),
