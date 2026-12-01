@@ -9,7 +9,8 @@ pub const CARD: Color32 = Color32::from_rgb(26, 35, 58);
 pub const BORDER: Color32 = Color32::from_rgb(52, 70, 112);
 pub const TEXT: Color32 = Color32::from_rgb(229, 236, 255);
 pub const DIM: Color32 = Color32::from_rgb(153, 168, 204);
-pub const FAINT: Color32 = Color32::from_rgb(97, 110, 143);
+// At least 4.5:1 against CARD and PANEL (WCAG AA for body text).
+pub const FAINT: Color32 = Color32::from_rgb(124, 141, 182);
 pub const ACCENT: Color32 = Color32::from_rgb(122, 168, 255);
 pub const GOOD: Color32 = Color32::from_rgb(115, 217, 166);
 pub const WARN: Color32 = Color32::from_rgb(255, 199, 102);
@@ -82,5 +83,5 @@ pub fn dim(ui: &mut egui::Ui, text: impl Into<String>) {
 }
 
 pub fn faint(ui: &mut egui::Ui, text: impl Into<String>) {
-    ui.label(egui::RichText::new(text.into()).color(FAINT).size(12.5));
+    ui.label(egui::RichText::new(text.into()).color(FAINT).size(13.0));
 }
