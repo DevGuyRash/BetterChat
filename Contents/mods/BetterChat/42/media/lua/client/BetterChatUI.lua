@@ -17,16 +17,22 @@ BetterChatUI = UI
 -- The options page must exist before the Options screen is first built.
 Settings.register()
 
--- The engine refuses a layout change while a classic slash command is half
--- typed; the composer only follows once the engine has switched, and the
--- change is retried on the next focus.
+-- Only the segmented layout keeps the message box free of the stream prefix;
+-- the stream-chip layout keeps the classic single line (the chip shows and
+-- picks its stream), so a whisper there is still typed as /w "Name" text.
+-- The engine refuses a change while a classic slash command is half typed;
+-- the composer only follows once the engine has switched, the player is told
+-- why, and the change is retried on the next focus.
 local function applyLayout()
 	local mode = Settings.layout()
-	local engineMode = mode == "classic" and "classic" or "segmented"
+	local engineMode = mode == "segmented" and "segmented" or "classic"
 	if BetterChat.setInputMode(engineMode) then
 		Composer.setMode(mode)
 		UI.pendingLayout = nil
 	else
+		if UI.pendingLayout ~= mode and getPlayer() then
+			getPlayer():setHaloNote("BetterChat: finish or clear the command to change the layout")
+		end
 		UI.pendingLayout = mode
 	end
 end
@@ -47,7 +53,11 @@ local function attach()
 	Bind.install()
 	Settings.load()
 	ChatSkin.attach(chat)
-	Composer.attach(chat, Settings.layout())
+	-- Start as the engine is (classic) and let applyLayout move both together,
+	-- so the widgets never claim a layout the engine refused.
+	Composer.attach(chat, "classic")
+	-- Registered after vanilla's own handler, so it runs after the line exists.
+	Mentions.install()
 	applySettings()
 	local focus = chat.focus
 	chat.focus = function(self)
@@ -60,8 +70,9 @@ end
 
 Settings.onChange(applySettings)
 
--- Toasts for incoming whispers while the chat is not being read. Only
--- messages the engine classified count; an unclassified line never toasts.
+-- Mention toasts while the chat is not being read. Only messages the engine
+-- classified count; an unclassified line never toasts. Whisper toasts wait
+-- until the engine can classify incoming whispers.
 local function chatIsFaded()
 	local chat = ISChat.instance
 	if not chat or not chat:getIsVisible() then
@@ -72,6 +83,16 @@ local function chatIsFaded()
 	end
 	return chat.fade and chat.fade:fraction() <= 0.05
 end
+
+-- Mention pop-ups are rate-limited: a short name or a common mention word
+-- must not turn busy chat into a stream of pop-ups and sounds.
+local MENTION_GAP_MS = 8000
+local lastMentionAt = -MENTION_GAP_MS
+
+-- Streams whose classification the engine has confirmed; an unclassified line
+-- (which today includes whispers) never pops up, so a private line cannot
+-- surface in a mention toast.
+local TOAST_STREAMS = { say = true, shout = true, general = true }
 
 local function onMessage()
 	local rows = BetterChat.messages(UI.cursor)
@@ -85,31 +106,21 @@ local function onMessage()
 	local me = getPlayer() and getPlayer():getUsername()
 	for _, m in ipairs(rows) do
 		local fromOther = m.author and m.author ~= "" and m.author ~= me
-		if fromOther and m.mention and m.classification ~= "whisper" and Settings.flag("toastMentions") then
+		local now = getTimestampMs()
+		if
+			fromOther
+			and m.mention
+			and TOAST_STREAMS[m.classification]
+			and Settings.flag("toastMentions")
+			and now - lastMentionAt >= MENTION_GAP_MS
+		then
+			lastMentionAt = now
 			Toast.show({
 				kind = "mention",
-				stream = m.classification ~= "unknown" and m.classification or "general",
+				stream = m.classification,
 				title = '"' .. m.author .. '" mentioned you',
 				body = m.message,
 				onClick = function()
-					if ISChat.instance then
-						ISChat.instance:focus()
-					end
-				end,
-			})
-			if Settings.flag("mentionSound") then
-				getSoundManager():playUISound("UIActivateButton")
-			end
-		end
-		if m.classification == "whisper" and fromOther and Settings.flag("toastWhispers") then
-			local author = m.author
-			Toast.show({
-				kind = "whisper",
-				stream = "whisper",
-				title = 'Whisper from "' .. author .. '"',
-				body = m.message,
-				onClick = function()
-					BetterChat.setComposition({ stream = "whisper", recipient = author, message = "" })
 					if ISChat.instance then
 						ISChat.instance:focus()
 					end
@@ -142,11 +153,13 @@ Events.OnChatWindowInit.Add(attach)
 Events.OnDisconnect.Add(function()
 	UI.attachedTo = nil
 	UI.cursor = 0
+	UI.pendingLayout = nil
+	Composer.closePopups()
+	Conversations.hide()
 	Toast.clear()
 	Bind.reset()
 end)
 extendGearMenu()
-Mentions.install()
 attach()
 
 return UI

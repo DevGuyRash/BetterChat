@@ -1,7 +1,7 @@
 -- Whisper conversations: one row per person you have whispered with this
 -- session, newest first, with an unread count. Picking a row turns the
 -- composer into a whisper to that person. It is a small floating window the
--- player opens on purpose (chat gear menu or keybind); nothing stays on
+-- player opens on purpose from the chat gear menu; nothing stays on
 -- screen unasked.
 require("ISUI/ISCollapsableWindow")
 local Theme = require("BetterChat/UI/Theme")
@@ -150,6 +150,13 @@ function Conversations:render()
 end
 
 local instance = nil
+
+function Conversations.hide()
+	if instance and instance:getIsVisible() then
+		instance:setVisible(false)
+		instance:removeFromUIManager()
+	end
+end
 
 function Conversations.toggle()
 	if instance and instance:getIsVisible() then
