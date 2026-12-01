@@ -79,7 +79,7 @@ fn whisper_notification_and_phone_reply_through_lua_and_file_exchange() {
         audience: crate::state::Audience::Personal,
         id: "g".into(),
         session: SessionKey {
-            server: "server1".into(),
+            server: "127.0.0.1:16261".into(),
             account: "acct1".into(),
         },
         service: Service::Telegram,

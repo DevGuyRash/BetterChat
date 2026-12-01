@@ -1,43 +1,76 @@
--- An ordinary player's engine seam for the companion round-trip test.
+-- The real client entry point with the game's events, files and typed chat call supplied by the fixture.
 package.path = "../Contents/mods/BetterChat/42/media/lua/client/?.lua;" .. package.path
-local Engine = require "BetterChat/Bridge/Engine"
 local directory = assert(arg[1]) .. "/"
-local milliseconds, attempts = 0, 0
-local engine = assert(Engine.new({
-    identity = function() return { incarnation = "life1", server = "server1", account = "acct1" } end,
-    unixSeconds = os.time,
-    monotonicMilliseconds = function() return milliseconds end,
-    selections = {{ "select", "whisper", "Test User", "notice", "1" }},
-    io = {
-        readBounded = function(name, limit)
-            local f = io.open(directory .. name, "rb")
-            if not f then return nil, "missing" end
-            local data = f:read(limit + 1)
-            f:close()
-            return data
-        end,
-        writeTruncated = function(name, data)
-            local f = assert(io.open(directory .. name, "wb"))
-            assert(f:write(data))
-            return f:close()
-        end,
-    },
-    sendGate = function(intent, permit)
-        assert(intent.stream == "whisper" and intent.target == "Test User" and intent.body == "reply from phone")
-        assert(permit())
-        attempts = attempts + 1
-        return true
-    end,
-}, { connectionIdentity = true, unicodeByteFraming = true, boundedRead = true, observationStreams = { whisper = true },
-     sendStreams = { whisper = true }, whisperCounterpart = true }))
+local milliseconds, attempts = 1000, 0
+local player = {
+    getUsername = function() return "acct1" end, getFullName = function() return "Test Player" end,
+    isDead = function() return false end, getRole = function() return {hasCapability = function() return false end} end,
+}
+getTimestamp = os.time
+getTimestampMs = function() return milliseconds end
+GameTime = {getServerTimeMills = getTimestampMs}
+getServerIP = function() return "127.0.0.1" end
+getServerPort = function() return "16261" end
+getRandomUUID = function() return "life1" end
+getPlayer = function() return player end
+getClientUsername = player.getUsername
+isClient = function() return true end
+getCore = function() return {getVersionNumber = function() return "42.22.2" end} end
+Capability = {}
+checkPlayerCanUseChat = function(command) return command == "/whisper " end
+getServerOptions = function() return { getInteger = function(_, option)
+    return option == "ChatMessageCharacterLimit" and 256 or 1
+end } end
+local function path(name)
+    local fixed = assert(name:match("^BetterChat/([%w%-]+%.log)$"))
+    return directory .. fixed
+end
+getFileReader = function(name)
+    local f = io.open(path(name), "rb")
+    if f then return {read = function() local c = f:read(1); return c and c:byte() or -1 end,
+        close = function() assert(f:close()) end} end
+end
+getFileWriter = function(name, create, append)
+    assert(create and not append)
+    return assert(io.open(path(name), "wb"))
+end
+proceedPM = function(wire)
+    assert(wire == '"Test User" reply from phone')
+    attempts = attempts + 1
+    return "Test User"
+end
+local function event()
+    local handlers = {}
+    return {Add = function(f) handlers[f] = true end, Remove = function(f) handlers[f] = nil end,
+        fire = function(...) for f in pairs(handlers) do f(...) end end}
+end
+Events = {}
+for _, name in ipairs({"OnGameStart","OnCreatePlayer","OnTick","OnDisconnect","OnChatWindowInit",
+        "OnScoreboardUpdate","SwitchChatStream","OnAddMessage"}) do Events[name] = event() end
+ISChat = { allChatStreams = {{name = "whisper", command = "/whisper ", tabID = 1}},
+    onSwitchStream = function() end, instance = { textEntry = {}, currentTabID = 1, chatText = {},
+        timerMessageSlowMode = 0, isMuted = function() return false end } }
+package.loaded["Chat/ISChat"] = true
+package.loaded["BetterChat/UI/Settings"] = {onChange = function() end,
+    relaySelections = function() return {{"select", "whisper", "", "notice", true}} end}
+package.loaded["BetterChat/Bridge/BuildEvidence"] = { connectionIdentity = true, unicodeByteFraming = true,
+    boundedRead = true, livePoll = true, observationStreams = {whisper = true}, sendStreams = {whisper = true},
+    whisperCounterpart = true }
+require "BetterChatClient"
+Events.OnGameStart.fire()
+BetterChat.setComposition({ stream = "whisper", recipient = "Someone Else", message = "unfinished" })
+local function no() return false end
 for command in io.lines() do
     if command == "observe" then
-        assert(engine:observe({ classified = true, routeable = true, stream = "whisper", target = "Test User",
-            origin = "game", muted = false, selfEcho = false, author = "Test User", body = "private game body" }))
+        Events.OnAddMessage.fire({getChat = function() return {getType = function() return "whisper" end} end,
+            getAuthor = function() return "Test User" end, getText = function() return "private game body" end,
+            isLocal = no, isServerAuthor = no, isServerAlert = no, isFromDiscord = no}, 1)
     else
         milliseconds = milliseconds + 1000
-        assert(engine:poll())
+        Events.OnTick.fire()
     end
+    local draft = BetterChat.composition()
+    assert(draft.stream == "whisper" and draft.recipient == "Someone Else" and draft.message == "unfinished")
     print(attempts)
     io.stdout:flush()
 end
