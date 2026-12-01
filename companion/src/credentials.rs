@@ -76,15 +76,20 @@ impl CredentialError {
     }
 }
 
-impl fmt::Display for CredentialError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(match self {
+impl CredentialError {
+    pub fn message(self) -> &'static str {
+        match self {
             Self::Missing => "credential missing",
             Self::LockedOrDenied => "credential store locked or access denied",
             Self::Unavailable => "credential store unavailable",
             Self::Invalid => "credential invalid",
             Self::Ambiguous => "multiple credential entries match",
-        })
+        }
+    }
+}
+impl fmt::Display for CredentialError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.message())
     }
 }
 

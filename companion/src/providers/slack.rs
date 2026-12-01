@@ -105,14 +105,14 @@ impl Slack {
                 _ => {}
             }
             let envelope_id = nonempty(&envelope, "envelope_id").ok_or(ProviderError::Protocol)?;
-            if envelope.get("type").and_then(Value::as_str) == Some("events_api") {
-                if let Some(reply) = normalize(&envelope["payload"], &installation, &team_id) {
-                    self.pending_envelope = Some(envelope_id.clone());
-                    return Ok(ReceivedReply {
-                        reply,
-                        receipt: Receipt::Slack(envelope_id),
-                    });
-                }
+            if envelope.get("type").and_then(Value::as_str) == Some("events_api")
+                && let Some(reply) = normalize(&envelope["payload"], &installation, &team_id)
+            {
+                self.pending_envelope = Some(envelope_id.clone());
+                return Ok(ReceivedReply {
+                    reply,
+                    receipt: Receipt::Slack(envelope_id),
+                });
             }
             send_json(socket, json!({"envelope_id":envelope_id})).await?;
         }

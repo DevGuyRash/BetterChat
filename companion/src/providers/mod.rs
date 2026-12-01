@@ -279,14 +279,14 @@ impl Http {
                 }
                 bytes.extend_from_slice(&chunk);
             }
-            if retry_after.is_none() {
-                if let Ok(value) = serde_json::from_slice::<Value>(&bytes) {
-                    retry_after = value
-                        .get("retry_after")
-                        .or_else(|| value.pointer("/parameters/retry_after"))
-                        .and_then(Value::as_f64)
-                        .and_then(retry_seconds);
-                }
+            if retry_after.is_none()
+                && let Ok(value) = serde_json::from_slice::<Value>(&bytes)
+            {
+                retry_after = value
+                    .get("retry_after")
+                    .or_else(|| value.pointer("/parameters/retry_after"))
+                    .and_then(Value::as_f64)
+                    .and_then(retry_seconds);
             }
             return Err(ProviderError::RateLimited { retry_after });
         }
