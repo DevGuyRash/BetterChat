@@ -58,7 +58,16 @@ local function sourceOf(row)
 	return best
 end
 
-local pinned = {}
+local pinned, pinCount = {}, 0
+local MAX_PINS = 32
+
+-- Widgets ask for streams and the composition several times a frame. Stream
+-- availability changes rarely, so it is cached briefly; the composition is
+-- cached until the engine reports a change.
+local STREAM_TTL_MS = 250
+local streamCache, streamCacheAt = nil, -1
+local compCache = nil
+local convCache, convKey = nil, nil
 
 local function recentRecipients()
 	local seen, order = {}, {}
@@ -84,6 +93,10 @@ end
 local api = {}
 
 function api.streams()
+	local now = getTimestampMs()
+	if streamCache and now - streamCacheAt < STREAM_TTL_MS then
+		return streamCache
+	end
 	local rows = {}
 	for _, s in ipairs(BetterChat.streams()) do
 		if LABELS[s.name] then
@@ -96,16 +109,20 @@ function api.streams()
 			}
 		end
 	end
+	streamCache, streamCacheAt = rows, now
 	return rows
 end
 
 function api.composition()
-	local d = BetterChat.composition()
-	return {
-		stream = d.stream,
-		recipient = d.recipient ~= "" and d.recipient or nil,
-		text = d.message,
-	}
+	if not compCache then
+		local d = BetterChat.composition()
+		compCache = {
+			stream = d.stream,
+			recipient = d.recipient ~= "" and d.recipient or nil,
+			text = d.message,
+		}
+	end
+	return compCache
 end
 
 function api.setStream(id)
@@ -164,7 +181,17 @@ function api.roster(query)
 end
 
 function api.setPinned(name, on)
-	pinned[name] = on and true or nil
+	if on and not pinned[name] then
+		if pinCount >= MAX_PINS then
+			return false
+		end
+		pinCount = pinCount + 1
+		pinned[name] = true
+	elseif not on and pinned[name] then
+		pinCount = pinCount - 1
+		pinned[name] = nil
+	end
+	return true
 end
 
 function api.canSend()
@@ -203,7 +230,20 @@ end
 
 local readUpTo = 0
 
+-- Rebuilt only when a new message or a new whisper attempt exists.
+local function conversationKey()
+	local all = BetterChat.messages()
+	local hist = BetterChat.history("whisper")
+	local lastMsg = all[#all] and all[#all].id or 0
+	local lastSend = hist[#hist] and hist[#hist].id or 0
+	return lastMsg .. ":" .. lastSend .. ":" .. readUpTo
+end
+
 function api.conversations()
+	local key = conversationKey()
+	if convCache and key == convKey then
+		return convCache
+	end
 	local byPartner, order = {}, {}
 	local function touch(partner, at, text, outgoing)
 		local row = byPartner[partner]
@@ -218,7 +258,9 @@ function api.conversations()
 		return row
 	end
 	for _, h in ipairs(BetterChat.history("whisper")) do
-		if h.recipient ~= "" then
+		-- Only attempts the game accepted; rejected or uncertain ones are not
+		-- a conversation line.
+		if h.recipient ~= "" and h.outcome == "handed-to-game" then
 			touch(h.recipient, h.at or 0, h.message, true)
 		end
 	end
@@ -234,6 +276,7 @@ function api.conversations()
 	table.sort(order, function(a, b)
 		return (a.at or 0) > (b.at or 0)
 	end)
+	convCache, convKey = order, key
 	return order
 end
 
@@ -245,7 +288,8 @@ function api.markConversationsRead()
 end
 
 function api.whisperTo(name)
-	compose({ stream = "whisper", recipient = name, message = "" })
+	-- Keep whatever the player had typed; only the destination changes.
+	compose({ stream = "whisper", recipient = name })
 	if ISChat.instance then
 		ISChat.instance:focus()
 	end
@@ -259,8 +303,16 @@ function Bind.install()
 	Bind.done = true
 	Port.bind(api)
 	BetterChat.subscribe(function()
+		compCache = nil
 		Port.changed("composition")
 	end)
+end
+
+-- Forget per-server state when the connection ends.
+function Bind.reset()
+	pinned, pinCount = {}, 0
+	streamCache, compCache, convCache, convKey = nil, nil, nil, nil
+	readUpTo = 0
 end
 
 return Bind
