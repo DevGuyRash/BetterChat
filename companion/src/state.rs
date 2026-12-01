@@ -794,6 +794,8 @@ fn open_database(path: &Path) -> Result<Connection, StateError> {
     Ok(db)
 }
 
+// Directory fsync exists only on Unix; elsewhere the parent is not synced.
+#[cfg_attr(not(unix), allow(unused_variables))]
 fn sync_parent(path: &Path) -> Result<(), StateError> {
     #[cfg(unix)]
     {

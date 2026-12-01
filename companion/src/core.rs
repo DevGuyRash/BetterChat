@@ -53,6 +53,7 @@ impl Core {
         );
         let private = base.join(key.to_string());
         if initialize {
+            #[cfg_attr(not(unix), allow(unused_mut))]
             let mut builder = fs::DirBuilder::new();
             #[cfg(unix)]
             {

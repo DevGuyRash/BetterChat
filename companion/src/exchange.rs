@@ -1,6 +1,8 @@
 //! The exchange can supply data, never a filename or a private destination.
 use crate::wire::{self, Frame};
-use std::fs::{self, File, OpenOptions};
+#[cfg(target_os = "linux")]
+use std::fs::File;
+use std::fs::{self, OpenOptions};
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 
