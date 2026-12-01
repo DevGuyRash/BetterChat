@@ -1,0 +1,19 @@
+[package]
+name = "betterchat-companion-app"
+version = "0.1.0"
+edition = "2024"
+publish = false
+description = "Desktop window for the BetterChat relay companion"
+
+[[bin]]
+name = "betterchat-companion-window"
+path = "src/main.rs"
+
+[dependencies]
+betterchat-companion = { path = "../companion" }
+directories = "6"
+# glow (OpenGL) and no `persistence`: nothing the window holds is written to disk.
+eframe = { version = "0.38", default-features = false, features = ["default_fonts", "glow", "wayland", "x11", "accesskit"] }
+# KSNI on Linux talks to the tray over D-Bus without GTK or AppIndicator.
+tray-icon = { version = "0.27", default-features = false, features = ["ksni"] }
+zeroize = "1"
