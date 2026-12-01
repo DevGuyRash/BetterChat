@@ -1,0 +1,67 @@
+-- Host supplies require, ARGS and clock() / allocated() for elapsed seconds and cumulative thread allocation.
+local Engine = require "BetterChat/Bridge/Engine"
+local Wire = require "BetterChat/Bridge/Wire"
+local commandCount = tonumber(ARGS[1])
+local selection = { "select", "general", "", "body", "1" }
+local body = string.rep(string.char(195, 169), 1024)
+local evidence = { connectionIdentity = true, boundedRead = true, unicodeByteFraming = true,
+    observationStreams = { general = true }, sendStreams = { general = true } }
+for _, scenario in ipairs({ "idle", "deferred", "dispatch", "export" }) do
+    local now, data, attempts, deferred = 1000, "", 0, 0
+    local identity = { server = "server", account = "account", incarnation = "game" }
+    local exported, exportCount = "", tonumber(ARGS[2]) or 1
+    local engine = assert(Engine.new({
+        identity = function() return identity end,
+        selections = { selection }, unixSeconds = function() return now end,
+        monotonicMilliseconds = function() return now * 1000 end,
+        io = { readBounded = function() return data end, writeTruncated = function(name, bytes)
+            if name == "outbox-0.log" then exported = bytes end
+            return true
+        end },
+        sendGate = function(_, permit)
+            if scenario == "deferred" then deferred = deferred + 1; return false, "deferred" end
+            assert(permit())
+            attempts = attempts + 1
+            return true
+        end,
+    }, evidence))
+    local samples, allocations = {}, {}
+    local count = scenario == "dispatch" and 1 or commandCount
+    for generation = 1, 70 do
+        now = now + 1
+        local records = { { "policy", "game", "attachment", "1" }, selection }
+        if scenario == "export" and generation > 1 then
+            if generation > 2 then
+                records[#records + 1] = { "ack", "0", "attachment", tostring(generation - 2),
+                    tostring((generation - 3) * exportCount + 1), tostring((generation - 2) * exportCount) }
+            end
+            for i = 1, exportCount do
+                assert(engine:observe({stream = "general", target = "", author = "player",
+                    body = string.rep(string.char(233), 1024), classified = true, muted = false,
+                    origin = "game", selfEcho = false}))
+            end
+        elseif scenario == "deferred" or scenario == "dispatch" then
+            for index = 1, count do
+                local id = scenario == "deferred" and tostring(index) or tostring(generation * commandCount + index)
+                records[#records + 1] = { "send", id, "general", "", body, "1120" }
+            end
+        end
+        data = assert(Wire.encode({ attachment = "companion", generation = generation, firstSequence = 1, records = records }))
+        local bytesBefore = allocated()
+        local before = clock()
+        assert(engine:poll())
+        local elapsed = (clock() - before) * 1000
+        if generation > 20 then samples[#samples + 1] = elapsed; allocations[#allocations + 1] = allocated() - bytesBefore end
+    end
+    assert(attempts == (scenario == "dispatch" and 70 or 0))
+    assert(deferred == (scenario == "deferred" and 70 or 0))
+    if scenario == "export" then
+        local batch = assert(Wire.decode(exported))
+        assert(#batch.records == exportCount and batch.firstSequence == 68 * exportCount + 1)
+        for i = 1, exportCount do assert(batch.records[i][5] == body) end
+    end
+    table.sort(allocations)
+    table.sort(samples)
+    print(string.format("%s %d commands %d bytes: p50 %.3f ms, p95 %.3f ms, max %.3f ms, p50 allocations %.0f bytes", scenario,
+        (scenario == "idle" or scenario == "export") and 0 or count, scenario == "export" and #exported or #data, samples[25], samples[48], samples[50], allocations[25]))
+end

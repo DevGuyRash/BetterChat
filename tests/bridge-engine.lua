@@ -209,6 +209,17 @@ local function suite()
     sends.step({ command("canonical_action") })
     equal(sends.sends, 1, "dedup retained after result removed")
 
+    local changed = fixture()
+    changed.attach()
+    changed.gate = function(_, permit)
+        changed.generation = changed.generation - 1
+        changed.publish({})
+        equal(permit(), false, "changed bytes under one generation cannot authorize dispatch")
+        return false
+    end
+    changed.step({ command("conflicting_snapshot") })
+    equal(changed.engine:status().active, false, "conflicting publication retires attachment")
+
     local uncertain = fixture()
     uncertain.attach()
     uncertain.gate = function() return false, "deferred" end
@@ -356,6 +367,48 @@ local function suite()
     equal(noInferredTarget.observe({ target = "" }), false, "observation needs exact counterpart")
     noInferredTarget.step({ command("missing_target", 1100, "hello", "") })
     equal(noInferredTarget.sends, 0, "permission never supplies missing send target")
+
+    local bodies = fixture()
+    bodies.attach()
+    assert(bodies.observe({ body = string.rep("x", 2048) }))
+    assert(bodies.observe({ body = "y" }))
+    bodies.step()
+    equal(#assert(Wire.decode(bodies.read("outbox-0.log"))).records, 1, "2048 plus one exceeds the poll budget")
+    bodies.step()
+    equal(assert(Wire.decode(bodies.read("outbox-1.log"))).records[1][5], "y", "deferred observation stays in order")
+
+    local repaired = fixture()
+    repaired.attach()
+    assert(repaired.observe())
+    repaired.step()
+    local original = assert(repaired.read("outbox-0.log"))
+    repaired.write("outbox-0.log", "torn")
+    for _ = 1, 4 do repaired.step() end
+    equal(repaired.read("outbox-0.log"), original, "repair repeats exact publication")
+    local recovered = assert(Wire.decode(original))
+    repaired.step(nil, { { "ack", "0", recovered.attachment, tostring(recovered.generation), "1", "1" } })
+    equal(repaired.engine.state.slots[1], nil, "exact receipt frees repaired slot")
+
+    local rotations = fixture()
+    local process = string.rep("a", 32)
+    for epoch = 1, 320 do
+        rotations.challenge = process .. "-" .. epoch
+        rotations.attachment = "attachment_" .. epoch
+        rotations.step()
+        equal(rotations.engine:status().active, true, "ordered cut recovers")
+    end
+    rotations.challenge = process .. "-1"
+    rotations.step()
+    equal(rotations.engine:status().active, false, "old epoch cannot restart")
+    local boundary = fixture()
+    boundary.attach()
+    boundary.now, boundary.milliseconds = boundary.now + 4, boundary.milliseconds + 4000
+    boundary.engine:poll()
+    equal(boundary.engine:status().active, false, "four seconds without progress")
+    boundary.write("inbound.log", "BCP\t2\n")
+    boundary.milliseconds = boundary.milliseconds + 1000
+    boundary.engine:poll()
+    equal(boundary.engine:status().io, "unsupported_version", "new protocol distinguished from corruption")
 
     local previousWriter, opened, closed, written = getFileWriter, nil, 0, nil
     getFileWriter = function(name, create, append)

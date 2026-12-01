@@ -7,11 +7,11 @@ Wire.MAX_FIELDS = 24
 Wire.MAX_FIELD_BYTES = 8192
 Wire.MAX_COUNTER = 2147483647
 
-local upperHex = "0123456789ABCDEF"
 local lowerHex = "0123456789abcdef"
 
 local function validUtf8(value)
     if type(value) ~= "string" then return false end
+    if not string.find(value, "[^%z\1-\127]") then return true end
     local index = 1
     while index <= #value do
         local first = string.byte(value, index)
@@ -100,10 +100,12 @@ end
 
 local function checksum(value)
     local a, b = 1, 0
+    local byte = string.byte
     for index = 1, #value do
-        a = (a + string.byte(value, index)) % 65521
-        b = (b + a) % 65521
+        a = a + byte(value, index)
+        b = b + a
     end
+    a, b = a % 65521, b % 65521
     local number, output = b * 65536 + a, {}
     for index = 8, 1, -1 do
         local digit = number % 16
@@ -117,50 +119,45 @@ local function mustEscape(byte)
     return byte < 32 or byte >= 127 or byte == 37
 end
 
-local function escape(value)
-    local output = {}
-    for index = 1, #value do
-        local byte = string.byte(value, index)
-        if mustEscape(byte) then
-            local high, low = math.floor(byte / 16) + 1, byte % 16 + 1
-            output[#output + 1] = "%" .. string.sub(upperHex, high, high)
-                .. string.sub(upperHex, low, low)
-        else
-            output[#output + 1] = string.sub(value, index, index)
-        end
+local escapes, decodedEscapes = {}, {}
+for byte = 0, 255 do
+    if mustEscape(byte) then
+        local encoded = string.format("%%%02X", byte)
+        escapes[string.char(byte)] = encoded
+        decodedEscapes[encoded] = string.char(byte)
     end
-    return table.concat(output)
 end
 
-local function hexValue(character)
-    local index = string.find(upperHex, character, 1, true)
-    if not index or #character ~= 1 then return nil end
-    return index - 1
+local function escape(value)
+    return (string.gsub(value, "[^ -$&-~]", function(c) return escapes[c] end))
 end
 
 local function unescape(value)
-    local output, size, index = {}, 0, 1
-    while index <= #value do
-        local byte = string.byte(value, index)
-        if byte == 37 then
-            local high = hexValue(string.sub(value, index + 1, index + 1))
-            local low = hexValue(string.sub(value, index + 2, index + 2))
-            if not high or not low or not mustEscape(high * 16 + low) then
-                return nil, "invalid_escape"
+    local escapeAt = string.find(value, "%", 1, true)
+    if escapeAt then
+        local pieces, start = {}, 1
+        repeat
+            if start < escapeAt then
+                local plain = string.sub(value, start, escapeAt - 1)
+                if string.find(plain, "[^ -~]") then return nil, "invalid_escape" end
+                pieces[#pieces + 1] = plain
             end
-            output[#output + 1] = string.char(high * 16 + low)
-            index = index + 3
-        else
-            if mustEscape(byte) then return nil, "invalid_escape" end
-            output[#output + 1] = string.sub(value, index, index)
-            index = index + 1
-        end
-        size = size + 1
-        if size > Wire.MAX_FIELD_BYTES then return nil, "invalid_record" end
+            local decoded = decodedEscapes[string.sub(value, escapeAt, escapeAt + 2)]
+            if not decoded then return nil, "invalid_escape" end
+            pieces[#pieces + 1] = decoded
+            start = escapeAt + 3
+            escapeAt = string.find(value, "%", start, true)
+        until not escapeAt
+        local tail = string.sub(value, start)
+        if string.find(tail, "[^ -~]") then return nil, "invalid_escape" end
+        pieces[#pieces + 1] = tail
+        value = table.concat(pieces)
+        if not validUtf8(value) then return nil, "invalid_utf8" end
+    elseif string.find(value, "[^ -~]") then
+        return nil, "invalid_escape"
     end
-    local decoded = table.concat(output)
-    if not validUtf8(decoded) then return nil, "invalid_utf8" end
-    return decoded
+    if #value > Wire.MAX_FIELD_BYTES then return nil, "invalid_record" end
+    return value
 end
 
 function Wire.encode(frame)
@@ -200,10 +197,9 @@ function Wire.encode(frame)
     return output
 end
 
-function Wire.decode(input)
+local function decode(input, cache)
     if type(input) ~= "string" then return nil, "invalid_framing" end
     if #input > Wire.MAX_FRAME_BYTES then return nil, "frame_too_large" end
-    if not validUtf8(input) then return nil, "invalid_utf8" end
     local headerEnd = string.find(input, "\n", 1, true)
     if not headerEnd then return nil, "invalid_framing" end
     local header = string.sub(input, 1, headerEnd - 1)
@@ -230,8 +226,10 @@ function Wire.decode(input)
     if #payload ~= length or trailer ~= "END\t" .. string.sub(header, 5) .. "\n" then
         return nil, "invalid_framing"
     end
+    if cache and cache.payload == payload and cache.checksum == fields[9] and #cache.records == count then
+        return { attachment = fields[3], generation = generation, firstSequence = first, records = cache.records }
+    end
     if checksum(payload) ~= fields[9] then return nil, "checksum_mismatch" end
-    if not validUtf8(payload) then return nil, "invalid_utf8" end
     local records = {}
     if count == 0 then
         if #payload ~= 0 then return nil, "invalid_framing" end
@@ -251,8 +249,18 @@ function Wire.decode(input)
             records[#records + 1] = record
         end
     end
+    if cache then cache.payload, cache.checksum, cache.records = payload, fields[9], records end
     return { attachment = fields[3], generation = generation, firstSequence = first,
         records = records }
+end
+
+function Wire.decode(input, cache)
+    local frame, reason = decode(input, cache)
+    -- A valid frame is entirely ASCII. Classify malformed raw UTF-8 on the error path.
+    if not frame and type(input) == "string" and #input <= Wire.MAX_FRAME_BYTES and not validUtf8(input) then
+        return nil, "invalid_utf8"
+    end
+    return frame, reason
 end
 
 return Wire

@@ -59,7 +59,7 @@ function Engine.new(config, evidence)
         account = connection.account, selections = mine })
     if not state then return nil, stateError end
     return setmetatable({ config = config, evidence = evidence, state = state, lastPoll = nil,
-        stopped = false, ioStatus = "ready" }, { __index = Engine })
+        wireCache = {}, snapshotCache = {}, stopped = false, ioStatus = "ready" }, { __index = Engine })
 end
 
 function Engine.start(config)
@@ -78,14 +78,25 @@ function Engine:_refresh(now)
         self.ioStatus = "read_limit"
         return nil, self.ioStatus
     end
-    local frame = Wire.decode(bytes)
+    if self.acceptedBytes == bytes then
+        self.state:tick(now)
+        self.ioStatus = "ready"
+        return true
+    end
+    local frame, reason = Wire.decode(bytes, self.wireCache)
     if not frame then
-        self.state:invalidate("incompatible_frame")
-        self.ioStatus = "incompatible_frame"
+        self.ioStatus = reason == "unsupported_version" and "unsupported_version" or "incompatible_frame"
+        self.state:invalidate(self.ioStatus)
         return nil, self.ioStatus
     end
-    local accepted, error = self.state:accept(frame, now)
+    local accepted, error = self.state:accept(frame, now, self.snapshotCache)
+    if accepted == false then
+        self.ioStatus = "conflicting_or_old_snapshot"
+        self.state:invalidate(self.ioStatus)
+        return nil, self.ioStatus
+    end
     if accepted == nil then self.ioStatus = error; return nil, error end
+    self.acceptedBytes = bytes
     self.ioStatus = "ready"
     return true
 end
@@ -100,9 +111,10 @@ function Engine:_dispatch(now)
         return
     end
     local consumed, gateOpen = false, true
-    local target = Text.toGame(command.target, State.LIMITS.nameBytes)
-    local body = Text.toGame(command.body, State.LIMITS.bodyBytes)
+    local target = command.gameTarget or Text.toGame(command.target, State.LIMITS.nameBytes)
+    local body = command.gameBody or Text.toGame(command.body, State.LIMITS.bodyBytes)
     if not target or not body then self.state:reject(command.id); return end
+    command.gameTarget, command.gameBody = target, body
     local intent = { id = command.id, attachment = command.attachment, stream = command.stream,
         target = target, body = body, origin = "companion" }
     local function permit()
@@ -166,8 +178,15 @@ function Engine:poll()
     self.state:reserveBatch(now)
     for index = 1, 2 do
         local slot = self.state.slots[index]
-        if slot and not slot.written and self:_write("outbox-" .. tostring(index - 1) .. ".log", slot.frame) then
-            slot.written = true
+        if slot then
+            local name = "outbox-" .. tostring(index - 1) .. ".log"
+            slot.bytes = slot.bytes or Wire.encode(slot.frame)
+            if slot.bytes and (not slot.written or (milliseconds >= slot.verifyAt
+                and call(self.config.io.readBounded, name, Wire.MAX_FRAME_BYTES) ~= slot.bytes)) then
+                slot.written = call(self.config.io.writeTruncated, name, slot.bytes) == true
+                if not slot.written then self.ioStatus = "write_failed" end
+            end
+            if not slot.verifyAt or milliseconds >= slot.verifyAt then slot.verifyAt = milliseconds + 4000 end
         end
     end
     local control = self.state:control(now)

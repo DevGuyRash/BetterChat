@@ -132,7 +132,7 @@ function State.new(config)
         revision = "", inboundGeneration = 0, lastHeartbeat = nil, lastNow = nil,
         live = false, reason = "awaiting_companion", pending = {}, seen = {}, seenCount = 0,
         presentCommands = {}, observations = {}, slots = {}, slotGenerations = { 0, 0 },
-        nextSequence = 1, controlGeneration = 0, dropped = 0, retired = {}, challenges = {}, challengeCount = 0,
+        nextSequence = 1, controlGeneration = 0, dropped = 0, retired = {}, processEpochs = {}, challenges = {}, challengeCount = 0,
         attachments = {}, attachmentCount = 0,
     }
     return setmetatable(self, { __index = State })
@@ -162,7 +162,7 @@ function State:tick(now)
         return nil, self.reason
     end
     self.lastNow = now
-    if self.lastHeartbeat and now - self.lastHeartbeat > State.LIMITS.heartbeatSeconds then
+    if self.lastHeartbeat and now - self.lastHeartbeat >= State.LIMITS.heartbeatSeconds then
         stop(self, "companion_stale")
     end
     return self.live
@@ -187,7 +187,7 @@ local function parseSnapshot(frame)
             grants[#grants + 1] = record
         elseif record[1] == "send" then
             if #record ~= 6 or not text(record[2], State.LIMITS.idBytes) or not sendStreams[record[3]]
-                or not text(record[4], State.LIMITS.nameBytes, true) or not text(record[5], State.LIMITS.bodyBytes) or not Wire.validUtf8(record[5])
+                or not text(record[4], State.LIMITS.nameBytes, true) or not text(record[5], State.LIMITS.bodyBytes)
                 or not number(record[6], 0) then return nil end
         elseif record[1] == "ack" then
             if #record ~= 6 or (record[2] ~= "0" and record[2] ~= "1")
@@ -215,26 +215,40 @@ local function parseSnapshot(frame)
         commands = commands, acknowledgements = acknowledgements, ids = ids }
 end
 
-function State:accept(frame, now)
+function State:accept(frame, now, cache)
     self:tick(now)
     if not time(now) or (self.lastNow and now < self.lastNow) then return nil, "invalid_clock" end
-    local snapshot = parseSnapshot(frame)
+    local snapshot = cache and cache.records == frame.records and cache.snapshot or parseSnapshot(frame)
+    if cache then cache.records, cache.snapshot = frame.records, snapshot end
     if not snapshot then stop(self, "incompatible_snapshot"); return nil, self.reason end
     if snapshot.incarnation ~= self.incarnation then stop(self, "wrong_incarnation"); return nil, self.reason end
     if self.challenge == frame.attachment and frame.generation <= self.inboundGeneration then return false, "unchanged" end
     if self.challenge == frame.attachment and snapshot.attachment == self.attachment and snapshot.revision == self.revision
         and not sameGrants(self.grants, snapshot.grants) then stop(self, "policy_revision_required"); return nil, self.reason end
+    local process, epoch = string.match(frame.attachment, "^(%x+)%-(%d+)$")
+    local ordered = process and #process == 32 and number(epoch, 1)
+    if ordered and self.challenge ~= frame.attachment then
+        local previous = self.processEpochs[process]
+        if previous and (process ~= self.process or ordered <= previous) then stop(self, "retired_challenge"); return nil, self.reason end
+        if not previous and self.challengeCount >= State.LIMITS.commandIdentities then stop(self, "process_capacity"); return nil, self.reason end
+        if not previous then self.challengeCount = self.challengeCount + 1 end
+        self.process = process
+        self.processEpochs[process] = ordered
+        self.attachments, self.attachmentCount, self.retired = {}, 0, {}
+    end
     if snapshot.attachment ~= "" and not self.attachments[snapshot.attachment] then
         if self.attachmentCount >= State.LIMITS.commandIdentities then stop(self, "attachment_capacity"); return nil, self.reason end
         self.attachments[snapshot.attachment] = true
         self.attachmentCount = self.attachmentCount + 1
     end
     if self.challenge ~= frame.attachment then
-        if self.challenges[frame.attachment] or self.challengeCount >= State.LIMITS.commandIdentities then
+        if not ordered and (self.challenges[frame.attachment] or self.challengeCount >= State.LIMITS.commandIdentities) then
             stop(self, "retired_challenge"); return nil, self.reason
         end
-        self.challenges[frame.attachment] = true
-        self.challengeCount = self.challengeCount + 1
+        if not ordered then
+            self.challenges[frame.attachment] = true
+            self.challengeCount = self.challengeCount + 1
+        end
         if self.attachment ~= "" then self.retired[self.attachment] = true end
         discardPending(self, "rejected")
         self.seen, self.seenCount = {}, 0
@@ -323,8 +337,7 @@ function State:observe(observation, now)
     if not mode then return false, error end
     local body = ""
     if mode == "body" then
-        if not text(observation.body, State.LIMITS.bodyBytes, true)
-            or not Wire.validUtf8(observation.body) then return false, "body_limit" end
+        if not text(observation.body, State.LIMITS.bodyBytes, true) then return false, "body_limit" end
         body = observation.body
     end
     if #self.observations >= State.LIMITS.queuedObservations then
@@ -346,7 +359,12 @@ function State:reserveBatch(now)
     if #self.observations == 0 then return nil end
     local index = not self.slots[1] and 1 or (not self.slots[2] and 2 or nil)
     if not index then return nil end
-    local count = math.min(State.LIMITS.batchRecords, #self.observations)
+    local count, bodyBytes = 0, 0
+    for index = 1, math.min(State.LIMITS.batchRecords, #self.observations) do
+        bodyBytes = bodyBytes + #self.observations[index][5]
+        if bodyBytes > State.LIMITS.bodyBytes then break end
+        count = index
+    end
     if self.slotGenerations[index] >= State.LIMITS.counter or self.nextSequence + count - 1 > State.LIMITS.counter then
         self.retired[self.attachment] = true
         stop(self, "sequence_exhausted")
