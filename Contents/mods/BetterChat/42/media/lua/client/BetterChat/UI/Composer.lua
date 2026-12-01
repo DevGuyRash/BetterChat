@@ -117,7 +117,16 @@ function Composer.reflow()
 		setIfChanged(s.recipient, x, rw)
 		x = x + rw + GAP
 	end
-	setIfChanged(entry, x, math.max(40, right - x))
+	local entryW = math.max(40, right - x)
+	if entry:getWidth() ~= entryW then
+		-- UITextBox2 draws its frame as a separate UINineGrid child sized when
+		-- the box was created; it does not follow setWidth, so size it too.
+		local frame = entry.javaObject and entry.javaObject:getFrame()
+		if frame then
+			frame:setWidth(entryW)
+		end
+	end
+	setIfChanged(entry, x, entryW)
 	local alpha = chatAlpha(chat)
 	s.chip.bcAlpha = alpha
 	s.recipient.bcAlpha = alpha
@@ -150,6 +159,12 @@ function Composer.renderStatus()
 	else
 		local limit = Port.characterLimit()
 		local len = #(entry:getInternalText() or "")
+		-- The server's limit covers a whisper's recipient too, as it goes on
+		-- the wire: quoted when it contains a space, then one separating space.
+		local recipient = wantsRecipient() and Port.composition().recipient
+		if recipient and recipient ~= "" then
+			len = len + #recipient + 1 + (string.find(recipient, " ", 1, true) and 2 or 0)
+		end
 		if limit and limit > 0 and len >= math.floor(limit * 0.8) then
 			text = len .. "/" .. limit
 			color = len >= limit and t.bad or t.dim
@@ -275,8 +290,17 @@ function Composer.attach(chat, mode)
 	if not listening then
 		listening = true
 		Port.onChange(function(what)
-			if state and (what == "composition" or what == "stream") then
+			if not state then
+				return
+			end
+			if what == "composition" or what == "stream" then
 				state.recipient:syncFromComposition()
+			elseif what == "wants-recipient" then
+				-- Lay out first: the recipient box only shows for whispers.
+				Composer.reflow()
+				if state.recipient:isVisible() then
+					state.recipient:focus()
+				end
 			end
 		end)
 	end
