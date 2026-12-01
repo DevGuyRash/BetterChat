@@ -12,6 +12,17 @@ local GUIDE_URL = "https://github.com/DevGuyRash/BetterChat/blob/main/docs/compa
 
 local LAYOUTS = { "segmented", "chip", "classic" }
 
+-- Streams the player can allow to relay, in the bridge's wire names. Faction
+-- and safehouse need a stable group identity the game has not been shown to
+-- provide, so they are not offered here yet.
+local RELAY_STREAMS = {
+	{ id = "whisper", label = "Whispers to and from me" },
+	{ id = "general", label = "All (server-wide)" },
+	{ id = "say", label = "Say" },
+	{ id = "shout", label = "Shout" },
+	{ id = "admin", label = "Admin" },
+}
+
 local options = nil
 local listeners = {}
 
@@ -56,6 +67,25 @@ function Settings.mentionWords()
 		end
 	end
 	return words
+end
+
+-- The player's side of the relay permission, as the bridge's selection
+-- records. The companion's own grant still has the final say: the effective
+-- permission is the intersection, so this can only narrow what it allows.
+function Settings.relaySelections()
+	local opt = options and options:getOption("relayStreams")
+	local selections = {}
+	if not opt then
+		return selections
+	end
+	local mode = Settings.flag("relayNotifyOnly") and "notice" or "body"
+	local speak = Settings.flag("relayReply")
+	for i, stream in ipairs(RELAY_STREAMS) do
+		if opt:getValue(i) then
+			selections[#selections + 1] = { "select", stream.id, "", mode, speak }
+		end
+	end
+	return selections
 end
 
 -- Opens a page in the Steam overlay when it is available, otherwise in the
@@ -108,6 +138,26 @@ function Settings.register()
 	options:addButton("getCompanion", "Get the companion", "Opens the BetterChat release page.", function()
 		openLink(RELEASES_URL)
 	end)
+	local relay = options:addMultipleTickBox(
+		"relayStreams",
+		"Streams I allow to relay",
+		"What may leave the game. The companion must also allow it, and it asks before relaying on each server. Whispers relay other players' words; follow your server's rules."
+	)
+	for _, stream in ipairs(RELAY_STREAMS) do
+		relay:addTickBox(stream.label, false)
+	end
+	options:addTickBox(
+		"relayNotifyOnly",
+		"Notify only, without message text",
+		false,
+		"Sends 'new whisper from X' instead of the message itself."
+	)
+	options:addTickBox(
+		"relayReply",
+		"Let me reply from my phone",
+		false,
+		"Replies you send in Discord, Slack or Telegram go back as chat in these streams."
+	)
 	options:addButton(
 		"guide",
 		"Setup guide",
