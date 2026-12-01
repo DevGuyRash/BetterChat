@@ -1,0 +1,71 @@
+# Driving the relay companion
+
+The desktop window and the interactive CLI each hold one `betterchat_companion::Core`. The core owns the relay thread, provider workers, file exchange, private SQLite ledger and per-exchange OS lock. Closing the last owner joins its workers. Keep the same owner alive when the user explicitly chooses to keep running after closing the window.
+
+## Setup and controls
+
+| User action | Core call | What the window displays |
+|---|---|---|
+| Set up this exchange for the first time | `Core::initialize(exchange_directory)` | Creates the exchange and a separate private state directory. Setup refuses to overwrite existing private state. |
+| Open an existing setup | `Core::open(exchange_directory)` | A new process starts paused. Show an already-running or unavailable-ledger error when returned. |
+| Enter a token | Move the entry buffer into `credentials::Secret::new(string)`, then call `core.store_credential(key, secret)` | Check `OsCredentialStore.status(key)` through the `CredentialStore` trait. Display missing, locked/access-denied or unavailable distinctly. Exclude entry buffers from persistence and logging. |
+| Connect an account | `core.connect(service)` | Poll `core.status()?.providers` for the verified installation, reconnect delay or redacted failure. Use a background UI task for credential-store calls. Slack requires both app and bot credentials. |
+| Pair a controller | `core.begin_pairing(service)`, then poll `core.controller_binding(service)` | Show the returned code with “Send this code in a private message to your bot.” Clear it once the binding arrives or five minutes elapse. Starting again replaces the earlier code. |
+| Allow this game session only | `core.confirm_session(&grant)` | Available for the currently observed server and account. The grant expires on game incarnation change, heartbeat loss or companion exit. |
+| Confirm a route | `core.confirm(&grant)` | Show the exact server, account, service installation, conversation, controller, stream, target, export mode and permission to speak before confirmation. `core.grants(&session)` returns previously approved routes. |
+| Start or stop | `core.resume()`, `core.pause()` | Show `status.phase` and `status.paused`. The game acknowledges stopping on a fresh challenge. Without a live game, the stop can remain unacknowledged. |
+| Send a provider test | `core.test_message(&session, grant_id)` | Match the returned job id in `status.recent_transfers`. The fixed test text can be sent after explicit resume to a confirmed, connected destination even while game capabilities await verification. |
+| Revoke a route | `core.revoke(grant_id)` | Show the stop request until `status.stop_acknowledged` records the game echo. An active relay negotiates a new attachment for any remaining routes. |
+| Inspect a phone request | `core.command_status(command_id)` | Show the durable queued, expired, rejected, cancelled, handed-to-game or unknown decision while retained. A new request following an unknown outcome could repeat the message. |
+
+`core.capabilities()` exposes the reviewed build gates. Both the Rust and Lua production tables currently disable live game relay. The eligibility checks intersect those gates, the exact private grant and the current in-game selection. Notification-only mode exports the author and timing. A whisper route can grant all correspondents explicitly or one exact correspondent. Every published observation and every reply mapping still identifies one actual counterpart. Faction and safehouse always require an exact target.
+
+Private state is under the platform's per-user local application data directory, in a subdirectory keyed by the canonical exchange directory. The application locks that subdirectory before opening its ledger. Each provider account needs its own confirmed installation and conversation identifiers. The Discord and Telegram installation keys are bot ids. Slack uses the authenticated workspace and bot ids joined with a colon. OS credential entries use the service name `org.betterchat.companion`. Credential entry, setup and grants run unelevated.
+
+The pairing result supplies the provider-authenticated `installation`, `controller` and private `conversation` IDs. Use the first two fields for either audience. For `Audience::Personal`, use the returned conversation as well. For `Audience::Shared`, obtain the intended shared conversation separately and show its identity before confirmation. The core rejects a shared grant pointing at the paired private conversation with `shared_destination_required`. A stale controller or installation yields `controller_binding_changed`. Pairing proves control of the sending account. Confirming the grant authorizes a particular destination and set of rights. Reconfirming the same rights or resuming an already running relay preserves the attachment and its pending requests. A connection or credential replacement clears pending pairing and its in-memory result. Existing JSON grants without an audience load as shared. Rust callers constructing a `Grant` supply its `audience` field.
+
+Confirmed Discord guild routes can receive a reply with an empty content field. The companion informs the approved controller that content was unavailable and suggests mentioning the bot or using a confirmed DM. Rejection feedback contains the request identifier and reason. It can be sent while game relay is paused. Provider outage or queue saturation can still prevent feedback from reaching the phone.
+
+## CLI
+
+Build with `taskset -c 0,1 cargo build --manifest-path companion/Cargo.toml -j 2` on Linux. Run `betterchat-companion init EXCHANGE` once, then `betterchat-companion run EXCHANGE`. The interactive process accepts commands on stdin and continues polling between commands. EOF and `quit` shut down the core. For a disposable test, point `EXCHANGE` and `XDG_DATA_HOME` at separate scratch directories.
+
+Connect the service, then run `pair telegram`. Send the displayed code from your own account in a private chat with the bot. Run `binding telegram` to read the verified controller, installation and private conversation. The example below assumes those IDs are 9, 7 and 8 respectively. Replace them with the returned values. Use `confirm-session` in place of `confirm` to limit approval to the currently observed game session.
+
+```text
+credential telegram-bot
+connect telegram
+status
+pair telegram
+binding telegram
+confirm {"audience":"personal","id":"whisper-notice","session":{"server":"server-id","account":"account-id"},"service":"telegram","installation":"7","conversation":"8","controller":"9","stream":"whisper","target":"Exact User","mode":"notice","speak":true}
+resume
+test ["server-id","account-id","whisper-notice"]
+status
+pause
+quit
+```
+
+Use Discord's Gateway and bot setup documentation, Slack's Socket Mode setup and Telegram's Bot API documentation for provisioning. Keep a Telegram webhook installation separate from a polling bot. BetterChat refuses to replace an existing webhook. [Discord Gateway](https://docs.discord.com/developers/events/gateway) · [Slack Socket Mode](https://docs.slack.dev/apis/events-api/using-socket-mode/) · [Telegram Bot API](https://core.telegram.org/bots/api#getupdates)
+
+## Storage and limits
+
+A transaction assigns an accepted provider action to one command and attachment before it can enter a snapshot. A second durable step records possible game exposure before the file replacement. Restart converts unpublished work to cancelled and exposed work to outcome unknown. Terminal transitions clear pending bodies. A terminal notification can be claimed once under the original grant, including after restart. A provider or process failure after that claim can lose the notification. The CLI and window can still read the retained command outcome.
+
+The default private limits are eight pending game sends, 2,048 mappings, 8,192 action records, 256 grants overall and 16 grants per server/account. At mapping capacity, a successful provider post appears in activity as `posted_without_reply_mapping`. Existing reply destinations keep their mappings. Mappings and terminal decisions are retained for up to 24 hours of active maintenance. When admission reaches a capacity limit, the ledger retains the greatest rejected provider timestamp. Accepted duplicates keep their original decision. Once space is available, a new action must be strictly newer than that timestamp. Each provider admits at most 64 outstanding send jobs and bounds receive recovery to five attempts and 60 seconds of backoff. Provider posts and game attempts with ambiguous outcomes are never automatically retried. The recent-transfer view holds 64 metadata entries.
+
+## Verification before enabling live relay
+
+1. On stock Build 42.22.2 multiplayer clients with ordinary roles, record the connection identity, account id and local-player incarnation across death, reconnect, server switch, account switch and adapter reload. Verify that fresh challenges invalidate old attachments and queued replies.
+2. Observe each stream, with remote authors, local authors, muted authors, server alerts and server Discord integration represented. Check the actual Lua type strings and message flags. Verify incoming whisper counterparts and outgoing send-path annotations with interleaved conversations, names with spaces and pattern characters, and self echoes. Verify faction and safehouse target identity survives only while the original group remains addressable.
+3. Implement and exercise the bounded reader through the actual Lua exposure. Test an oversized file, a long line without a newline, torn writes and Unicode through the cache files. Verify the game rejects or caps the read before an unbounded allocation. Measure poll cost with full slots. A post-read length check on `readLine()` cannot establish this capability.
+4. Drive the shared send gate with two ordinary players. Interleave phone replies with manual whispers during slow mode, then pause, revoke, disconnect, die and change membership immediately before dispatch. Verify the exact counterpart and at most one attempt, including when only one client uses BetterChat.
+5. With real credentials in private test conversations, run each provider separately through setup, a test post, a notification, an authorized reply and an unauthorized reply. Verify mention/preview behavior, identity, reconnect and duplicate handling. Independently exercise the platform credential store in missing, locked and available states and snapshot replacement while the game holds a reader open, especially on Windows.
+
+Record each successful build-specific probe alongside the corresponding entries in `BuildEvidence.lua` and the companion's `BUILD_EVIDENCE`. The engine owns the event hooks and the send-gate binding described in the [engine contract](bridge-engine.md). The frame and operation rules are in the [protocol specification](protocol.md).
+
+## Running the checks
+
+Run the Rust suite on Linux with `taskset -c 0,1 cargo test --manifest-path companion/Cargo.toml --locked -j 2 -- --test-threads=1`. The round-trip test uses `lua5.1` from PATH and a loopback HTTP listener. The CLI test supplies its own private application-data directory. Provider tests use fixture credentials and loopback servers.
+
+From the repository root, run `lua5.1 tests/protocol.lua` and `lua5.1 tests/protocol-lifecycle.lua` for the shared corpus. Set `BETTERCHAT_TEST_DIR` to an empty disposable directory before running `lua5.1 tests/bridge-engine.lua`. The pure Kahlua checks in `tests/unit/test_bridge_state.lua` follow the engine workspace's stagehand discovery convention. Add `companion` to the root Cargo workspace members when integrating the branches and regenerate the workspace lockfile.
