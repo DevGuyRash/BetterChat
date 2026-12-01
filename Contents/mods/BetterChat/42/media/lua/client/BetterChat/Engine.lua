@@ -30,24 +30,24 @@ function B.subscribe(fn)
 	end
 end
 
-local function setDraft(d)
+local function setDraft(d, focus)
 	assert(
 		type(d.stream) == "string" and type(d.recipient) == "string" and type(d.message) == "string",
 		"invalid composition"
 	)
-	if draft.stream == d.stream and draft.recipient == d.recipient and draft.message == d.message then
+	if not focus and draft.stream == d.stream and draft.recipient == d.recipient and draft.message == d.message then
 		return
 	end
 	draft = { stream = d.stream, recipient = d.recipient, message = d.message }
 	for fn in pairs(listeners) do
-		fn(B.composition())
+		fn(B.composition(), focus)
 	end
 end
 
-function B.setComposition(d)
+function B.setComposition(d, focus)
 	for _, stream in ipairs(streams) do
 		if stream.name == d.stream then
-			setDraft(d)
+			setDraft(d, focus)
 			return true
 		end
 	end

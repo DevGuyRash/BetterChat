@@ -151,7 +151,44 @@ local function render(d)
 	return mode == "segmented" and d.message or C.render(d, streams)
 end
 
-local function read(typing)
+local function parseLine(text, implicit)
+	local parsed = C.parse(text, streams, implicit)
+	if parsed.stream == "whisper" and not parsed.editing then
+		local raw = text:match("^/[^ ]+ (.*)$")
+		if raw and raw:sub(1, 1) ~= '"' then
+			C.resolveUnquoted(parsed, raw, B.roster(parsed.recipient))
+		end
+	end
+	return parsed
+end
+
+local function readSegmented(text, history)
+	local d = B.composition()
+	local focus
+	localCommand = false
+	if text:sub(1, 1) == "/" or (history and text ~= "") then
+		local parsed = history and C.parse(text, streams, fallback()) or parseLine(text, fallback())
+		if parsed.stream == "command" or (not history and not text:find(" ", 1, true)) then
+			localCommand = true
+			d.message = ""
+		else
+			d = parsed
+			if not history and d.stream == "whisper" and d.editing then
+				focus = "recipient"
+			end
+		end
+	else
+		d.message = text
+	end
+	B.resetCycle()
+	pendingPrefix = nil
+	write(localCommand and text or d.message)
+	syncing = true
+	B.setComposition(d, focus)
+	syncing = false
+end
+
+local function read()
 	if syncing or not chat or not ISChat.focused then
 		return
 	end
@@ -160,14 +197,7 @@ local function read(typing)
 		return
 	end
 	if mode == "segmented" then
-		line = text
-		local d = B.composition()
-		if typing and d.stream ~= "whisper" and d.message == "/w" and text == "/w " then
-			d.stream, d.message = "whisper", ""
-		else
-			d.message = text
-		end
-		B.setComposition(d)
+		readSegmented(text, false)
 		return
 	end
 	local prefix, rest = text:match("^(/[^ ]+ )(.*)$")
@@ -189,15 +219,10 @@ local function read(typing)
 	line = text
 	B.resetCycle()
 	pendingPrefix = nil
-	local parsed = C.parse(text, streams, implicit)
+	local parsed = parseLine(text, implicit)
 	localCommand = parsed.stream == "command"
 	if localCommand then
 		parsed = { stream = B.composition().stream, recipient = "", message = "" }
-	elseif parsed.stream == "whisper" and not parsed.editing then
-		local raw = text:match("^/[^ ]+ (.*)$")
-		if raw and raw:sub(1, 1) ~= '"' then
-			C.resolveUnquoted(parsed, raw, B.roster(parsed.recipient))
-		end
 	end
 	syncing = true
 	B.setComposition(parsed)
@@ -293,10 +318,16 @@ local function enter()
 		return
 	end
 	read()
+	if mode == "segmented" and localCommand and C.parse(line, streams, fallback()).stream ~= "command" then
+		readSegmented(line .. " ", false)
+		return
+	end
 	local d = B.composition()
 	-- Only an explicit local slash command goes through the stock command handler.
-	if mode == "classic" and localCommand then
-		if C.parse(chat.textEntry:getInternalText(), streams, fallback()).stream ~= "command" then
+	if localCommand then
+		local raw = chat.textEntry:getText()
+		if raw ~= line or C.parse(raw:gsub("[\r\n]", " "), streams, fallback()).stream ~= "command" then
+			B.lastResult = "invalid-command"
 			return
 		end
 		ISChat.onCommandEntered(chat.textEntry)
@@ -311,7 +342,7 @@ local function enter()
 		chat:unfocus()
 		return
 	end
-	local original = mode == "classic" and line or C.render(d, streams)
+	local original = mode == "classic" and line:sub(1, 1) == "/" and line or C.render(d, streams)
 	local ok, reason = B.send()
 	if ok then
 		chat:logChatCommand(original)
@@ -340,6 +371,25 @@ end
 Events.SwitchChatStream.Remove(ISChat.onSwitchStream)
 ISChat.onSwitchStream = function() end
 
+local function historyKey(previous, down)
+	return function(entry)
+		if mode ~= "segmented" or not ISChat.focused then
+			return previous(entry)
+		end
+		local tab = chat.chatText
+		syncing = true
+		previous(entry)
+		syncing = false
+		local selected = tab.log[tab.logIndex]
+		if selected or down then
+			local text = entry:getInternalText()
+			if text == (selected or "") then
+				readSegmented(text, true)
+			end
+		end
+	end
+end
+
 local function install()
 	local window = ISChat.instance
 	if not window or not window.textEntry or chat == window then
@@ -360,9 +410,9 @@ local function install()
 			otherKey(self, key)
 		end
 	end
-	entry.onTextChange = function()
-		read(true)
-	end
+	entry.onPressUp = historyKey(entry.onPressUp, false)
+	entry.onPressDown = historyKey(entry.onPressDown, true)
+	entry.onTextChange = read
 	entry.onCommandEntered = enter
 	chat.focus = function(self)
 		syncing = true
