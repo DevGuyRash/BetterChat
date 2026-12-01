@@ -87,6 +87,10 @@ function ListPopup:setRows(rows)
 	end
 	self.scroll = 0
 	self:layout()
+	-- A drop-up keeps its bottom edge on the anchor as it grows or shrinks.
+	if self.openedUp and self.anchorY then
+		self:setY(math.max(0, self.anchorY - self:getHeight()))
+	end
 	self:ensureVisible()
 end
 
@@ -141,6 +145,7 @@ function ListPopup:openAt(ax, ay, _aw, ah, preferUp)
 	local x = math.max(0, math.min(ax, sw - self:getWidth()))
 	self:setX(x)
 	self:setY(y)
+	self.anchorY = ay
 	self.openedUp = y < ay
 	if self.selected == 0 then
 		self.selected = self:firstPickable(1, 1)

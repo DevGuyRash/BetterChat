@@ -109,6 +109,7 @@ Events.OnDisconnect.Add(function()
 	UI.attachedTo = nil
 	UI.cursor = 0
 	Toast.clear()
+	Bind.reset()
 end)
 extendGearMenu()
 attach()
