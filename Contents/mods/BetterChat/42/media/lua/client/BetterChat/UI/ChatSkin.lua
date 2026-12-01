@@ -35,6 +35,23 @@ function ChatSkin.attach(chat)
 			local a = self:calcAlpha(ISChat.minControlOpaque, ISChat.maxGeneralOpaque, self.fade:fraction())
 			self:drawRect(2, 1, self:getWidth() - 4, th - 2, a * t.menu.a, t.menu.r, t.menu.g, t.menu.b)
 			self:drawRect(2, th - 1, self:getWidth() - 4, 1, a * t.border.a, t.border.r, t.border.g, t.border.b)
+			-- Vanilla shows the slow-mode countdown as the window title; the
+			-- overlay covered it, so draw it again exactly as vanilla does.
+			if self.title ~= nil and self.drawFrame then
+				self:drawTextCentre(self.title, self:getWidth() / 2, 1, 1, 0.3, 0.3, 1, self.titleBarFont)
+				local tw = getTextManager():MeasureStringX(self.titleBarFont, self.title)
+				self:drawTextureScaled(
+					getTexture("media/textures/Item_Snail.png"),
+					(self.width / 2) - (tw / 2) - (th + 2),
+					0,
+					th,
+					th,
+					1,
+					1,
+					1,
+					1
+				)
+			end
 		end
 	end
 end
