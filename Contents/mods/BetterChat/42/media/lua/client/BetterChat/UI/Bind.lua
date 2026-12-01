@@ -67,7 +67,7 @@ local MAX_PINS = 32
 local STREAM_TTL_MS = 250
 local streamCache, streamCacheAt = nil, -1
 local compCache = nil
-local convCache, convKey = nil, nil
+local convCache = nil
 
 local function recentRecipients()
 	local seen, order = {}, {}
@@ -139,10 +139,8 @@ function api.complete(fragment, step)
 	if not fragment or fragment == "" then
 		return nil
 	end
-	if step == 0 then
-		local rows = BetterChat.roster(fragment, "recent")
-		return rows[1] and rows[1].name or nil
-	end
+	-- The engine ranks candidates once; step 0 previews exactly what the next
+	-- Tab will pick without moving the cycle.
 	return BetterChat.cycle(fragment, step)
 end
 
@@ -230,20 +228,17 @@ end
 
 local readUpTo = 0
 
--- Rebuilt only when a new message or a new whisper attempt exists.
-local function conversationKey()
-	local all = BetterChat.messages()
-	local hist = BetterChat.history("whisper")
-	local lastMsg = all[#all] and all[#all].id or 0
-	local lastSend = hist[#hist] and hist[#hist].id or 0
-	return lastMsg .. ":" .. lastSend .. ":" .. readUpTo
-end
+-- Rebuilt at most twice a second; between rebuilds the window reads the
+-- cached rows, so an open conversations window costs nothing per frame.
+local CONV_TTL_MS = 500
+local convAt = -1
 
 function api.conversations()
-	local key = conversationKey()
-	if convCache and key == convKey then
+	local now = getTimestampMs()
+	if convCache and now - convAt < CONV_TTL_MS then
 		return convCache
 	end
+	convAt = now
 	local byPartner, order = {}, {}
 	local function touch(partner, at, text, outgoing)
 		local row = byPartner[partner]
@@ -276,7 +271,7 @@ function api.conversations()
 	table.sort(order, function(a, b)
 		return (a.at or 0) > (b.at or 0)
 	end)
-	convCache, convKey = order, key
+	convCache = order
 	return order
 end
 
@@ -285,6 +280,7 @@ function api.markConversationsRead()
 	if #all > 0 then
 		readUpTo = all[#all].id
 	end
+	convCache = nil
 end
 
 function api.whisperTo(name)
@@ -302,6 +298,8 @@ function Bind.install()
 	end
 	Bind.done = true
 	Port.bind(api)
+	-- The engine's halo note for a rejected send uses the same sentences.
+	BetterChat.reasonText = Bind.reason
 	BetterChat.subscribe(function()
 		compCache = nil
 		Port.changed("composition")
@@ -311,7 +309,7 @@ end
 -- Forget per-server state when the connection ends.
 function Bind.reset()
 	pinned, pinCount = {}, 0
-	streamCache, compCache, convCache, convKey = nil, nil, nil, nil
+	streamCache, compCache, convCache = nil, nil, nil
 	readUpTo = 0
 end
 
