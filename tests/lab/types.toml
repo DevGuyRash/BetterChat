@@ -1,0 +1,9 @@
+name = "Observe the game's type strings and flags for known outgoing streams"
+[[step]]
+send = '''client0 lua for _,s in ipairs({"say","yell","general"}) do BetterChat.setComposition({stream=s,recipient="",message="type-probe-"..s}); local ok,why=BetterChat.send(); assert(ok,why) end; return "handed to game"'''
+expect = "handed to game"
+[[step]]
+wait_s = 3
+[[step]]
+send = '''client0 lua local seen={}; for _,r in ipairs(BetterChat.messages()) do if r.message and r.message:find("type-probe-",1,true)==1 then seen[r.message]=r.rawType; print("[BetterChat probe] "..r.message.." type="..tostring(r.rawType).." local="..tostring(r.isLocal).." serverAuthor="..tostring(r.serverAuthor).." serverAlert="..tostring(r.serverAlert).." fromDiscord="..tostring(r.fromDiscord)) end end; return tostring(seen["type-probe-say"])..","..tostring(seen["type-probe-yell"])..","..tostring(seen["type-probe-general"])'''
+expect = "say,shout,general"

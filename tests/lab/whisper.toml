@@ -1,0 +1,22 @@
+name = "Ordinary player completes a username and whispers through the vanilla row"
+
+[[step]]
+console = 'teleport "labplayer2" "labplayer1"'
+
+[[step]]
+wait_s = 3
+
+[[step]]
+send = '''client2 lua local c=ISChat.instance; c:focus(); c.textEntry:setText("/w labplay"); ISChat.onSwitchStream(); return "["..c.textEntry:getInternalText().."]"'''
+expect = '/w "labplayer1" ]'
+
+[[step]]
+send = '''client2 lua local e=ISChat.instance.textEntry; e:setText(e:getInternalText().."bc-probe"); e:onCommandEntered(); return BetterChat.lastResult'''
+expect = "handed-to-game"
+
+[[step]]
+wait_s = 3
+
+[[step]]
+send = '''client1 lua for _,r in ipairs(BetterChat.messages()) do if r.message=="bc-probe" and r.author=="labplayer2" then return "received type="..tostring(r.rawType).." local="..tostring(r.isLocal).." serverAuthor="..tostring(r.serverAuthor).." alert="..tostring(r.serverAlert).." discord="..tostring(r.fromDiscord) end end; return "missing"'''
+expect = "received type="
