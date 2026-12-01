@@ -47,7 +47,12 @@ board.get = players.get
 Events.OnScoreboardUpdate.fire(board)
 B.refreshRoster()
 for i = 1, retained do
-	B.observe({ author = string.format("Author %03d", (i - 1) % authors + 1), message = "hello", at = NOW, rawType = "say" })
+	B.observe({
+		author = string.format("Author %03d", (i - 1) % authors + 1),
+		message = "hello",
+		at = NOW,
+		rawType = "say",
+	})
 end
 assert(#B.messages() == retained and #B.roster("") == population * 1.5 + authors)
 
@@ -196,3 +201,19 @@ field.drawText = capture
 draft("whisper", "Player 001", string.rep("x", 165))
 frame()
 assert(labels["165/200"] and labels["Whisper"] and labels['"'], "whisper frame draw calls")
+
+-- A preview only exposes one name. Check the full list that Tab and the
+-- picker consume as well, after re-inserting the overlapping sources.
+local candidates = B.candidates("Pl")
+local ranked = B.roster("", "recent")
+local playerCount = population + population / 2
+assert(#candidates == playerCount and #ranked == playerCount + authors)
+for i = 1, playerCount do
+	local name = playerName(i)
+	assert(candidates[i] == name and ranked[i].name == name, "player rank " .. i)
+	assert((ranked[i].sources.nearby ~= nil) == (i <= population), name)
+	assert((ranked[i].sources.scoreboard ~= nil) == (i > population / 2), name)
+end
+for i = 1, authors do
+	assert(ranked[playerCount + i].name == string.format("Author %03d", i), "author rank " .. i)
+end

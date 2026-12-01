@@ -12,7 +12,7 @@ Each number is the median of five JVMs' batch means after the roster change. Tim
 | Whisper frame with recipient and character count | 66 | 191 | 746 |
 | Same whisper frame with three visible, three-line toasts | 102 | 193 | 962 |
 | Type or delete a letter in the message body | 16 | 16 | 1,784 |
-| Recipient edit, broad prefix, names supplied in order | 782 | 1,871 | 327,832 |
+| Recipient edit, broad prefix, names supplied in order | 781 | 1,871 | 327,832 |
 | Recipient edit, broad prefix, permuted input | 288 | 5,649 | 351,928 |
 | Recipient edit, narrow prefix or exact name | 69 | 377 | 63,352 |
 | Recipient edit, no matches | 49 | 389 | 72,800 |
@@ -42,7 +42,7 @@ On an incoming mention with 51 long rendered lines, the event callbacks allocate
 
 ## Workload and runtime evidence
 
-- Both fixtures retain 200 engine observations. The typical fixture has 16 nearby players, 16 scoreboard names and 8 distinct authors. The large fixture has 256, 256 and 128 respectively. Half of the two player lists overlap, producing 32 or 512 distinct names including authors. The broad prefix matches 24 or 384. No whisper partners are pre-seeded. The permuted case re-inserts the player lists in a fixed stride of 13.
+- Both fixtures retain 200 engine observations. The typical fixture has 16 nearby players, 16 scoreboard names and 8 distinct authors. The large fixture has 256, 256 and 128 respectively. Half of the two player lists overlap, producing 32 or 512 distinct names including authors. The broad prefix matches 24 or 384. No whisper partners are pre-seeded. The permuted case re-inserts both player lists in a fixed stride of 13 and refreshes them at the same timestamp. In the ordered case, the nearby snapshot is newer. Both fixtures produce the same player ranking. After timing, the harness checks every completion candidate, every roster position and both player-source memberships.
 - The focused 480-pixel chat uses the default theme and segmented layout. Each frame advances the fixture clock by 16 ms so the real stream cache expires periodically. The whisper body is 165 characters against a limit of 200. Toast creation and wrapping take place before the timed frame loop. The visible cards stay at a fixed age during measurement.
 - Message-body and recipient edits alternate insertion and backspace through the installed text-change handlers. Recipient edits reset completion, preview the ghost and commit the typed recipient. The live roster refresh is throttled and already warm for these edits. The incoming-message tests deliver a message from another player through the installed event callbacks with the chat focused. The two fixtures use 4 or 32 extra mention words, 100- or 400-character base bodies, and 20 or 51 displayed lines respectively. A hit appends the last word. The standalone matcher and full event are independently warmed and timed.
 - The runner discovers every Lua file under the mod, compiles it with the installed jar's `LuaCompiler` and executes it with its `KahluaThread`. All **26 files** completed top-level execution in every measured JVM. It prints the VM class's code source and full module inventory. The workload also asserts the game's UTF-16 string behavior, the exact RGB format string, completion results, mention flags and decorated text. This exercises patterns and formatters reached by the workload. Unopened menus, inactive relay operations and other uncalled function bodies have load coverage only.
