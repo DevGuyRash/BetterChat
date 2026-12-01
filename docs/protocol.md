@@ -88,7 +88,7 @@ The first field is the exact lowercase kind shown below. Each row lists all fiel
 | Lua control | `result, commandId, status` | Honest current or terminal result for one stable command identity. |
 | Companion snapshot | `policy, gameIncarnation, attachment, revision` | First record of every inbound snapshot. Binds the current game incarnation to the companion attachment and policy revision. |
 | Companion snapshot | `select, stream, target, mode, speak` | Effective permission bounded by the private grant and the game selection. |
-| Companion snapshot | `ack, slot, attachment, generation, first, last` | Acknowledges ingestion of one exact outgoing batch identity and range. |
+| Companion snapshot | `ack, slot, attachment, generation, first, last` | Releases one exact slot for reuse after the companion finishes its ingestion decision. This includes a stale or expired batch that the companion discards. Provider posting has its own outcome. |
 | Companion snapshot | `send, commandId, stream, target, body, expiresUnixSeconds` | One pending typed game-chat operation; never a slash command, provider operation or file operation. |
 | Lua outbox | `chat, stream, target, author, body, mode, observedAtUnixSeconds` | One observation already permitted for capture and export, with its original capture time. |
 

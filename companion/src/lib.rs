@@ -1,5 +1,12 @@
+//! BetterChat's optional relay companion.
 pub mod credentials;
+mod exchange;
+mod policy;
 pub mod providers;
+mod relay;
 pub mod service;
 pub mod state;
 pub mod wire;
+pub use relay::{Capabilities, Status};
+mod core;
+pub use core::Core;
