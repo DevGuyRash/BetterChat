@@ -19,18 +19,6 @@ local sends = {
 	admin = processAdminChatMessage,
 }
 
-function B.settingsData()
-	local p = getPlayer()
-	if not p then
-		return nil
-	end
-	local data = p:getModData()
-	if type(data.BetterChatSettings) ~= "table" then
-		data.BetterChatSettings = {}
-	end
-	return data.BetterChatSettings
-end
-
 local function unavailable(s)
 	local p = getPlayer()
 	if not connected or not isClient() or not chat or not p or p:isDead() then

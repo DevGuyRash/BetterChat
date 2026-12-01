@@ -9,7 +9,6 @@ local authorOrder = {}
 local observationId = 0
 local confirmedTypes = { say = "say", shout = "shout", general = "general" }
 local sequence, cycle, cursor = 0, {}, 0
-local defaults = {}
 
 function B.composition()
 	return { stream = draft.stream, recipient = draft.recipient, message = draft.message }
@@ -153,40 +152,4 @@ function B.send()
 	return false, d.outcome, id
 end
 
-function B.registerSetting(key, default)
-	assert(type(key) == "string" and #key <= 64 and #key > 0, "invalid setting key")
-	assert(
-		type(default) == "boolean" or type(default) == "number" or type(default) == "string",
-		"invalid setting default"
-	)
-	if defaults[key] == nil then
-		local count = 0
-		for _ in pairs(defaults) do
-			count = count + 1
-		end
-		assert(count < 128, "setting limit")
-	end
-	defaults[key] = default
-end
-
-function B.setting(key)
-	local data = B.settingsData()
-	local value = data and data[key]
-	if type(value) == type(defaults[key]) then
-		return value
-	end
-	return defaults[key]
-end
-
-function B.setSetting(key, value)
-	if defaults[key] == nil or type(value) ~= type(defaults[key]) or (type(value) == "string" and #value > 1024) then
-		return false
-	end
-	local data = B.settingsData()
-	if not data then
-		return false
-	end
-	data[key] = value
-	return true
-end
 return B
