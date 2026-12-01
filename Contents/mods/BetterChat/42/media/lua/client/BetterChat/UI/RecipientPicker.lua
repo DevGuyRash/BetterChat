@@ -119,6 +119,7 @@ function RecipientPicker.open(anchor, initialQuery, onPick, onClose)
 	search:initialise()
 	search:instantiate()
 	search:setPlaceholderText("Search players")
+	search:setUIName("chat text entry (BetterChat search)")
 	search.backgroundColor = { r = t.input.r, g = t.input.g, b = t.input.b, a = t.input.a }
 	search.borderColor = { r = t.inputBorder.r, g = t.inputBorder.g, b = t.inputBorder.b, a = t.inputBorder.a }
 

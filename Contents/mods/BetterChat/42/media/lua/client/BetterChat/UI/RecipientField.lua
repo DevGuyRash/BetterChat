@@ -35,6 +35,10 @@ function RecipientField:createChildren()
 	entry:instantiate()
 	entry:setHasFrame(false)
 	entry:setPlaceholderText("name")
+	-- A left click anywhere unfocuses every text box except those whose UI
+	-- name contains "chat text entry" (see ISChat.textEntryName), which would
+	-- otherwise hand the next keystrokes to the game.
+	entry:setUIName("chat text entry (BetterChat recipient)")
 	entry.backgroundColor = { r = 0, g = 0, b = 0, a = 0 }
 	entry.borderColor = { r = 0, g = 0, b = 0, a = 0 }
 	local field = self
@@ -102,6 +106,9 @@ end
 function RecipientField:syncFromComposition()
 	local r = Port.composition().recipient or ""
 	if self.entry and self.entry:getInternalText() ~= r then
+		-- A name chosen elsewhere (conversations, a toast) replaces what was
+		-- typed, so the old fragment must not drive the next Tab.
+		self.fragment = nil
 		self.settingText = true
 		self.entry:setText(r)
 		self.settingText = false
