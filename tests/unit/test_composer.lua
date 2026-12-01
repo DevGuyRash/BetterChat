@@ -38,3 +38,27 @@ for _, pair in ipairs({
 	local rows = B.messages()
 	assert(rows[#rows].classification == pair[2])
 end
+
+B.resetCycle()
+B.snapshot("nearby", { ["Px"] = 11, ["Pz"] = 12, ["Py"] = 9 })
+local names = B.candidates("P")
+assert(table.concat(names, ",") == "Pz,Px,Py")
+assert(B.cycle("P", 0) == "Pz" and B.cycle("P", 1) == "Pz")
+assert(B.cycle("P", 0) == "Px" and B.cycle("P", 1) == "Px" and B.cycle("P", -1) == "Pz")
+B.resetCycle()
+assert(B.cycle("P", -1) == "Py")
+
+B.setMentionWords({ "A%[", "base" })
+for _, case in ipairs({
+	{ "hey, ALICE!", true },
+	{ "the Alice2 account", false },
+	{ "meet Bo Smith.", true },
+	{ "Bo Smithson", false },
+	{ "mid_base", false },
+	{ "A%[?", true },
+	{ "bases, then BASE.", true },
+}) do
+	B.observe({ message = case[1] }, "Alice", "Bo Smith")
+	local rows = B.messages()
+	assert(rows[#rows].mention == case[2], case[1])
+end

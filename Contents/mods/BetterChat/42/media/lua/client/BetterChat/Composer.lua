@@ -47,6 +47,24 @@ function C.parse(line, streams, fallback)
 	return { stream = stream, recipient = name, message = rest, editing = editing }
 end
 
+function C.resolveUnquoted(parsed, raw, rows)
+	local folded = raw:lower()
+	local longest
+	for _, row in ipairs(rows) do
+		local name = row.name
+		if row.folded:sub(1, #folded) == folded then
+			parsed.recipient, parsed.message, parsed.editing = raw, "", true
+			return
+		end
+		if folded:sub(1, #row.folded + 1) == row.folded .. " " and (not longest or #name > #longest) then
+			longest = raw:sub(1, #name)
+		end
+	end
+	if longest then
+		parsed.recipient, parsed.message = longest, raw:sub(#longest + 2)
+	end
+end
+
 function C.render(d, streams)
 	for _, s in ipairs(streams) do
 		if s.name == d.stream then
