@@ -31,7 +31,10 @@ jobs:
           key: check-${{ runner.os }}-${{ hashFiles('**/Cargo.lock') }}
       - name: Linux build dependencies
         if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends pkg-config libdbus-1-dev
+        run: |
+          sudo apt-get update && sudo apt-get install -y --no-install-recommends pkg-config libdbus-1-dev lua5.1
+          # The relay round trip runs the mod's Lua; on Linux it must not skip.
+          echo "BETTERCHAT_REQUIRE_LUA=1" >> "$GITHUB_ENV"
       - name: Formatting
         if: runner.os == 'Linux'
         run: cargo fmt --all --check
