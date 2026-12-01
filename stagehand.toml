@@ -1,0 +1,13 @@
+[mod]
+source = "Contents/mods/BetterChat"
+
+[package]
+extra = []
+allow = ["42/mod.info", "42/media/lua/client/**/*.lua", "42/media/lua/client/*.lua", "common/README.txt"]
+ascii_lua = true
+out = "dist"
+
+[unit]
+tests = ["tests/unit/test_*.lua"]
+roots = ["Contents/mods/BetterChat/42/media/lua/client", "tests/unit"]
+environment = "pz"
