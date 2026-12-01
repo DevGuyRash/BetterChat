@@ -35,11 +35,12 @@ local B = require("BetterChat/Engine")
 local Game = require("BetterChat/Bridge/Game")
 local Wire = require("BetterChat/Bridge/Wire")
 local wires = {}
-local cooling = false
+local cooling, disconnectOnSend = false, false
 local chat = { isMuted = function() return false end }
 B.bindSend({ { name = "whisper" } }, function() return { limit = 256, cooling = cooling } end,
 	function(_, wire)
 		wires[#wires + 1] = wire
+		if disconnectOnSend then Game.disconnect() end
 		return "Other Account"
 	end, getTimestamp, function(d, body) Game.sent(d, body, chat) end)
 local function whisper(author, body)
@@ -49,11 +50,15 @@ end
 local function publish(generation, attached, command)
 	local records = { { "policy", "game-1", attached and "session" or "", attached and "1" or "0" },
 		{ "select", "whisper", "", "body", "1" } }
-	if command then records[3] = { "send", "reply", "whisper", "Other Account", "/help", "1100" } end
+	if command then records[3] = { "send", type(command) == "string" and command or "reply", "whisper", "Other Account", "/help", "1100" } end
 	files["inbound.log"] = assert(Wire.encode({ attachment = "challenge", generation = generation, firstSequence = 1, records = records }))
 	now = now + 1
 	events.tick()
 end
+isClient = function() return false end
+Game.start()
+assert(events.tick == nil)
+isClient = function() return true end
 Game.start()
 events.tick()
 whisper("Before", "before approval")
@@ -85,8 +90,17 @@ selectionChanged()
 whisper("Other Account", "after revoke")
 publish(6, true, true)
 assert(files["outbox-1.log"] == nil)
+allow = true
+selectionChanged()
+disconnectOnSend = true
+local firstControl, secondControl = files["control-0.log"], files["control-1.log"]
+publish(7, true, "disconnect")
+assert(events.tick == nil and #wires == 3)
+assert(files["control-0.log"] == firstControl and files["control-1.log"] == secondControl)
+Game.start()
+events.tick()
 events.create(0)
 events.tick()
-assert(serial == 2 and #wires == 2)
+assert(serial == 3 and #wires == 3)
 Game.disconnect()
 assert(events.tick == nil)

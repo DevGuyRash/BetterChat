@@ -286,6 +286,9 @@ function Engine:poll()
 	self.state:tick(now)
 	self:_refresh(now)
 	self:_dispatch(now)
+	if self.stopped then
+		return nil, "stopped"
+	end
 	now = call(self.config.unixSeconds)
 	if type(now) ~= "number" then
 		self.state:invalidate("invalid_clock")

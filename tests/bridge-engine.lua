@@ -267,7 +267,9 @@ local function suite()
         equal(permit(), false, "identity checked immediately")
         return false
     end
+    local beforeChange = #changedIdentity.writes
     changedIdentity.step({ command("account_race") })
+    equal(#changedIdentity.writes, beforeChange, "retired producer writes no control or data")
     equal(changedIdentity.sends, 0, "new account inherits no command")
     equal(changedIdentity.engine:poll(), nil, "changed identity permanently stops instance")
 

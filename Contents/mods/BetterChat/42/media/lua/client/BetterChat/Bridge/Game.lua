@@ -50,7 +50,7 @@ end
 local function poll()
 	if engine then
 		engine:poll()
-		if engine.stopped then
+		if engine and engine.stopped then
 			Game.stop()
 		end
 		return
@@ -78,7 +78,7 @@ end
 
 function Game.start()
 	Game.stop()
-	if activeBuild and getCore():getVersionNumber() == "42.22.2" then
+	if activeBuild and isClient() and getCore():getVersionNumber() == "42.22.2" then
 		Events.OnTick.Remove(poll)
 		Events.OnTick.Add(poll)
 	end
