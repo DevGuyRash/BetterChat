@@ -153,15 +153,23 @@ local function mentions(text, term)
 	end
 end
 
-function B.observe(record, username, character)
-	local text = (record.message or ""):lower()
-	record.mention = mentions(text, username and username:lower()) or mentions(text, character and character:lower())
-	for _, term in ipairs(mentionWords) do
-		if record.mention then
-			break
-		end
-		record.mention = mentions(text, term)
+-- Whether `message` mentions the player: their username, their character's
+-- name or a registered word, literal, case-insensitive and whole-word.
+function B.mentionsPlayer(message, username, character)
+	local text = (message or ""):lower()
+	if mentions(text, username and username:lower()) or mentions(text, character and character:lower()) then
+		return true
 	end
+	for _, term in ipairs(mentionWords) do
+		if mentions(text, term) then
+			return true
+		end
+	end
+	return false
+end
+
+function B.observe(record, username, character)
+	record.mention = B.mentionsPlayer(record.message, username, character)
 	observationId = observationId + 1
 	record.id = observationId
 	record.classification = confirmedTypes[record.rawType] or "unknown"

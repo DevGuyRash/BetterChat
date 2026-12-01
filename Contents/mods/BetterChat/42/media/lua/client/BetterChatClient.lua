@@ -317,7 +317,7 @@ local function enter()
 	elseif reason == "slow-mode" then
 		chat.showSlowModeFeedback = true
 	elseif getPlayer() then
-		getPlayer():setHaloNote("BetterChat: " .. reason)
+		getPlayer():setHaloNote("BetterChat: " .. ((B.reasonText and B.reasonText(reason)) or reason))
 	end
 	B.lastResult = reason
 end
