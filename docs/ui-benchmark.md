@@ -1,0 +1,69 @@
+# BetterChat frame, typing and incoming-message costs
+
+On the installed Build 42.22.2 Kahlua, entering or deleting one character in a broad recipient prefix cost **79.86 ms of main-thread CPU** on a large roster supplied in name order. Changing the engine's roster sort brought that to **1.87 ms**. With the same names supplied in permuted order the medians were **6.94 and 5.65 ms**, with overlapping ranges. Ordinary message typing took about **16 µs**. The expensive path was rebuilding the recipient preview, which ranks every matching name before displaying the first one.
+
+## What a frame or input event costs
+
+Each number is the median of five JVMs' batch means after the roster change. Times are microseconds of benchmark-thread CPU per operation. Frame rows include the chat prerender and render wrappers plus the visible BetterChat children. The rightmost column measures bytes allocated on the same thread per operation in the large fixture.
+
+| Operation | Typical µs | Large µs | Large bytes |
+|---|---:|---:|---:|
+| Say frame | 117 | 112 | 442 |
+| Whisper frame with recipient and character count | 66 | 191 | 746 |
+| Same whisper frame with three visible, three-line toasts | 102 | 193 | 962 |
+| Type or delete a letter in the message body | 16 | 16 | 1,784 |
+| Recipient edit, broad prefix, names supplied in order | 782 | 1,871 | 327,832 |
+| Recipient edit, broad prefix, permuted input | 288 | 5,649 | 351,928 |
+| Recipient edit, narrow prefix or exact name | 69 | 377 | 63,352 |
+| Recipient edit, no matches | 49 | 389 | 72,800 |
+| Rank the whole roster by recency | 127 | 2,946 | 398,001 |
+| Match mention terms only, no hit | 38 | 172 | 112 |
+| Match mention terms only, hit on final term | 9 | 36 | 256 |
+| Deliver a message, no mention | 77 | 146 | 2,256 |
+| Deliver a message and highlight its mention | 212 | 532 | 583,696 |
+
+The small frame differences are within run-to-run variation. For example, the large whisper frame ranged from 95 to 545 µs and the same frame with three toasts ranged from 103 to 636 µs. The empty Lua callback loop had a median of 1.3 µs per iteration. All figures include loop and instrumentation overhead. The individual batch sizes, CPU and elapsed times, and allocations for all 280 measurements are in the [raw results](../tests/ui-bench/build-42.22.2.tsv).
+
+## Roster ranking
+
+The installed game's `stdlib.lua` implements comparator-based `table.sort` in Lua with the left element as the pivot. A separate untimed run counted calls inside the actual ranking comparator. For the ordered large fixture it made 73,536 comparisons for 384 matching player names, exactly 384 × 383 / 2. Ranking all 512 distinct players and authors took 110,591 comparisons. The replacement merge sort checks whether adjacent sorted halves are already in order and reuses one scratch table per search. It took 383 and 639 comparisons respectively. The ranking rules for partner history, recency, folded names and exact names are shared across both measurements.
+
+| Large fixture | Original CPU ms, median (range) | Changed CPU ms, median (range) | Original → changed median wall ms |
+|---|---:|---:|---:|
+| Broad recipient edit, ordered names | 79.86 (54.19–83.58) | 1.87 (1.68–2.91) | 105.54 → 2.23 |
+| Entire roster, ordered names | 88.24 (61.15–93.27) | 2.95 (2.14–3.39) | 99.38 → 4.08 |
+| Broad recipient edit, permuted names | 6.94 (5.12–7.77) | 5.65 (3.95–6.05) | 8.82 → 7.05 |
+
+The ordered large edit originally consumed several 16.67 ms frame budgets in Lua alone. Its elapsed time in the game depends on the rest of the frame. The typical broad edit had overlapping CPU ranges, 0.34–0.95 ms originally and 0.16–1.12 ms after. The improvement is specific to the costly ordered case. Materializing candidate rows still allocates about 320 KiB per large ordered edit. The scratch table increased allocations for a full large roster from 385,737 to 398,001 bytes.
+
+## UI finding for the renderer owner
+
+On an incoming mention with 51 long rendered lines, the event callbacks allocated **583,696 bytes**, versus **2,256** for a miss with the same history. Median CPU was 532 versus 146 µs. The matching helper alone allocated 256 bytes on the final-term hit. After vanilla adds the line, the decorator prefixes the last line and repeatedly concatenates the growing tab text, then requests another pagination. The harness includes the string work and stubs the paginator, so it cannot price that second layout pass. Use a single `table.concat` over the lines, trim exactly one trailing vanilla separator from the assembled text, and preserve the existing bottom-scroll behavior. The allocation difference belongs to the entire event and provides a baseline for testing that change. [Mention decorator](../Contents/mods/BetterChat/42/media/lua/client/BetterChat/UI/Mentions.lua)
+
+## Workload and runtime evidence
+
+- Both fixtures retain 200 engine observations. The typical fixture has 16 nearby players, 16 scoreboard names and 8 distinct authors. The large fixture has 256, 256 and 128 respectively. Half of the two player lists overlap, producing 32 or 512 distinct names including authors. The broad prefix matches 24 or 384. No whisper partners are pre-seeded. The permuted case re-inserts the player lists in a fixed stride of 13.
+- The focused 480-pixel chat uses the default theme and segmented layout. Each frame advances the fixture clock by 16 ms so the real stream cache expires periodically. The whisper body is 165 characters against a limit of 200. Toast creation and wrapping take place before the timed frame loop. The visible cards stay at a fixed age during measurement.
+- Message-body and recipient edits alternate insertion and backspace through the installed text-change handlers. Recipient edits reset completion, preview the ghost and commit the typed recipient. The live roster refresh is throttled and already warm for these edits. The incoming-message tests deliver a message from another player through the installed event callbacks with the chat focused. The two fixtures use 4 or 32 extra mention words, 100- or 400-character base bodies, and 20 or 51 displayed lines respectively. A hit appends the last word. The standalone matcher and full event are independently warmed and timed.
+- The runner discovers every Lua file under the mod, compiles it with the installed jar's `LuaCompiler` and executes it with its `KahluaThread`. All **26 files** completed top-level execution in every measured JVM. It prints the VM class's code source and full module inventory. The workload also asserts the game's UTF-16 string behavior, the exact RGB format string, completion results, mention flags and decorated text. This exercises patterns and formatters reached by the workload. Unopened menus, inactive relay operations and other uncalled function bodies have load coverage only.
+- The stand-ins implement the game objects reached by these callbacks, including text-entry state, fixed-width font metrics and a minimal vanilla message insertion. BetterChat's composer, widget drawing logic, bindings, roster, message history, mention matching and event handlers are the shipped Lua. Native font measurement, GPU drawing, Java widget calls, vanilla chat rendering, pagination, networking and the rest of the game are outside the timings. A live multiplayer session would be needed to measure player-visible frame times.
+- Linux, Ryzen 9 3900X, CPUs 0 and 1, installed Java 25.0.5, Serial GC, 128–512 MiB heap. Five repetitions per size and version used 20 fresh, sequential JVMs, alternating the original and changed mod for each size. Every path warmed for at least one batch and 150 ms of main-thread CPU. The host was busy. Wall time includes scheduling delays and JVM pauses, and the values are batch means, so they do not estimate individual-event tail latency.
+
+## Reproduce
+
+From the repository root, run `tests/ui-bench/run.sh`. It uses the installed game jar, its bundled JVM and its own `stdlib.lua` in an isolated temporary directory, then removes the directory. Set `PZ_GAME_DIR` to the absolute installation directory if needed. The run used jar SHA-256 `3c4a7c5f149d784758c6fb5f8fa85f3a21d572e38bc081400e89035f8120d287` and stdlib SHA-256 `583c294996ae65310fb1191b9a70584b59c163a0f2d257af53f06728ba3931eb`.
+
+For the paired comparison against the original engine, use the same harness for both versions.
+
+```sh
+(
+    set -eu
+    reference=$(mktemp -d)
+    trap 'rm -rf "$reference"' EXIT
+    git archive 4141983 Contents/mods/BetterChat > "$reference/mod.tar"
+    tar -xf "$reference/mod.tar" -C "$reference"
+    BASELINE_MOD="$reference/Contents/mods/BetterChat" tests/ui-bench/run.sh
+)
+```
+
+Each `RESULT` row gives the fixture, operation, number of operations, CPU µs/op, wall µs/op and allocated bytes/op. Use `REPEATS=1` for a smoke run.
