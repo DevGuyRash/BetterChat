@@ -7,7 +7,7 @@ console = 'teleport "labplayer2" "labplayer1"'
 wait_s = 3
 
 [[step]]
-send = '''client2 lua local c=ISChat.instance; c:focus(); c.textEntry:setText("/w labplayer1"); ISChat.onSwitchStream(); return "["..c.textEntry:getInternalText().."]"'''
+send = '''client2 lua local c=ISChat.instance; c:focus(); c.textEntry:setText("/w labplayer1"); c.textEntry:onOtherKey(Keyboard.KEY_TAB); triggerEvent("SwitchChatStream"); return "["..c.textEntry:getInternalText().."]"'''
 expect = '/w "labplayer1" ]'
 
 [[step]]

@@ -29,11 +29,11 @@ local function unavailable(s)
 	if not s or not sends[s.name] then
 		return "unknown-stream"
 	end
+	if not chat.chatText or chat.currentTabID ~= s.tabID then
+		return "wrong-tab"
+	end
 	if not checkPlayerCanUseChat(s.command) then
 		return "stream-unavailable"
-	end
-	if not chat.chatText or chat.chatText.tabID + 1 ~= s.tabID then
-		return "wrong-tab"
 	end
 end
 
@@ -166,9 +166,10 @@ local function read(typing)
 		return
 	end
 	local prefix, rest = text:match("^(/[^ ]+ )(.*)$")
-	if prefix and rest:sub(1, 1) == "/" and line == prefix then
-		write(rest)
-		text = rest
+	local newCommand = prefix and rest:match("^%s*(/.*)$")
+	if newCommand and line and line:sub(1, #prefix) == prefix and not line:sub(#prefix + 1):find("%S") then
+		write(newCommand)
+		text = newCommand
 	end
 	local implicit = fallback()
 	if line and line ~= "" and line:sub(1, 1) ~= "/" then
@@ -227,28 +228,35 @@ function B.setInputMode(nextMode)
 end
 
 local function switch()
-	if not chat or not ISChat.focused or not chat.textEntry:isFocused() then
+	if not ISChat.focused then
 		return
 	end
 	read()
+	if localCommand then
+		return
+	end
 	local d = B.composition()
-	local parsed = C.parse(line or "", streams, fallback())
-	local fragment = d.message == "" and d.recipient ~= "" and line ~= C.render(d, streams) and d.recipient
-		or (parsed.editing and parsed.recipient or nil)
-	if mode == "classic" and d.stream == "whisper" and not fragment and not pendingPrefix then
+	local fragment = pendingPrefix
+	if mode == "classic" and d.stream == "whisper" and not fragment then
+		local parsed = C.parse(line or "", streams, fallback())
+		fragment = parsed.editing and parsed.recipient
+		if d.message == "" and d.recipient ~= "" and not fragment and line ~= C.render(d, streams) then
+			fragment = d.recipient
+		end
+	end
+	if mode == "classic" and d.stream == "whisper" and not fragment then
 		local left = (line or ""):sub(1, chat.textEntry:getCursorPos())
 		local partial = C.parse(left, streams, fallback())
 		if partial.stream == "whisper" and partial.editing then
 			fragment = partial.recipient
 		end
 	end
-	if mode == "classic" and d.stream == "whisper" and (pendingPrefix or (fragment and fragment ~= "")) then
-		local prefix = pendingPrefix or fragment
-		local name = B.cycle(prefix)
+	if mode == "classic" and d.stream == "whisper" and fragment and fragment ~= "" then
+		local name = B.cycle(fragment)
 		if name then
 			B.setComposition({ stream = "whisper", recipient = name, message = d.message })
 			write(render(B.composition()))
-			pendingPrefix = prefix
+			pendingPrefix = fragment
 		end
 		return
 	end
@@ -314,8 +322,9 @@ local function enter()
 	B.lastResult = reason
 end
 
-local originalSwitch = ISChat.onSwitchStream
-ISChat.onSwitchStream = switch
+-- Core sends Tab to the active entry before broadcasting SwitchChatStream.
+Events.SwitchChatStream.Remove(ISChat.onSwitchStream)
+ISChat.onSwitchStream = function() end
 
 local function install()
 	local window = ISChat.instance
@@ -325,6 +334,14 @@ local function install()
 	chat = window
 	local entry = chat.textEntry
 	local focus, unfocus = chat.focus, chat.unfocus
+	local otherKey = entry.onOtherKey
+	entry.onOtherKey = function(self, key)
+		if key == Keyboard.KEY_TAB then
+			switch()
+		else
+			otherKey(self, key)
+		end
+	end
 	entry.onTextChange = function()
 		read(true)
 	end
@@ -351,11 +368,6 @@ local function install()
 	end
 end
 
-if ISChat.instance then
-	Events.SwitchChatStream.Remove(originalSwitch)
-	Events.SwitchChatStream.Remove(switch)
-	Events.SwitchChatStream.Add(switch)
-end
 Events.OnGameStart.Add(install)
 Events.OnChatWindowInit.Add(install)
 Events.OnDisconnect.Add(function()

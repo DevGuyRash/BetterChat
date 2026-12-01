@@ -38,7 +38,7 @@ local function exercise(existing)
 	package.loaded["BetterChatClient"] = nil
 	package.loaded["Chat/ISChat"] = true
 	local wire, calls, now = nil, 0, 100000
-	local notice, wrongTab, focused, rejectPM, said, stockCommand
+	local notice, wrongTab, activeEntry, rejectPM, said, stockCommand
 	showWrongChatTabMessage = function(a, b, c)
 		wrongTab = { a, b, c }
 	end
@@ -70,6 +70,7 @@ local function exercise(existing)
 		return true
 	end
 	Capability = {}
+	Keyboard = { KEY_TAB = 15 }
 	getTimestampMs = function()
 		return now
 	end
@@ -84,7 +85,7 @@ local function exercise(existing)
 		}
 	end
 	checkPlayerCanUseChat = function(command)
-		return command ~= "/yell "
+		return command ~= "/yell " and command ~= "/admin "
 	end
 	scoreboardUpdate = function() end
 	doKeyPress = function() end
@@ -116,8 +117,12 @@ local function exercise(existing)
 	processShoutMessage = function()
 		error("unavailable")
 	end
+	local vanillaRows = 0
+	local function addVanillaLine()
+		vanillaRows = vanillaRows + 1
+	end
 	ISChat = {
-		addLineInChat = function() end,
+		addLineInChat = addVanillaLine,
 		onCommandEntered = function(e)
 			stockCommand = e:getInternalText()
 			ISChat.instance:unfocus()
@@ -137,13 +142,21 @@ local function exercise(existing)
 		getCursorPos = function()
 			return #text
 		end,
-		isFocused = function()
-			return focused
+		onOtherKey = function(_, key)
+			assert(key ~= Keyboard.KEY_TAB, "vanilla Tab callback")
 		end,
 		setText = function(_, value)
 			text = value
 		end,
 	}
+	-- Programmatic focus replaces the active box without clearing the previous box's flag.
+	entry.isFocused = function()
+		return ISChat.focused
+	end
+	local function pressTab()
+		activeEntry:onOtherKey(Keyboard.KEY_TAB)
+		Events.SwitchChatStream.fire()
+	end
 	local function typeText(value)
 		entry:setText(value)
 		entry:onTextChange()
@@ -160,18 +173,19 @@ local function exercise(existing)
 			chatText = { tabID = 0, lastChatCommand = "/s " },
 			timerMessageSlowMode = 0,
 			focus = function(self)
-				focused = true
+				activeEntry = entry
 				ISChat.focused = true
 				entry:setText(self.chatText.lastChatCommand)
 			end,
 			unfocus = function()
 				entry:setText("")
 				ISChat.focused = false
-				focused = false
+				activeEntry = nil
 			end,
 			logChatCommand = function() end,
 		}
 		Events.SwitchChatStream.Add(ISChat.onSwitchStream)
+		Events.OnAddMessage.Add(ISChat.addLineInChat)
 	end
 	if existing then
 		create()
@@ -195,11 +209,11 @@ local function exercise(existing)
 	assert(BetterChat.composition().stream == "say")
 	entry:setText("/s ")
 	typeKeys("/w A[")
-	Events.SwitchChatStream.fire()
+	pressTab()
 	assert(text == '/w "A[ Smith" ', text)
-	Events.SwitchChatStream.fire()
+	pressTab()
 	assert(text == '/w "A[ Stone" ', text)
-	Events.SwitchChatStream.fire()
+	pressTab()
 	typeText(text .. "hello")
 	c:unfocus()
 	c:focus()
@@ -209,13 +223,18 @@ local function exercise(existing)
 	assert(BetterChat.history("whisper")[1].recipient == "A[ Smith")
 	c:focus()
 	typeText("/s draft")
-	Events.SwitchChatStream.fire()
+	pressTab()
 	assert(BetterChat.composition().message == "draft")
 	assert(BetterChat.composition().stream == "whisper")
 	typeText('/w "A[ Smith" again')
 	entry:onCommandEntered()
 	assert(calls == 1 and BetterChat.lastResult == "slow-mode")
+	typeText('/w "A[ Smith" ')
+	entry:onCommandEntered()
+	assert(not ISChat.focused and calls == 1)
 	now = 104000
+	c:focus()
+	typeText('/w "A[ Smith" again')
 	assert(BetterChat.canSend())
 	typeText("/y nope")
 	entry:onCommandEntered()
@@ -223,8 +242,9 @@ local function exercise(existing)
 	assert(notice == "BetterChat: stream-unavailable")
 	local B = BetterChat
 	B.setComposition({ stream = "say", recipient = "", message = "" })
-	typeKeys("/help")
-	assert(not B.canSend() and not said)
+	typeKeys("  /help")
+	pressTab()
+	assert(text == "/help" and not B.canSend() and not said)
 	entry:onCommandEntered()
 	assert(stockCommand == "/help" and not said)
 	c:focus()
@@ -237,20 +257,31 @@ local function exercise(existing)
 	c:focus()
 	typeText("/w ")
 	typeKeys("A[ S")
-	Events.SwitchChatStream.fire()
+	pressTab()
 	assert(text == '/w "A[ Smith" ')
 	typeText("/w ")
 	typeKeys("A[ Smith hello")
 	assert(text == '/w "A[ Smith" hello' and B.composition().recipient == "A[ Smith")
-	assert(not B.setComposition({ stream = "command", recipient = "", message = "/bad" }) and B.dispatch == nil)
+	local ok, reason = B.setComposition({ stream = "command", recipient = "", message = "/bad" })
+	assert(not ok and reason == "unknown-stream" and B.dispatch == nil)
+	assert(B.composition().stream == "whisper" and B.composition().recipient == "A[ Smith")
+	assert(B.composition().message == "hello" and not said)
 	assert(B.setInputMode("segmented") and text == "hello")
 	typeText("")
 	typeKeys("/s private")
 	assert(B.composition().stream == "whisper" and B.composition().recipient == "A[ Smith")
-	focused = false
-	Events.SwitchChatStream.fire()
+	local recipientTabs = 0
+	activeEntry = {
+		onOtherKey = function(_, key)
+			assert(key == Keyboard.KEY_TAB)
+			recipientTabs = recipientTabs + 1
+		end,
+	}
+	assert(entry:isFocused())
+	pressTab()
+	assert(recipientTabs == 1)
 	assert(B.composition().stream == "whisper" and text == "/s private")
-	focused = true
+	activeEntry = entry
 	rejectPM = true
 	entry:onCommandEntered()
 	assert(notice == "BetterChat: parser-rejected" and text == "/s private" and not said)
@@ -292,6 +323,7 @@ local function exercise(existing)
 		return false
 	end
 	Events.OnAddMessage.fire(m, 0)
+	assert(vanillaRows == 1 and ISChat.addLineInChat == addVanillaLine)
 	assert(B.messages()[1].mention)
 	assert(B.setting == nil and B.setSetting == nil and B.settingsData == nil)
 	Events.OnDisconnect.fire()
