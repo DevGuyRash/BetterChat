@@ -61,4 +61,11 @@ function Port.recipientProblem(username) return call("recipientProblem", usernam
 
 function Port.historyStep(step) return call("historyStep", step) end
 
+-- Whisper conversations, newest first:
+-- { partner, last, at, outgoing = bool, unread = n }
+function Port.conversations() return call("conversations") or {} end
+function Port.markConversationsRead() return call("markConversationsRead") end
+-- Turn the composer into a whisper to `username` and focus the message.
+function Port.whisperTo(username) return call("whisperTo", username) end
+
 return Port
