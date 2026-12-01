@@ -1,34 +1,105 @@
 //! The companion window. It owns one `Core` for the life of the process and
-//! drives it through the documented API (docs/companion.md); it holds no relay
-//! logic of its own. Nothing it shows is persisted, and token buffers are
-//! zeroised as soon as they are handed to the credential store.
+//! drives it through the documented API (docs/companion-api.md); it holds no
+//! relay logic of its own.
+//!
+//! Credentials: token buffers are `Zeroizing`, the text fields' undo history
+//! is cleared every frame and their state is removed on save or close, and
+//! nothing the window holds is persisted. Credential-store and connection
+//! calls run on a worker thread so a keyring prompt never freezes the window.
 
+use std::collections::HashMap;
 use std::path::PathBuf;
+use std::sync::{Arc, mpsc};
 use std::time::{Duration, Instant};
 
-use betterchat_companion::credentials::{CredentialKey, Secret};
+use betterchat_companion::credentials::{
+    CredentialKey, CredentialState, CredentialStore, OsCredentialStore, Secret,
+};
 use betterchat_companion::providers::Service;
 use betterchat_companion::service::ServiceStatus;
-use betterchat_companion::state::{Audience, ExportMode, Grant, SessionKey};
-use betterchat_companion::{Core, Status};
-use eframe::egui::{self, RichText};
+use betterchat_companion::state::{Audience, CommandStatus, ExportMode, Grant, SessionKey};
+use betterchat_companion::{ControllerBinding, Core, Status};
+use eframe::egui::{self, RichText, text_edit::TextEditState};
 use zeroize::Zeroizing;
 
 use crate::style;
 use crate::tray::{self, Tray};
 
 const POLL: Duration = Duration::from_millis(500);
+/// The core expires a pairing code after five minutes.
+const PAIRING_TTL: Duration = Duration::from_secs(300);
 const SERVICES: [Service; 3] = [Service::Discord, Service::Slack, Service::Telegram];
-/// Streams the window offers routes for, with the label players see in game.
-const STREAMS: [(&str, &str); 7] = [
-    ("whisper", "Whispers"),
-    ("general", "All"),
-    ("say", "Say"),
-    ("yell", "Shout"),
-    ("faction", "Faction"),
-    ("safehouse", "Safehouse"),
-    ("admin", "Admin"),
+
+/// A stream the window offers routes for, by the core's own stream names.
+struct StreamRow {
+    id: &'static str,
+    label: &'static str,
+    /// Whether a phone reply can go back into this stream.
+    speakable: bool,
+    /// Faction and safehouse always need the exact group.
+    needs_group: bool,
+}
+
+const STREAMS: [StreamRow; 9] = [
+    StreamRow {
+        id: "whisper",
+        label: "Whispers",
+        speakable: true,
+        needs_group: false,
+    },
+    StreamRow {
+        id: "general",
+        label: "All",
+        speakable: true,
+        needs_group: false,
+    },
+    StreamRow {
+        id: "say",
+        label: "Say",
+        speakable: true,
+        needs_group: false,
+    },
+    StreamRow {
+        id: "shout",
+        label: "Shout",
+        speakable: true,
+        needs_group: false,
+    },
+    StreamRow {
+        id: "faction",
+        label: "Faction",
+        speakable: true,
+        needs_group: true,
+    },
+    StreamRow {
+        id: "safehouse",
+        label: "Safehouse",
+        speakable: true,
+        needs_group: true,
+    },
+    StreamRow {
+        id: "admin",
+        label: "Admin",
+        speakable: true,
+        needs_group: false,
+    },
+    StreamRow {
+        id: "radio",
+        label: "Radio",
+        speakable: false,
+        needs_group: false,
+    },
+    StreamRow {
+        id: "server",
+        label: "Server messages",
+        speakable: false,
+        needs_group: false,
+    },
 ];
+
+fn stream_label(id: &str) -> &str {
+    STREAMS.iter().find(|s| s.id == id).map_or(id, |s| s.label)
+}
 
 fn service_name(s: Service) -> &'static str {
     match s {
@@ -72,12 +143,42 @@ fn service_keys(s: Service) -> &'static [(CredentialKey, &'static str)] {
     }
 }
 
+fn credential_state_text(state: CredentialState) -> (&'static str, egui::Color32) {
+    match state {
+        CredentialState::Present => ("Token saved", style::GOOD),
+        CredentialState::Missing => ("No token saved", style::FAINT),
+        CredentialState::LockedOrDenied => {
+            ("Credential store locked or access denied", style::WARN)
+        }
+        CredentialState::Unavailable => ("Credential store unavailable", style::BAD),
+        CredentialState::Invalid => ("Saved token is not valid", style::BAD),
+        CredentialState::Ambiguous => (
+            "Several saved entries match; forget and save again",
+            style::BAD,
+        ),
+    }
+}
+
+fn command_status_text(s: CommandStatus) -> &'static str {
+    match s {
+        CommandStatus::Queued => "Waiting to be sent in the game",
+        CommandStatus::Rejected => "Rejected (not allowed, or no longer valid)",
+        CommandStatus::Expired => "Expired before it could be sent",
+        CommandStatus::HandedToGame => "Handed to the game (sent once)",
+        CommandStatus::OutcomeUnknown => {
+            "Outcome unknown: it may or may not have been sent. Check in game before sending again."
+        }
+        CommandStatus::Cancelled => "Cancelled before it was sent",
+    }
+}
+
 /// Plain sentences for the core's error codes. Codes are already redacted;
 /// unknown ones are shown as they are rather than guessed at.
 fn explain(code: &str) -> String {
     match code {
         "already_running" => "BetterChat Relay is already running for this folder. Use the window that is already open.".into(),
         "exchange_missing" | "private_directory" => "This folder has not been set up for the relay yet.".into(),
+        "already_initialized_or_unavailable" => "This folder is already set up, or its private records could not be created.".into(),
         "exchange_unavailable" => "The game's BetterChat folder cannot be read or written.".into(),
         "ledger_unavailable" | "ledger" => "The relay's private records cannot be opened. Relaying from the phone is stopped until they can.".into(),
         "unconfirmed_destination" => "Approve a destination before sending a test.".into(),
@@ -85,6 +186,13 @@ fn explain(code: &str) -> String {
         "personal_destination_requires_pairing" => "Pair the service before sending to your direct messages.".into(),
         "revoke_rejected" => "That route was already gone.".into(),
         "provider_setup_failed" => "Could not start the connection. Check the token and try again.".into(),
+        "invalid_grant" => "That route isn't valid (check the stream and its name or group).".into(),
+        "grant_rejected" => "The relay refused that route.".into(),
+        "session_changed" => "The game connected to a different server or account; approve again for it.".into(),
+        "controller_binding_changed" => "Your pairing changed; pair again, then approve.".into(),
+        "test_rejected" => "The test message was refused; check the route and the service connection.".into(),
+        "provider offline" | "provider_offline" => "The service isn't connected yet.".into(),
+        "worker_failed" | "worker_stopped" => "The relay's background worker stopped; restart the program.".into(),
         other => other.replace('_', " "),
     }
 }
@@ -93,6 +201,82 @@ struct Notice {
     text: String,
     good: bool,
     at: Instant,
+}
+
+/// Work that may block on the OS credential store or the network, done off
+/// the UI thread.
+enum Job {
+    Store(Service, Vec<(CredentialKey, Secret)>),
+    Connect(Service),
+    Forget(Service),
+    CheckCredentials,
+}
+
+enum Done {
+    Stored(Service, Result<(), String>),
+    Connected(Service, Result<(), &'static str>),
+    Forgot(Service, Result<(), String>),
+    Credentials(Vec<(CredentialKey, CredentialState)>),
+}
+
+fn worker(
+    core: Arc<Core>,
+    jobs: mpsc::Receiver<Job>,
+    done: mpsc::Sender<Done>,
+    ctx: egui::Context,
+) {
+    for job in jobs {
+        let result = match job {
+            Job::Store(service, items) => {
+                let mut outcome = Ok(());
+                for (key, secret) in items {
+                    if let Err(e) = core.store_credential(key, secret) {
+                        outcome = Err(e.message().to_string());
+                        break;
+                    }
+                }
+                if outcome.is_ok() {
+                    // A saved token is useless until connected; do both.
+                    let _ = done.send(Done::Stored(service, Ok(())));
+                    Done::Connected(service, core.connect(service))
+                } else {
+                    Done::Stored(service, outcome)
+                }
+            }
+            Job::Connect(service) => Done::Connected(service, core.connect(service)),
+            Job::Forget(service) => {
+                let mut outcome = Ok(());
+                for (key, _) in service_keys(service) {
+                    if let Err(e) = OsCredentialStore.remove(*key)
+                        && !matches!(e.state(), CredentialState::Missing)
+                    {
+                        outcome = Err(e.message().to_string());
+                    }
+                }
+                // Restarting the connection without a token stops the
+                // service's worker, so a forgotten token stops being used.
+                let _ = core.connect(service);
+                Done::Forgot(service, outcome)
+            }
+            Job::CheckCredentials => Done::Credentials(
+                SERVICES
+                    .iter()
+                    .flat_map(|s| service_keys(*s).iter())
+                    .map(|(key, _)| (*key, OsCredentialStore.status(*key)))
+                    .collect(),
+            ),
+        };
+        if done.send(result).is_err() {
+            break;
+        }
+        ctx.request_repaint();
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum WhisperScope {
+    Everyone,
+    One,
 }
 
 /// One row of the approval grid: what may leave the game for one stream.
@@ -113,20 +297,25 @@ impl Default for Route {
     }
 }
 
+/// An approval draft belongs to one server/account and one service; it is
+/// discarded the moment either changes so nothing carries over by accident.
 struct Approval {
+    for_session: Option<SessionKey>,
     service: Option<Service>,
     personal: bool,
-    /// The shared channel's own ID; the paired chat is always personal.
     shared_conversation: String,
+    whisper_scope: WhisperScope,
     routes: Vec<Route>,
 }
 
 impl Default for Approval {
     fn default() -> Self {
         Self {
+            for_session: None,
             service: None,
             personal: true,
             shared_conversation: String::new(),
+            whisper_scope: WhisperScope::Everyone,
             routes: vec![Route::default(); STREAMS.len()],
         }
     }
@@ -136,49 +325,99 @@ impl Default for Approval {
 struct Setup {
     open: Option<Service>,
     buffers: Vec<Zeroizing<String>>,
-    reveal: bool,
-    pairing_code: Option<(Service, String)>,
+    reveal: Vec<bool>,
+    /// Salts the token fields' ids so a fresh setup never meets old state.
+    generation: u64,
+    pairing: Option<(Service, String, Instant)>,
+    confirm_reconnect: Option<Service>,
 }
 
 pub struct CompanionApp {
     exchange: PathBuf,
-    core: Option<Core>,
+    core: Option<Arc<Core>>,
     startup_error: Option<&'static str>,
     status: Option<Status>,
     poll_error: Option<&'static str>,
+    bindings: HashMap<Service, ControllerBinding>,
     grants: Vec<Grant>,
+    grants_error: Option<&'static str>,
+    grants_for: Option<SessionKey>,
+    grants_dirty: bool,
+    credentials: HashMap<CredentialKey, CredentialState>,
+    busy: HashMap<Service, &'static str>,
+    jobs: Option<mpsc::Sender<Job>>,
+    done: Option<mpsc::Receiver<Done>>,
     last_poll: Option<Instant>,
     setup: Setup,
     approval: Approval,
+    tests: HashMap<String, String>,
+    lookup: String,
+    lookup_result: Option<String>,
     notice: Option<Notice>,
     tray: Option<Tray>,
     keep_running: bool,
     quitting: bool,
-    show_text: bool,
+    show_ids: bool,
 }
 
 impl CompanionApp {
     pub fn new(cc: &eframe::CreationContext<'_>, exchange: PathBuf) -> Self {
         style::apply(&cc.egui_ctx);
         let (core, startup_error) = match Core::open(&exchange) {
-            Ok(core) => (Some(core), None),
+            Ok(core) => (Some(Arc::new(core)), None),
             Err(e) => (None, Some(e)),
         };
-        Self {
+        let mut app = Self {
             exchange,
-            core,
+            core: None,
             startup_error,
             status: None,
             poll_error: None,
+            bindings: HashMap::new(),
             grants: Vec::new(),
+            grants_error: None,
+            grants_for: None,
+            grants_dirty: true,
+            credentials: HashMap::new(),
+            busy: HashMap::new(),
+            jobs: None,
+            done: None,
             last_poll: None,
             setup: Setup::default(),
             approval: Approval::default(),
+            tests: HashMap::new(),
+            lookup: String::new(),
+            lookup_result: None,
             notice: None,
             tray: Tray::create(),
             keep_running: false,
             quitting: false,
-            show_text: false,
+            show_ids: false,
+        };
+        if let Some(core) = core {
+            app.attach_core(core, &cc.egui_ctx);
+        }
+        app
+    }
+
+    fn attach_core(&mut self, core: Arc<Core>, ctx: &egui::Context) {
+        let (job_tx, job_rx) = mpsc::channel();
+        let (done_tx, done_rx) = mpsc::channel();
+        let worker_core = core.clone();
+        let worker_ctx = ctx.clone();
+        std::thread::Builder::new()
+            .name("betterchat-window-worker".into())
+            .spawn(move || worker(worker_core, job_rx, done_tx, worker_ctx))
+            .ok();
+        let _ = job_tx.send(Job::CheckCredentials);
+        self.jobs = Some(job_tx);
+        self.done = Some(done_rx);
+        self.core = Some(core);
+    }
+
+    fn submit(&mut self, job: Job) {
+        if let Some(jobs) = &self.jobs {
+            let _ = jobs.send(job);
         }
     }
 
@@ -197,32 +436,95 @@ impl CompanionApp {
         }
     }
 
+    fn drain_jobs(&mut self) {
+        let Some(rx) = &self.done else { return };
+        let results: Vec<Done> = rx.try_iter().collect();
+        for result in results {
+            match result {
+                Done::Stored(service, Ok(())) => {
+                    self.busy.insert(service, "Connecting...");
+                    self.say("Saved to your credential store. Connecting.", true);
+                }
+                Done::Stored(service, Err(msg)) => {
+                    self.busy.remove(&service);
+                    self.say(format!("Not saved: {msg}"), false);
+                }
+                Done::Connected(service, result) => {
+                    self.busy.remove(&service);
+                    self.clear_pairing(service);
+                    self.report(result, "Connecting.");
+                    self.submit(Job::CheckCredentials);
+                }
+                Done::Forgot(service, result) => {
+                    self.busy.remove(&service);
+                    self.clear_pairing(service);
+                    match result {
+                        Ok(()) => {
+                            self.say(format!("Forgot the {} token.", service_name(service)), true)
+                        }
+                        Err(msg) => self.say(format!("Could not forget the token: {msg}"), false),
+                    }
+                    self.submit(Job::CheckCredentials);
+                }
+                Done::Credentials(states) => {
+                    self.credentials = states.into_iter().collect();
+                }
+            }
+            self.last_poll = None;
+        }
+    }
+
     fn poll(&mut self) {
         if self.last_poll.is_some_and(|t| t.elapsed() < POLL) {
             return;
         }
         self.last_poll = Some(Instant::now());
-        let Some(core) = &self.core else { return };
+        let Some(core) = self.core.clone() else {
+            return;
+        };
         match core.status() {
             Ok(status) => {
-                self.grants = match &status.identity {
-                    Some(session) => core.grants(session).unwrap_or_default(),
-                    None => Vec::new(),
-                };
                 if let Some(tray) = &self.tray {
                     tray.set_paused(status.paused);
+                }
+                // Grants are read when the server changes or after an
+                // action, not every poll: the list grows with remembered
+                // servers.
+                if status.identity != self.grants_for || self.grants_dirty {
+                    self.grants_for = status.identity.clone();
+                    self.grants_dirty = false;
+                    match &status.identity {
+                        Some(session) => match core.grants(session) {
+                            Ok(g) => {
+                                self.grants = g;
+                                self.grants_error = None;
+                            }
+                            Err(e) => {
+                                self.grants.clear();
+                                self.grants_error = Some(e);
+                            }
+                        },
+                        None => {
+                            self.grants.clear();
+                            self.grants_error = None;
+                        }
+                    }
                 }
                 self.status = Some(status);
                 self.poll_error = None;
             }
             Err(e) => self.poll_error = Some(e),
         }
+        self.bindings = SERVICES
+            .iter()
+            .filter_map(|s| core.controller_binding(*s).ok().flatten().map(|b| (*s, b)))
+            .collect();
     }
 
-    fn set_up_here(&mut self) {
+    fn set_up_here(&mut self, ctx: &egui::Context) {
         match Core::initialize(&self.exchange) {
             Ok(core) => {
-                self.core = Some(core);
+                self.attach_core(Arc::new(core), ctx);
                 self.startup_error = None;
                 self.say("Set up. The relay starts paused.", true);
             }
@@ -236,6 +538,17 @@ impl CompanionApp {
         let result = if paused { core.resume() } else { core.pause() };
         self.report(result, if paused { "Resuming." } else { "Stopping..." });
         self.last_poll = None;
+    }
+
+    fn clear_pairing(&mut self, service: Service) {
+        if self
+            .setup
+            .pairing
+            .as_ref()
+            .is_some_and(|(s, _, _)| *s == service)
+        {
+            self.setup.pairing = None;
+        }
     }
 
     fn handle_tray(&mut self, ctx: &egui::Context) {
@@ -255,18 +568,51 @@ impl CompanionApp {
         }
     }
 
-    /// Closing exits (and stops relaying) unless "keep running" is on and a
-    /// tray exists. Keeping running minimises instead of hiding, so the window
-    /// can always be brought back from the taskbar even if the tray fails.
+    /// Closing exits (and stops relaying) unless "keep running" is on.
+    /// Keeping running minimises instead of hiding, so the window stays in the
+    /// taskbar (or the desktop's window overview) even where no tray icon
+    /// appears.
     fn handle_close(&mut self, ctx: &egui::Context) {
-        if ctx.input(|i| i.viewport().close_requested())
-            && !self.quitting
-            && self.keep_running
-            && self.tray.is_some()
-        {
+        if ctx.input(|i| i.viewport().close_requested()) && !self.quitting && self.keep_running {
             ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
             ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(true));
         }
+    }
+
+    // ---- token fields --------------------------------------------------
+
+    fn token_id(&self, service: Service, index: usize) -> egui::Id {
+        egui::Id::unique((
+            "betterchat-token",
+            service.as_str(),
+            index,
+            self.setup.generation,
+        ))
+    }
+
+    /// egui keeps a plain copy of a text field's contents in its undo
+    /// history, even in password mode; clear it after every frame.
+    fn scrub_token_state(ctx: &egui::Context, id: egui::Id) {
+        if let Some(mut state) = TextEditState::load(ctx, id) {
+            state.clear_undoer();
+            state.store(ctx, id);
+        }
+    }
+
+    /// Forget everything a setup held: buffers (zeroised on drop), reveal
+    /// toggles, and egui's per-field state.
+    fn close_setup(&mut self, ctx: &egui::Context) {
+        if let Some(service) = self.setup.open {
+            for i in 0..service_keys(service).len() {
+                let id = self.token_id(service, i);
+                ctx.data_mut(|d| d.remove::<TextEditState>(id));
+            }
+        }
+        self.setup.buffers.clear();
+        self.setup.reveal.clear();
+        self.setup.generation += 1;
+        self.setup.open = None;
+        self.setup.confirm_reconnect = None;
     }
 
     // ---- views ---------------------------------------------------------
@@ -318,32 +664,38 @@ impl CompanionApp {
 
     fn state_line(&self) -> (String, egui::Color32) {
         if self.core.is_none() {
-            return ("Not set up".into(), style::FAINT);
+            return ("Not set up".into(), style::DIM);
         }
         if let Some(e) = self.poll_error {
             return (format!("Needs attention: {}", explain(e)), style::BAD);
         }
         let Some(s) = &self.status else {
-            return ("Starting".into(), style::FAINT);
+            return ("Starting".into(), style::DIM);
         };
         if let Some(e) = s.error {
             return (format!("Needs attention: {}", explain(e)), style::BAD);
         }
         if s.paused {
-            return if s.stop_acknowledged || s.identity.is_none() {
-                ("Paused".into(), style::WARN)
-            } else {
-                ("Stopping...".into(), style::WARN)
+            return match (s.identity.is_some(), s.stop_acknowledged) {
+                (true, true) => ("Paused".into(), style::WARN),
+                (true, false) => (
+                    "Stopping: waiting for the game to confirm".into(),
+                    style::WARN,
+                ),
+                (false, _) => ("Paused (no game connected)".into(), style::WARN),
             };
         }
         // "Relaying" only when the core says so; every other phase is named.
         match s.phase {
             "active" => ("Relaying".into(), style::GOOD),
-            "awaiting_permission" => ("Waiting for your approval".into(), style::WARN),
+            "awaiting_permission" => (
+                "Waiting: nothing is both approved here and allowed in game".into(),
+                style::WARN,
+            ),
             "awaiting_attachment_ack" => ("Connecting to the game".into(), style::WARN),
             "game_evidence_missing" => (
                 "Connected; relaying from this game is off in this build".into(),
-                style::FAINT,
+                style::DIM,
             ),
             "heartbeat_lost" => ("The game stopped responding".into(), style::WARN),
             "stop_requested" => ("Stopping...".into(), style::WARN),
@@ -352,13 +704,19 @@ impl CompanionApp {
                 "Needs attention: too many routes for this server".into(),
                 style::BAD,
             ),
-            _ if s.identity.is_none() => ("Waiting for the game".into(), style::FAINT),
-            other => (other.replace('_', " "), style::FAINT),
+            _ if s.identity.is_none() => ("Waiting for the game".into(), style::DIM),
+            other => (other.replace('_', " "), style::DIM),
         }
     }
 
     fn not_set_up(&mut self, ui: &mut egui::Ui) {
+        let running_elsewhere = self.startup_error == Some("already_running");
         style::card().show(ui, |ui| {
+            if running_elsewhere {
+                style::heading(ui, "Already open");
+                style::dim(ui, explain("already_running"));
+                return;
+            }
             style::heading(ui, "Set up the relay");
             if let Some(e) = self.startup_error {
                 style::dim(ui, explain(e));
@@ -369,11 +727,9 @@ impl CompanionApp {
                 "BetterChat in the game and this program exchange messages through this folder. Your tokens are never written there.",
             );
             let can_set_up = matches!(self.startup_error, Some("exchange_missing" | "private_directory") | None);
-            if ui
-                .add_enabled(can_set_up, egui::Button::new("Set up relay for this folder"))
-                .clicked()
-            {
-                self.set_up_here();
+            if ui.add_enabled(can_set_up, egui::Button::new("Set up relay for this folder")).clicked() {
+                let ctx = ui.ctx().clone();
+                self.set_up_here(&ctx);
             }
         });
     }
@@ -390,14 +746,31 @@ impl CompanionApp {
         }
     }
 
-    fn service_state(&self, service: Service) -> (String, egui::Color32) {
-        let found = self
-            .status
+    fn provider_status(&self, service: Service) -> Option<ServiceStatus> {
+        self.status
             .as_ref()
             .and_then(|s| s.providers.iter().find(|(svc, _)| *svc == service))
-            .map(|(_, st)| st.clone());
-        match found {
-            None => ("Not set up".into(), style::FAINT),
+            .map(|(_, st)| st.clone())
+    }
+
+    /// The service's token state: present only when every key it needs is.
+    fn token_state(&self, service: Service) -> Option<CredentialState> {
+        let mut overall = None;
+        for (key, _) in service_keys(service) {
+            let state = *self.credentials.get(key)?;
+            if state != CredentialState::Present {
+                return Some(state);
+            }
+            overall = Some(state);
+        }
+        overall
+    }
+
+    fn service_state(&self, service: Service) -> (String, egui::Color32) {
+        if let Some(busy) = self.busy.get(&service) {
+            return ((*busy).into(), style::WARN);
+        }
+        match self.provider_status(service) {
             Some(ServiceStatus::Connecting) => ("Connecting".into(), style::WARN),
             Some(ServiceStatus::Reconnecting {
                 attempt,
@@ -415,16 +788,28 @@ impl CompanionApp {
                 format!("Disconnected: {}", category.replace('_', " ")),
                 style::BAD,
             ),
-            Some(ServiceStatus::Stopped) => ("Stopped".into(), style::FAINT),
+            Some(ServiceStatus::Stopped) => ("Stopped".into(), style::DIM),
+            None => match self.token_state(service) {
+                Some(CredentialState::Present) => ("Token saved, not connected".into(), style::DIM),
+                Some(state) => {
+                    let (text, color) = credential_state_text(state);
+                    (text.into(), color)
+                }
+                None => ("Checking...".into(), style::DIM),
+            },
         }
     }
 
     fn service_card(&mut self, ui: &mut egui::Ui, service: Service) {
         let (state, color) = self.service_state(service);
-        let binding = self
-            .core
-            .as_ref()
-            .and_then(|c| c.controller_binding(service).ok().flatten());
+        let binding = self.bindings.get(&service).cloned();
+        let connected = matches!(
+            self.provider_status(service),
+            Some(ServiceStatus::Connected { .. })
+        );
+        let has_worker = self.provider_status(service).is_some();
+        let token_saved = self.token_state(service) == Some(CredentialState::Present);
+        let busy = self.busy.contains_key(&service);
         style::card().show(ui, |ui| {
             ui.set_width(ui.available_width());
             ui.horizontal(|ui| {
@@ -437,82 +822,130 @@ impl CompanionApp {
             }
             let open = self.setup.open == Some(service);
             ui.horizontal(|ui| {
-                if ui
-                    .button(if open { "Close setup" } else { "Set up" })
-                    .clicked()
-                {
-                    self.setup.buffers.clear();
-                    self.setup.reveal = false;
-                    self.setup.open = if open { None } else { Some(service) };
+                if ui.button(if open { "Close setup" } else { "Set up" }).clicked() {
+                    let ctx = ui.ctx().clone();
+                    self.close_setup(&ctx);
+                    if !open {
+                        self.setup.open = Some(service);
+                    }
                 }
-                // Reconnect only means something for a service already set up.
-                let known = self
-                    .status
-                    .as_ref()
-                    .is_some_and(|st| st.providers.iter().any(|(svc, _)| *svc == service));
-                if known
-                    && ui.button("Reconnect").clicked()
-                    && let Some(core) = &self.core
-                {
-                    let r = core.connect(service);
-                    self.report(r, "Connecting.");
+                if token_saved && !has_worker && !busy && ui.button("Connect").clicked() {
+                    self.busy.insert(service, "Connecting...");
+                    self.submit(Job::Connect(service));
+                }
+                if has_worker && !busy {
+                    // Reconnecting restarts the connection and drops the
+                    // pairing, so it asks first.
+                    if self.setup.confirm_reconnect == Some(service) {
+                        if ui.button("Reconnect and pair again").clicked() {
+                            self.setup.confirm_reconnect = None;
+                            self.busy.insert(service, "Connecting...");
+                            self.submit(Job::Connect(service));
+                        }
+                        if ui.button("Cancel").clicked() {
+                            self.setup.confirm_reconnect = None;
+                        }
+                    } else if ui.button("Reconnect").clicked() {
+                        self.setup.confirm_reconnect = Some(service);
+                    }
                 }
             });
+            if self.setup.confirm_reconnect == Some(service) {
+                style::faint(ui, "Reconnecting restarts the connection; you will need to pair your account again before approving new routes.");
+            }
             if open {
                 ui.separator();
-                self.setup_steps(ui, service, binding.is_some());
+                self.setup_steps(ui, service, binding.is_some(), connected, token_saved);
             }
         });
     }
 
-    fn setup_steps(&mut self, ui: &mut egui::Ui, service: Service, paired: bool) {
+    fn setup_steps(
+        &mut self,
+        ui: &mut egui::Ui,
+        service: Service,
+        paired: bool,
+        connected: bool,
+        token_saved: bool,
+    ) {
         let keys = service_keys(service);
         if self.setup.buffers.len() != keys.len() {
             self.setup.buffers = (0..keys.len())
                 .map(|_| Zeroizing::new(String::new()))
                 .collect();
+            self.setup.reveal = vec![false; keys.len()];
         }
         let (guide, url) = service_guide(service);
         ui.label(RichText::new("1. Create your bot").strong());
         ui.hyperlink_to(guide, url);
 
-        ui.label(RichText::new("2. Paste the token").strong());
+        ui.label(
+            RichText::new(if token_saved {
+                "2. Replace the token (optional)"
+            } else {
+                "2. Paste the token"
+            })
+            .strong(),
+        );
+        let ctx = ui.ctx().clone();
         for (i, (_, label)) in keys.iter().enumerate() {
-            style::dim(ui, *label);
-            let field = egui::TextEdit::singleline(&mut *self.setup.buffers[i])
-                .password(!self.setup.reveal)
-                .desired_width(f32::INFINITY);
-            let response = ui.add(field);
-            // Revealed tokens hide again as soon as the field loses focus.
-            if response.lost_focus() {
-                self.setup.reveal = false;
-            }
+            let id = self.token_id(service, i);
+            let name = ui.label(RichText::new(*label).color(style::DIM));
+            ui.horizontal(|ui| {
+                let field = egui::TextEdit::singleline(&mut *self.setup.buffers[i])
+                    .id(id)
+                    .password(!self.setup.reveal[i])
+                    .desired_width(ui.available_width() - 70.0);
+                let response = ui.add(field).labelled_by(name.id);
+                // A revealed token hides again as soon as its field loses focus.
+                if response.lost_focus() {
+                    self.setup.reveal[i] = false;
+                }
+                ui.checkbox(&mut self.setup.reveal[i], "Show");
+            });
+            Self::scrub_token_state(&ctx, id);
         }
         ui.horizontal(|ui| {
-            ui.checkbox(&mut self.setup.reveal, "Show");
             let ready = self.setup.buffers.iter().all(|b| !b.trim().is_empty());
+            let busy = self.busy.contains_key(&service);
             if ui
-                .add_enabled(ready, egui::Button::new("Save and connect"))
+                .add_enabled(ready && !busy, egui::Button::new("Save and connect"))
                 .clicked()
             {
-                self.save_tokens(service);
+                let items = keys
+                    .iter()
+                    .zip(self.setup.buffers.iter())
+                    .map(|((key, _), b)| (*key, Secret::new(b.trim().to_string())))
+                    .collect();
+                self.busy.insert(service, "Saving...");
+                self.submit(Job::Store(service, items));
+                self.close_setup(&ctx);
+                self.setup.open = Some(service);
+            }
+            if token_saved
+                && ui
+                    .add_enabled(!busy, egui::Button::new("Forget saved token"))
+                    .clicked()
+            {
+                self.busy.insert(service, "Forgetting...");
+                self.submit(Job::Forget(service));
             }
         });
 
         ui.label(RichText::new("3. Prove it's you").strong());
         let code = self
             .setup
-            .pairing_code
+            .pairing
             .as_ref()
-            .filter(|(s, _)| *s == service)
-            .map(|(_, c)| c.clone());
+            .filter(|(s, _, _)| *s == service)
+            .map(|(_, c, at)| (c.clone(), *at));
         match (paired, code) {
             (true, _) => style::dim(ui, "Done: your account is paired."),
-            (false, Some(code)) => {
+            (false, Some((code, at))) if at.elapsed() < PAIRING_TTL => {
                 style::dim(
                     ui,
                     format!(
-                        "Send this code to your {} bot from your own account:",
+                        "Send this code to your {} bot in a private message (DM) from your own account. Never post it in a shared channel.",
                         service_name(service)
                     ),
                 );
@@ -523,44 +956,39 @@ impl CompanionApp {
                         .strong()
                         .color(style::ACCENT),
                 );
+                let left = PAIRING_TTL.saturating_sub(at.elapsed()).as_secs();
                 style::faint(
                     ui,
-                    "The relay only takes replies from the account that sends this code.",
+                    format!(
+                        "Valid for {}:{:02} more. The relay only takes replies from the account that sends it.",
+                        left / 60,
+                        left % 60
+                    ),
                 );
             }
-            (false, None) => {
-                if ui.button("Show my pairing code").clicked()
+            (false, expired) => {
+                if expired.is_some() {
+                    ui.label(RichText::new("That code expired.").color(style::WARN));
+                }
+                let label = if expired.is_some() {
+                    "Get a new code"
+                } else {
+                    "Show my pairing code"
+                };
+                let response = ui.add_enabled(connected, egui::Button::new(label));
+                let response = if connected {
+                    response
+                } else {
+                    response.on_disabled_hover_text("Connect the service first.")
+                };
+                if response.clicked()
                     && let Some(core) = &self.core
                 {
                     match core.begin_pairing(service) {
-                        Ok(c) => self.setup.pairing_code = Some((service, c)),
+                        Ok(c) => self.setup.pairing = Some((service, c, Instant::now())),
                         Err(e) => self.say(explain(e), false),
                     }
                 }
-            }
-        }
-    }
-
-    fn save_tokens(&mut self, service: Service) {
-        let Some(core) = &self.core else { return };
-        let keys = service_keys(service);
-        let buffers = std::mem::take(&mut self.setup.buffers);
-        let mut failed = None;
-        for ((key, _), buffer) in keys.iter().zip(buffers) {
-            // The Zeroizing buffer is cleared when it drops; the Secret takes
-            // its own zeroised copy.
-            let secret = Secret::new(buffer.trim().to_string());
-            if let Err(e) = core.store_credential(*key, secret) {
-                failed = Some(e.message());
-                break;
-            }
-        }
-        self.setup.reveal = false;
-        match failed {
-            Some(msg) => self.say(format!("Not saved: {msg}"), false),
-            None => {
-                let r = core.connect(service);
-                self.report(r, "Saved to the credential store. Connecting.");
             }
         }
     }
@@ -574,17 +1002,23 @@ impl CompanionApp {
             );
             return;
         };
+        let phase = self.status.as_ref().map(|s| s.phase).unwrap_or("");
         style::card().show(ui, |ui| {
             ui.set_width(ui.available_width());
             ui.label(RichText::new(format!("{}  ·  {}", session.server, session.account)).strong());
-            if self.grants.is_empty() {
+            if let Some(e) = self.grants_error {
+                ui.label(RichText::new(format!("Couldn't read this server's approvals: {}", explain(e))).color(style::BAD));
+            } else if self.grants.is_empty() {
                 style::pill(ui, "Waiting for your approval", style::WARN);
-                style::faint(
-                    ui,
-                    "Nothing from this server is captured until you approve it below.",
-                );
+                style::faint(ui, "Nothing from this server is captured until you approve it below.");
             } else {
                 self.granted(ui, &session);
+                if phase == "awaiting_permission" {
+                    ui.label(
+                        RichText::new("Nothing approved here is turned on in the game. In Project Zomboid, open Options > Mods > BetterChat and tick the streams you allow to relay.")
+                            .color(style::WARN),
+                    );
+                }
             }
             ui.separator();
             self.approval_form(ui, &session);
@@ -594,18 +1028,20 @@ impl CompanionApp {
     fn granted(&mut self, ui: &mut egui::Ui, session: &SessionKey) {
         let grants = self.grants.clone();
         for g in grants {
-            ui.horizontal(|ui| {
-                let label = STREAMS
-                    .iter()
-                    .find(|(id, _)| *id == g.stream)
-                    .map_or(g.stream.as_str(), |(_, l)| l);
+            ui.horizontal_wrapped(|ui| {
                 let mode = match g.mode {
                     ExportMode::Off => "replies only",
                     ExportMode::Notice => "notify only",
                     ExportMode::Body => "full text",
                 };
+                let where_to = match g.audience {
+                    Audience::Personal => "your DMs".to_string(),
+                    Audience::Shared => format!("shared channel {}", g.conversation),
+                };
+                let lifetime = if g.id.contains("-session-") { "this session" } else { "remembered" };
                 ui.label(format!(
-                    "{label} → {} ({mode}{})",
+                    "{} → {} {where_to} ({mode}{}, {lifetime})",
+                    stream_label(&g.stream),
                     service_name(g.service),
                     if g.speak { ", you can reply" } else { "" }
                 ));
@@ -616,15 +1052,22 @@ impl CompanionApp {
                     && let Some(core) = &self.core
                 {
                     match core.test_message(session, &g.id) {
-                        Ok(_) => self.say("Test message queued.", true),
+                        Ok(job) => {
+                            self.tests.insert(job, format!("Test to {}", stream_label(&g.stream)));
+                            self.say("Test message queued; watch Activity.", true);
+                        }
                         Err(e) => self.say(explain(e), false),
                     }
                 }
                 if ui.small_button("Revoke").clicked()
                     && let Some(core) = &self.core
                 {
-                    let r = core.revoke(&g.id);
-                    self.report(r, "Revoked. Stopping that route...");
+                    match core.revoke(&g.id) {
+                        Ok(()) => self.say("Revoked. Stopping that route; the header shows when the game confirms.", true),
+                        Err("revoke_rejected") => self.say(explain("revoke_rejected"), true),
+                        Err(e) => self.say(format!("Not revoked: {}", explain(e)), false),
+                    }
+                    self.grants_dirty = true;
                     self.last_poll = None;
                 }
             });
@@ -635,25 +1078,44 @@ impl CompanionApp {
         ui.label(RichText::new("Approve what may leave the game").strong());
         let paired: Vec<Service> = SERVICES
             .into_iter()
-            .filter(|s| {
-                self.core
-                    .as_ref()
-                    .is_some_and(|c| c.controller_binding(*s).ok().flatten().is_some())
-            })
+            .filter(|s| self.bindings.contains_key(s))
             .collect();
         if paired.is_empty() {
             style::faint(ui, "Pair at least one service first (Services, step 3).");
             return;
         }
-        if self.approval.service.is_none_or(|s| !paired.contains(&s)) {
-            self.approval.service = paired.first().copied();
+        // A draft never carries over to another server or account.
+        if self.approval.for_session.as_ref() != Some(session) {
+            self.approval = Approval {
+                for_session: Some(session.clone()),
+                ..Approval::default()
+            };
         }
+        if self.approval.service.is_none_or(|s| !paired.contains(&s)) {
+            let keep_session = self.approval.for_session.clone();
+            self.approval = Approval {
+                for_session: keep_session,
+                service: paired.first().copied(),
+                ..Approval::default()
+            };
+        }
+        let before = self.approval.service;
         ui.horizontal(|ui| {
             ui.label("Send to");
             for s in &paired {
                 ui.radio_value(&mut self.approval.service, Some(*s), service_name(*s));
             }
         });
+        if self.approval.service != before {
+            // Changing service starts a fresh draft for it.
+            let (keep_session, service) =
+                (self.approval.for_session.clone(), self.approval.service);
+            self.approval = Approval {
+                for_session: keep_session,
+                service,
+                ..Approval::default()
+            };
+        }
         ui.horizontal(|ui| {
             ui.radio_value(
                 &mut self.approval.personal,
@@ -668,16 +1130,17 @@ impl CompanionApp {
         });
         if !self.approval.personal {
             ui.horizontal(|ui| {
-                ui.label("Channel ID");
+                let name = ui.label("Channel ID");
                 ui.add(
                     egui::TextEdit::singleline(&mut self.approval.shared_conversation)
                         .hint_text("the shared channel's ID from your app")
                         .desired_width(240.0),
-                );
+                )
+                .labelled_by(name.id);
             });
             style::faint(
                 ui,
-                "Everyone in that channel will read what you relay. Replies are still only accepted from your paired account.",
+                "Everyone in that channel reads what you relay. Replies there need extra permissions in some apps (see the guide); replies are only ever accepted from your paired account.",
             );
         }
         egui::Grid::new("routes")
@@ -687,13 +1150,13 @@ impl CompanionApp {
             .show(ui, |ui| {
                 ui.label(RichText::new("Stream").color(style::DIM));
                 ui.label(RichText::new("Relay").color(style::DIM));
-                ui.label(RichText::new("Reply as me").color(style::DIM));
+                ui.label(RichText::new("Replies").color(style::DIM));
                 ui.label(RichText::new("Only from / to").color(style::DIM));
                 ui.end_row();
-                for (i, (id, label)) in STREAMS.iter().enumerate() {
+                for (i, row) in STREAMS.iter().enumerate() {
                     let route = &mut self.approval.routes[i];
-                    ui.label(*label);
-                    egui::ComboBox::from_id_salt(("mode", *id))
+                    let name = ui.label(row.label);
+                    egui::ComboBox::from_id_salt(("mode", row.id))
                         .selected_text(match route.mode {
                             ExportMode::Off => "Off",
                             ExportMode::Notice => "Notify only",
@@ -703,22 +1166,42 @@ impl CompanionApp {
                             ui.selectable_value(&mut route.mode, ExportMode::Off, "Off");
                             ui.selectable_value(&mut route.mode, ExportMode::Notice, "Notify only");
                             ui.selectable_value(&mut route.mode, ExportMode::Body, "Full text");
-                        });
-                    ui.checkbox(&mut route.speak, "");
-                    let needs_target = matches!(*id, "faction" | "safehouse");
-                    let hint = if needs_target {
-                        "exact group name (required)"
-                    } else if *id == "whisper" {
-                        "everyone, or one exact name"
+                        })
+                        .response
+                        .labelled_by(name.id);
+                    if row.speakable {
+                        ui.checkbox(&mut route.speak, format!("Reply to {}", row.label));
                     } else {
-                        ""
-                    };
-                    if needs_target || *id == "whisper" {
+                        ui.label(RichText::new("relay only").color(style::FAINT));
+                    }
+                    if row.needs_group {
                         ui.add(
                             egui::TextEdit::singleline(&mut route.target)
-                                .hint_text(hint)
+                                .hint_text("exact group name (required)")
                                 .desired_width(170.0),
-                        );
+                        )
+                        .labelled_by(name.id);
+                    } else if row.id == "whisper" {
+                        ui.horizontal(|ui| {
+                            ui.radio_value(
+                                &mut self.approval.whisper_scope,
+                                WhisperScope::Everyone,
+                                "Everyone",
+                            );
+                            ui.radio_value(
+                                &mut self.approval.whisper_scope,
+                                WhisperScope::One,
+                                "Only",
+                            );
+                            if self.approval.whisper_scope == WhisperScope::One {
+                                ui.add(
+                                    egui::TextEdit::singleline(&mut route.target)
+                                        .hint_text("exact username")
+                                        .desired_width(110.0),
+                                )
+                                .labelled_by(name.id);
+                            }
+                        });
                     } else {
                         ui.label("");
                     }
@@ -730,14 +1213,38 @@ impl CompanionApp {
             .routes
             .iter()
             .zip(STREAMS.iter())
-            .any(|(r, (id, _))| {
+            .any(|(r, row)| {
                 r.mode != ExportMode::Off
-                    && matches!(*id, "whisper" | "faction" | "safehouse" | "admin")
+                    && matches!(row.id, "whisper" | "faction" | "safehouse" | "admin")
             });
         if private_on {
-            ui.label(
-                RichText::new("Private streams relay other players' words outside the game. Follow your server's rules.")
-                    .color(style::WARN),
+            ui.label(RichText::new("Private streams relay other players' words outside the game. Follow your server's rules.").color(style::WARN));
+        }
+        if let (Some(service), Some(binding)) = (
+            self.approval.service,
+            self.approval.service.and_then(|s| self.bindings.get(&s)),
+        ) {
+            let destination = if self.approval.personal {
+                format!(
+                    "your direct messages with the {} bot (conversation {})",
+                    service_name(service),
+                    binding.conversation
+                )
+            } else if self.approval.shared_conversation.trim().is_empty() {
+                "a shared channel (enter its ID above)".to_string()
+            } else {
+                format!(
+                    "{} channel {}",
+                    service_name(service),
+                    self.approval.shared_conversation.trim()
+                )
+            };
+            style::dim(
+                ui,
+                format!(
+                    "Goes to {destination}. Replies are accepted only from your account {}.",
+                    binding.controller
+                ),
             );
         }
         ui.horizontal(|ui| {
@@ -751,10 +1258,10 @@ impl CompanionApp {
     }
 
     fn approve(&mut self, session: &SessionKey, session_only: bool) {
-        let (Some(core), Some(service)) = (&self.core, self.approval.service) else {
+        let (Some(core), Some(service)) = (self.core.clone(), self.approval.service) else {
             return;
         };
-        let Some(binding) = core.controller_binding(service).ok().flatten() else {
+        let Some(binding) = self.bindings.get(&service).cloned() else {
             self.say("Pair the service first.", false);
             return;
         };
@@ -768,66 +1275,99 @@ impl CompanionApp {
             }
             id
         };
-        let mut approved = 0;
-        let mut problem = None;
-        for (i, (id, _)) in STREAMS.iter().enumerate() {
+        let mut approved: Vec<&str> = Vec::new();
+        let mut failed: Vec<String> = Vec::new();
+        for (i, row) in STREAMS.iter().enumerate() {
             let route = self.approval.routes[i].clone();
-            if route.mode == ExportMode::Off && !route.speak {
+            let speak = route.speak && row.speakable;
+            if route.mode == ExportMode::Off && !speak {
                 continue;
             }
-            let target = route.target.trim();
-            if matches!(*id, "faction" | "safehouse") && target.is_empty() {
-                problem = Some(format!("{} needs the exact group name.", STREAMS[i].1));
+            let target = match (row.id, self.approval.whisper_scope) {
+                ("whisper", WhisperScope::Everyone) => String::new(),
+                _ => route.target.trim().to_string(),
+            };
+            if row.needs_group && target.is_empty() {
+                failed.push(format!("{} (needs the exact group name)", row.label));
                 continue;
             }
+            if row.id == "whisper"
+                && self.approval.whisper_scope == WhisperScope::One
+                && target.is_empty()
+            {
+                failed.push("Whispers (enter the exact username, or choose Everyone)".into());
+                continue;
+            }
+            let audience = if self.approval.personal {
+                Audience::Personal
+            } else {
+                Audience::Shared
+            };
             let grant = Grant {
-                audience: if self.approval.personal {
-                    Audience::Personal
-                } else {
-                    Audience::Shared
-                },
-                id: format!("{}-{}-{}", service.as_str(), id, session_hash(session)),
+                audience,
+                id: grant_id(
+                    service,
+                    row.id,
+                    session,
+                    audience,
+                    &conversation,
+                    &target,
+                    session_only,
+                ),
                 session: session.clone(),
                 service,
                 installation: binding.installation.clone(),
                 conversation: conversation.clone(),
                 controller: binding.controller.clone(),
-                stream: (*id).to_string(),
+                stream: row.id.to_string(),
                 target: if target.is_empty() {
                     None
                 } else {
-                    Some(target.to_string())
+                    Some(target)
                 },
                 mode: route.mode,
-                speak: route.speak,
+                speak,
             };
-            let r = if session_only {
+            let result = if session_only {
                 core.confirm_session(&grant)
             } else {
                 core.confirm(&grant)
             };
-            match r {
-                Ok(()) => approved += 1,
-                Err(e) => problem = Some(explain(e)),
+            match result {
+                Ok(()) => approved.push(row.label),
+                Err(e) => failed.push(format!("{} ({})", row.label, explain(e))),
             }
         }
-        match (approved, problem) {
-            (_, Some(p)) => self.say(p, false),
-            (0, None) => self.say("Choose at least one stream to relay or reply to.", false),
-            (n, None) => {
-                self.say(
-                    format!("Approved {n} route{}.", if n == 1 { "" } else { "s" }),
-                    true,
-                );
-                self.approval = Approval::default();
+        match (approved.is_empty(), failed.is_empty()) {
+            (true, true) => self.say("Choose at least one stream to relay or reply to.", false),
+            (false, true) => {
+                self.say(format!("Approved: {}.", approved.join(", ")), true);
+                let keep_session = self.approval.for_session.clone();
+                self.approval = Approval {
+                    for_session: keep_session,
+                    service: Some(service),
+                    ..Approval::default()
+                };
             }
+            (true, false) => self.say(format!("Not approved: {}.", failed.join("; ")), false),
+            (false, false) => self.say(
+                format!(
+                    "Approved: {}. Not approved: {}.",
+                    approved.join(", "),
+                    failed.join("; ")
+                ),
+                false,
+            ),
         }
+        self.grants_dirty = true;
         self.last_poll = None;
     }
 
     fn activity(&mut self, ui: &mut egui::Ui) {
         style::heading(ui, "Activity");
-        let Some(status) = &self.status else { return };
+        let Some(status) = self.status.clone() else {
+            return;
+        };
         if status.game_drops + status.companion_drops > 0 {
             ui.label(
                 RichText::new(format!(
@@ -841,42 +1381,102 @@ impl CompanionApp {
             style::faint(ui, "Nothing relayed yet.");
         }
         egui::ScrollArea::vertical()
-            .max_height(220.0)
+            .max_height(200.0)
             .show(ui, |ui| {
                 for (service, id, state) in status.recent_transfers.iter().rev() {
                     ui.horizontal(|ui| {
                         style::faint(ui, service_name(*service));
+                        if let Some(label) = self.tests.get(id) {
+                            ui.label(label);
+                        }
                         ui.label(state.replace('_', " "));
-                        if self.show_text {
+                        if self.show_ids {
                             style::faint(ui, id.as_str());
                         }
                     });
                 }
             });
-        ui.checkbox(&mut self.show_text, "Show transfer ids");
+        ui.checkbox(&mut self.show_ids, "Show transfer ids");
+        ui.add_space(6.0);
+        ui.label(RichText::new("Check a phone reply").strong());
+        style::faint(
+            ui,
+            "Before sending a reply again, paste the id your app showed to see what happened to it.",
+        );
+        ui.horizontal(|ui| {
+            let name = ui.label("Reply id");
+            ui.add(egui::TextEdit::singleline(&mut self.lookup).desired_width(220.0))
+                .labelled_by(name.id);
+            if ui.button("Check").clicked()
+                && let Some(core) = &self.core
+            {
+                let id = self.lookup.trim().to_string();
+                self.lookup_result = Some(match core.command_status(&id) {
+                    Ok(Some(s)) => command_status_text(s).to_string(),
+                    Ok(None) => {
+                        "No record of that reply (unknown id, or older than a day).".to_string()
+                    }
+                    Err(e) => explain(e),
+                });
+            }
+        });
+        if let Some(r) = &self.lookup_result {
+            style::dim(ui, r.clone());
+        }
     }
 }
 
-/// A short stable suffix so a server's grant ids do not collide with another
-/// server's.
-fn session_hash(s: &SessionKey) -> String {
+/// A grant id unique to everything that makes a route distinct, so a new
+/// approval never silently replaces a different one (and a session-only
+/// approval never replaces a remembered one).
+fn grant_id(
+    service: Service,
+    stream: &str,
+    session: &SessionKey,
+    audience: Audience,
+    conversation: &str,
+    target: &str,
+    session_only: bool,
+) -> String {
     let mut h: u32 = 2_166_136_261;
-    for b in s.server.bytes().chain([0]).chain(s.account.bytes()) {
-        h = (h ^ u32::from(b)).wrapping_mul(16_777_619);
+    let parts = [
+        session.server.as_str(),
+        session.account.as_str(),
+        conversation,
+        target,
+    ];
+    for part in parts {
+        for b in part.bytes().chain([0]) {
+            h = (h ^ u32::from(b)).wrapping_mul(16_777_619);
+        }
     }
-    format!("{h:08x}")
+    let aud = match audience {
+        Audience::Personal => "dm",
+        Audience::Shared => "shared",
+    };
+    let lifetime = if session_only {
+        "session"
+    } else {
+        "remembered"
+    };
+    format!("{}-{stream}-{aud}-{lifetime}-{h:08x}", service.as_str())
 }
 
 impl eframe::App for CompanionApp {
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        self.drain_jobs();
         self.poll();
         self.handle_tray(ctx);
         self.handle_close(ctx);
-        if self
-            .notice
-            .as_ref()
-            .is_some_and(|n| n.at.elapsed() > Duration::from_secs(6))
-        {
+        // Good news fades after a few seconds; problems stay until read.
+        if self.notice.as_ref().is_some_and(|n| {
+            n.at.elapsed()
+                > if n.good {
+                    Duration::from_secs(6)
+                } else {
+                    Duration::from_secs(20)
+                }
+        }) {
             self.notice = None;
         }
         ctx.request_repaint_after(POLL);
@@ -894,18 +1494,23 @@ impl eframe::App for CompanionApp {
             .frame(egui::Frame::new().fill(style::PANEL).inner_margin(egui::Margin::symmetric(14, 6)))
             .show(ui, |ui| {
                 ui.horizontal(|ui| {
-                    let tray_ok = self.tray.is_some();
-                    ui.add_enabled(tray_ok, egui::Checkbox::new(&mut self.keep_running, "Keep relaying when the window is closed"))
-                        .on_disabled_hover_text("No system tray is available, so closing the window always stops the relay.");
+                    ui.checkbox(&mut self.keep_running, "Keep relaying when the window is closed")
+                        .on_hover_text("Closing then minimises the window instead of exiting. It stays in your taskbar, and in the tray where your desktop has one.");
                     if let Some(n) = &self.notice {
+                        let (text, good) = (n.text.clone(), n.good);
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            ui.label(RichText::new(&n.text).color(if n.good { style::GOOD } else { style::BAD }));
+                            if !good && ui.small_button("Dismiss").clicked() {
+                                self.notice = None;
+                            }
+                            ui.label(RichText::new(text).color(if good { style::GOOD } else { style::BAD }));
                         });
                     }
                 });
             });
         egui::CentralPanel::default().show(ui, |ui| {
             egui::ScrollArea::vertical().show(ui, |ui| {
+                // Keep text clear of the scroll bar.
+                ui.set_max_width(ui.available_width() - 14.0);
                 if self.core.is_none() {
                     self.not_set_up(ui);
                     return;
