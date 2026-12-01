@@ -81,6 +81,9 @@ fn explain(code: &str) -> String {
         "exchange_unavailable" => "The game's BetterChat folder cannot be read or written.".into(),
         "ledger_unavailable" | "ledger" => "The relay's private records cannot be opened. Relaying from the phone is stopped until they can.".into(),
         "unconfirmed_destination" => "Approve a destination before sending a test.".into(),
+        "shared_destination_required" => "A shared channel needs its own channel ID; your direct-message chat is personal.".into(),
+        "personal_destination_requires_pairing" => "Pair the service before sending to your direct messages.".into(),
+        "revoke_rejected" => "That route was already gone.".into(),
         "provider_setup_failed" => "Could not start the connection. Check the token and try again.".into(),
         other => other.replace('_', " "),
     }
@@ -113,6 +116,8 @@ impl Default for Route {
 struct Approval {
     service: Option<Service>,
     personal: bool,
+    /// The shared channel's own ID; the paired chat is always personal.
+    shared_conversation: String,
     routes: Vec<Route>,
 }
 
@@ -121,6 +126,7 @@ impl Default for Approval {
         Self {
             service: None,
             personal: true,
+            shared_conversation: String::new(),
             routes: vec![Route::default(); STREAMS.len()],
         }
     }
@@ -330,10 +336,25 @@ impl CompanionApp {
                 ("Stopping...".into(), style::WARN)
             };
         }
-        if s.identity.is_none() {
-            return ("Waiting for the game".into(), style::FAINT);
+        // "Relaying" only when the core says so; every other phase is named.
+        match s.phase {
+            "active" => ("Relaying".into(), style::GOOD),
+            "awaiting_permission" => ("Waiting for your approval".into(), style::WARN),
+            "awaiting_attachment_ack" => ("Connecting to the game".into(), style::WARN),
+            "game_evidence_missing" => (
+                "Connected; relaying from this game is off in this build".into(),
+                style::FAINT,
+            ),
+            "heartbeat_lost" => ("The game stopped responding".into(), style::WARN),
+            "stop_requested" => ("Stopping...".into(), style::WARN),
+            "game_sending_stopped" => ("Paused".into(), style::WARN),
+            "too_many_effective_selections" => (
+                "Needs attention: too many routes for this server".into(),
+                style::BAD,
+            ),
+            _ if s.identity.is_none() => ("Waiting for the game".into(), style::FAINT),
+            other => (other.replace('_', " "), style::FAINT),
         }
-        ("Relaying".into(), style::GOOD)
     }
 
     fn not_set_up(&mut self, ui: &mut egui::Ui) {
@@ -645,6 +666,20 @@ impl CompanionApp {
                 "A shared channel others can read",
             );
         });
+        if !self.approval.personal {
+            ui.horizontal(|ui| {
+                ui.label("Channel ID");
+                ui.add(
+                    egui::TextEdit::singleline(&mut self.approval.shared_conversation)
+                        .hint_text("the shared channel's ID from your app")
+                        .desired_width(240.0),
+                );
+            });
+            style::faint(
+                ui,
+                "Everyone in that channel will read what you relay. Replies are still only accepted from your paired account.",
+            );
+        }
         egui::Grid::new("routes")
             .num_columns(4)
             .spacing([12.0, 6.0])
@@ -723,6 +758,16 @@ impl CompanionApp {
             self.say("Pair the service first.", false);
             return;
         };
+        let conversation = if self.approval.personal {
+            binding.conversation.clone()
+        } else {
+            let id = self.approval.shared_conversation.trim().to_string();
+            if id.is_empty() {
+                self.say("Enter the shared channel's ID, or choose Only me.", false);
+                return;
+            }
+            id
+        };
         let mut approved = 0;
         let mut problem = None;
         for (i, (id, _)) in STREAMS.iter().enumerate() {
@@ -745,7 +790,7 @@ impl CompanionApp {
                 session: session.clone(),
                 service,
                 installation: binding.installation.clone(),
-                conversation: binding.conversation.clone(),
+                conversation: conversation.clone(),
                 controller: binding.controller.clone(),
                 stream: (*id).to_string(),
                 target: if target.is_empty() {
