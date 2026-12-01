@@ -184,8 +184,8 @@ fn whisper_notification_and_phone_reply_through_lua_and_file_exchange() {
     );
     let mut conflict = grant.clone();
     conflict.id = "conflict".into();
-    assert_eq!(relay.confirm_route(&conflict, false), Err("grant_rejected"));
-    assert_eq!(relay.revoke_grant("missing"), Err("revoke_rejected"));
+    assert_eq!(relay.confirm_route(&conflict, false), Err("grant_overlap"));
+    assert_eq!(relay.revoke_grant("missing"), Err("grant_absent"));
     assert_eq!(relay.challenge, epoch);
     assert!(relay.active.as_ref().unwrap().confirmed);
     relay.confirm_route(&grant, false).unwrap();
@@ -239,14 +239,28 @@ fn whisper_notification_and_phone_reply_through_lua_and_file_exchange() {
         Err("personal_destination_requires_pairing")
     );
     temporary.conversation = "8".into();
-    relay.confirm_route(&temporary, true).unwrap();
+    let inbound = dir.join("inbound.log");
+    std::fs::remove_file(&inbound).unwrap();
+    std::fs::create_dir(&inbound).unwrap();
+    assert_eq!(
+        relay.confirm_route(&temporary, true),
+        Err("grant_saved_stop_failed")
+    );
+    std::fs::remove_dir(inbound).unwrap();
+    relay.tick().unwrap();
     assert_eq!(relay.db.grants(&grant.session).unwrap().len(), 2);
+    for _ in 0..8 {
+        step("tick");
+        relay.tick().unwrap();
+    }
+    assert_eq!(relay.status.phase, "active");
     relay.revoke_grant(&temporary.id).unwrap();
+    assert!(relay.status.stop_pending && !relay.status.paused);
     assert_eq!(relay.status.phase, "stop_requested");
     step("tick");
     relay.tick().unwrap();
     assert_eq!(relay.status.phase, "game_sending_stopped");
-    assert!(relay.status.stop_acknowledged);
+    assert!(relay.status.stop_acknowledged && !relay.status.stop_pending && !relay.status.paused);
     relay.pause().unwrap();
     assert_eq!(step("tick"), 1);
     relay.tick().unwrap();
@@ -340,7 +354,14 @@ fn approval_ends_with_the_game_incarnation_or_companion_process() {
     let tmp = tempfile::tempdir().unwrap();
     let path = tmp.path().join("ledger");
     let mut relay = Relay::new(
-        PrivateState::initialize(&path, Limits::default()).unwrap(),
+        PrivateState::initialize(
+            &path,
+            Limits {
+                max_grants_per_pair: 1,
+                ..Limits::default()
+            },
+        )
+        .unwrap(),
         Exchange::open(tmp.path()).unwrap(),
         BUILD_EVIDENCE,
     );
@@ -360,23 +381,55 @@ fn approval_ends_with_the_game_incarnation_or_companion_process() {
         mode: ExportMode::Notice,
         speak: false,
     };
-    let hello = |game: &str| {
+    let hello = |game: &str, generation, challenge: &str| {
         policy::hello(Frame {
             attachment: game.into(),
-            generation: 1,
+            generation,
             first_sequence: 1,
-            records: vec![fields(&["hello", "server", "account", "", "", ""])],
+            records: vec![fields(&["hello", "server", "account", challenge, "", ""])],
         })
         .unwrap()
     };
     assert_eq!(relay.confirm_route(&grant, true), Err("session_changed"));
-    relay.observe(hello("first")).unwrap();
+    relay.observe(hello("first", 1, "")).unwrap();
+    assert_eq!(
+        relay.confirm_route(&grant, false),
+        Err("identity_unverified")
+    );
+    relay.observe(hello("first", 2, &relay.challenge)).unwrap();
+    assert!(relay.status.identity_fresh);
+
     relay.confirm_route(&grant, true).unwrap();
     assert_eq!(
         relay.db.grants(&grant.session).unwrap(),
         vec![grant.clone()]
     );
-    relay.observe(hello("second")).unwrap();
+    let generation = relay.status.grants_generation;
+    assert_eq!(relay.confirm_route(&grant, false), Err("grant_id_conflict"));
+    let mut remembered = grant.clone();
+    remembered.id = "remember".into();
+    assert_eq!(
+        relay.confirm_route(&remembered, false),
+        Err("grant_overlap")
+    );
+    assert_eq!(
+        relay.db.saved_grants().unwrap()[0].lifetime,
+        crate::state::GrantLifetime::Session
+    );
+    remembered.conversation = "independent-room".into();
+    assert_eq!(
+        relay.confirm_route(&remembered, false),
+        Err("grant_capacity")
+    );
+    let old_challenge = relay.challenge.clone();
+    relay.observe(hello("second", 1, &old_challenge)).unwrap();
+    assert!(!relay.status.identity_fresh);
+    assert_eq!(
+        relay.confirm_route(&grant, true),
+        Err("identity_unverified")
+    );
+    assert_ne!(relay.status.grants_generation, generation);
+    relay.observe(hello("second", 2, &relay.challenge)).unwrap();
     assert!(relay.db.grants(&grant.session).unwrap().is_empty());
     relay.confirm_route(&grant, true).unwrap();
     drop(relay);

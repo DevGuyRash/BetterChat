@@ -1,6 +1,9 @@
 use std::{
     fmt,
-    sync::Arc,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
     thread,
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
@@ -134,6 +137,7 @@ struct Control {
 }
 
 struct AcceptedJob {
+    pause_requested: Option<Arc<AtomicBool>>,
     while_paused: bool,
     job: OutgoingJob,
     permit: OwnedSemaphorePermit,
@@ -257,12 +261,14 @@ impl ProviderWorker {
     }
 
     pub fn try_submit(&self, job: OutgoingJob) -> Result<(), WorkerError> {
-        self.submit(job, false)
+        self.submit(job, false, None)
     }
-    pub(crate) fn submit_control_message(&self, job: OutgoingJob) -> Result<(), WorkerError> {
-        self.submit(job, true)
-    }
-    fn submit(&self, job: OutgoingJob, while_paused: bool) -> Result<(), WorkerError> {
+    pub(crate) fn submit(
+        &self,
+        job: OutgoingJob,
+        while_paused: bool,
+        pause_requested: Option<Arc<AtomicBool>>,
+    ) -> Result<(), WorkerError> {
         if job.id.is_empty()
             || job.id.len() > MAX_ID_BYTES
             || job.expected_installation.is_empty()
@@ -281,7 +287,11 @@ impl ProviderWorker {
         if state.stopped || self.jobs.is_closed() {
             return Err(WorkerError::Stopped);
         }
-        if state.paused && !while_paused {
+        if (state.paused && !while_paused)
+            || pause_requested
+                .as_ref()
+                .is_some_and(|p| p.load(Ordering::Acquire))
+        {
             return Err(WorkerError::Paused);
         }
         let permit = self
@@ -291,6 +301,7 @@ impl ProviderWorker {
             .map_err(|_| WorkerError::Full)?;
         self.jobs
             .try_send(AcceptedJob {
+                pause_requested,
                 while_paused,
                 job,
                 permit,
@@ -425,6 +436,10 @@ async fn run_worker(
             Ready::Job(Some(accepted)) => {
                 let current = *control.borrow();
                 let outcome = if (current.paused && !accepted.while_paused)
+                    || accepted
+                        .pause_requested
+                        .as_ref()
+                        .is_some_and(|p| p.load(Ordering::Acquire))
                     || current.stopped
                     || accepted.pause_epoch != current.pause_epoch
                 {

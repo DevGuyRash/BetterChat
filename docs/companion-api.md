@@ -15,7 +15,7 @@ The desktop window and the interactive CLI each hold one `betterchat_companion::
 | Confirm a route | `core.confirm(&grant)` | Show the exact server, account, service installation, conversation, controller, stream, target, export mode and permission to speak before confirmation. `core.grants(&session)` returns previously approved routes. |
 | Start or stop | `core.resume()`, `core.pause()` | Show `status.phase` and `status.paused`. The game acknowledges stopping on a fresh challenge. Without a live game, the stop can remain unacknowledged. |
 | Send a provider test | `core.test_message(&session, grant_id)` | Match the returned job id in `status.recent_transfers`. The fixed test text can be sent after explicit resume to a confirmed, connected destination even while game capabilities await verification. |
-| Revoke a route | `core.revoke(grant_id)` | Show the stop request until `status.stop_acknowledged` records the game echo. An active relay negotiates a new attachment for any remaining routes. |
+| Revoke a route | `core.revoke(grant_id)` | For an active attachment, show the stop request until `status.stop_acknowledged` records the game echo. An active relay negotiates a new attachment for any remaining routes. |
 | Inspect a phone request | `core.command_status(command_id)` | Show the durable queued, expired, rejected, cancelled, handed-to-game or unknown decision while retained. A new request following an unknown outcome could repeat the message. |
 
 `core.capabilities()` exposes the reviewed build gates. Both the Rust and Lua production tables currently disable live game relay. The eligibility checks intersect those gates, the exact private grant and the current in-game selection. Notification-only mode exports the author and timing. A whisper route can grant all correspondents explicitly or one exact correspondent. Every published observation and every reply mapping still identifies one actual counterpart. Faction and safehouse always require an exact target.
@@ -26,11 +26,43 @@ The pairing result supplies the provider-authenticated `installation`, `controll
 
 Confirmed Discord guild routes can receive a reply with an empty content field. The companion informs the approved controller that content was unavailable and suggests mentioning the bot or using a confirmed DM. Rejection feedback contains the request identifier and reason. It can be sent while game relay is paused. Provider outage or queue saturation can still prevent feedback from reaching the phone.
 
+## Identity and grant decisions
+
+Label `status.identity` “reported by the game” and ask the player to check the server and account they joined, because even a fresh echo can be fabricated by a mod with read/write access to the exchange. Enable both approval actions only when `status.identity_fresh` is true. This requires a heartbeat from the same incarnation echoing the current companion challenge within the last five seconds. Both confirm calls check again under the relay lock. A missing, expired or different live session returns `session_changed`. An observed identity without a fresh echo returns `identity_unverified`. When an approval retires an active attachment, wait for the fresh echo before submitting the next approval.
+
+Read `core.saved_grants(&session)` for a sorted list of `state::SavedGrant { grant, lifetime }`. The lifetime is `state::GrantLifetime::Remembered` or `Session`, including for existing entries and arbitrary CLI IDs. The older `grants` method still returns plain grant records. Key a window cache on the core instance, `status.identity` and `status.grants_generation`. Compare the counter for inequality. It advances when approvals change, a revoke commits, session approvals expire, or a failed grant-list read recovers. A grant-list error means the list is unavailable.
+
+An existing ID names one server, account, service, installation, controller, audience, conversation, stream, exact target (including unrestricted whisper), and lifetime. The caller may update export mode and speaking permission under that ID. Reconfirming identical rights preserves the attachment. Reusing the ID for another route or lifetime returns `grant_id_conflict`. Different IDs covering overlapping destinations return `grant_overlap`, including a session-only route followed by Remember. Revoke the existing route explicitly before replacing it. `grant_capacity` means the installation-wide or per-session limit was reached. A rejected change preserves existing permissions.
+
+| Operation result | Window action |
+|---|---|
+| Confirm returns `Ok(())` | Show the route as approved with the requested lifetime. |
+| Confirm returns `grant_saved_stop_failed` | Count the route as saved. Show a separate warning that stopping the old attachment encountered an error. |
+| Revoke returns `Ok(())` | Remove the route. Track any game-side stop separately. |
+| Revoke returns `grant_absent` | The route was already absent. |
+| Revoke returns `ledger` | Revocation failed. Keep the route visible and allow the user to retry. |
+| Revoke returns `grant_revoked_stop_failed` | The route was removed. Show the stop warning separately. |
+
+Grant changes retire pending commands and clear reply mappings in the same transaction as the permission change. Game acknowledgement is asynchronous. A request already exposed to the game can have an unknown outcome.
+
+## Polling and Pause
+
+`status`, `controller_binding`, `grants` and `saved_grants` read bounded in-memory snapshots. `core.pause()` closes admission for new relay work and wakes the worker without waiting for file or ledger I/O. Its success means the request was accepted. Work already in flight can still complete. Other mutations and `command_status` can perform I/O and belong off the rendering thread.
+
+| Status | Meaning |
+|---|---|
+| `pause_requested` | The worker still needs to finish applying Pause. Show “Stopping”. A concurrent resume may return `pause_pending`. |
+| `pause_error` is present | Applying Pause encountered the named error. Report it and allow another Pause. A completed Pause attempt replaces the error and a successful resume clears it. |
+| `paused` | The local relay is paused. Use this flag to choose the Resume control. |
+| `stop_pending` | The current game-side stop awaits acknowledgement, including when `identity` is absent. |
+| `stop_acknowledged` | The game echoed the current challenge with no attachment. When `paused` is false, remaining approved routes may reattach. |
+| Both stop flags are false | There is no outstanding stop request or current game acknowledgement. At startup the local relay is paused in this state. |
+
 ## CLI
 
 Build with `taskset -c 0,1 cargo build --manifest-path companion/Cargo.toml -j 2` on Linux. Run `betterchat-companion init EXCHANGE` once, then `betterchat-companion run EXCHANGE`. The interactive process accepts commands on stdin and continues polling between commands. EOF and `quit` shut down the core. For a disposable test, point `EXCHANGE` and `XDG_DATA_HOME` at separate scratch directories.
 
-Connect the service, then run `pair telegram`. Send the displayed code from your own account in a private chat with the bot. Run `binding telegram` to read the verified controller, installation and private conversation. The example below assumes those IDs are 9, 7 and 8 respectively. Replace them with the returned values. Use `confirm-session` in place of `confirm` to limit approval to the currently observed game session.
+Wait for a fresh game-reported identity matching the server and account in the grant. Connect the service, then run `pair telegram`. Send the displayed code from your own account in a private chat with the bot. Run `binding telegram` to read the verified controller, installation and private conversation. The example below assumes those IDs are 9, 7 and 8 respectively. Replace them with the returned values. Use `confirm-session` in place of `confirm` to limit approval to the currently observed game session.
 
 ```text
 credential telegram-bot

@@ -1,8 +1,10 @@
 //! Exercise setup, private grant approval and restart at the process boundary.
 #![cfg(target_os = "linux")]
 
+use betterchat_companion::wire::{Frame, decode, encode};
 use std::io::{BufRead, BufReader, Write};
 use std::process::{Command, Stdio};
+use std::time::{Duration, Instant};
 
 #[test]
 fn first_run_lock_restart_and_missing_ledger() {
@@ -18,6 +20,7 @@ fn first_run_lock_restart_and_missing_ledger() {
     let mut instance = cli("run")
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
         .spawn()
         .unwrap();
     let mut output = BufReader::new(instance.stdout.take().unwrap());
@@ -28,8 +31,72 @@ fn first_run_lock_restart_and_missing_ledger() {
     assert!(!second.status.success());
     assert_eq!(second.stderr, b"already_running\n");
     let grant = r#"{"id":"w","session":{"server":"server","account":"id"},"service":"telegram","installation":"7","conversation":"8","controller":"9","stream":"whisper","target":"Test User","mode":"notice","speak":true}"#;
-    writeln!(instance.stdin.take().unwrap(), "confirm {grant}\nquit").unwrap();
-    assert!(instance.wait().unwrap().success());
+    let mut input = instance.stdin.take().unwrap();
+    let control = exchange.join("control-0.log");
+    let hello = |generation, challenge: &str| {
+        let record = ["hello", "server", "id", challenge, "", ""]
+            .map(str::to_owned)
+            .to_vec();
+        std::fs::write(
+            &control,
+            encode(&Frame {
+                attachment: "game".into(),
+                generation,
+                first_sequence: 1,
+                records: vec![record],
+            })
+            .unwrap(),
+        )
+        .unwrap();
+    };
+    let mut wait_status = |input: &mut std::process::ChildStdin, expected: &str| {
+        let end = Instant::now() + Duration::from_secs(10);
+        loop {
+            writeln!(input, "status").unwrap();
+            line.clear();
+            output.read_line(&mut line).unwrap();
+            if line.contains(expected) {
+                break;
+            }
+            assert!(Instant::now() < end, "{line}");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    };
+    hello(1, "");
+    wait_status(&mut input, "account: \"id\"");
+    writeln!(input, "confirm {grant}\nconfirm-session {grant}").unwrap();
+    wait_status(&mut input, "identity_fresh: false");
+    let inbound = exchange.join("inbound.log");
+    let challenge = decode(&std::fs::read(&inbound).unwrap())
+        .unwrap()
+        .attachment;
+    hello(2, &challenge);
+    wait_status(&mut input, "identity_fresh: true");
+    writeln!(input, "confirm {grant}").unwrap();
+    wait_status(&mut input, "grants_generation: 1");
+    let ledger_dir = std::fs::read_dir(data.join("betterchat"))
+        .unwrap()
+        .next()
+        .unwrap()
+        .unwrap()
+        .path();
+    let db = rusqlite::Connection::open(ledger_dir.join("relay.sqlite")).unwrap();
+    // A reader in DELETE journal mode lets the delete execute but blocks its commit.
+    db.execute_batch("BEGIN; SELECT id FROM grants").unwrap();
+    writeln!(input, "revoke missing\nrevoke w").unwrap();
+    wait_status(&mut input, "grants_generation: 1");
+    db.execute_batch("ROLLBACK").unwrap();
+    writeln!(input, "quit").unwrap();
+    drop(input);
+    let result = instance.wait_with_output().unwrap();
+    assert!(result.status.success());
+    assert_eq!(
+        std::str::from_utf8(&result.stderr).unwrap(),
+        "identity_unverified\nidentity_unverified\ngrant_absent\nledger\n"
+    );
+    std::fs::remove_file(control).unwrap();
+    std::fs::remove_file(inbound).unwrap();
+    drop(db);
     let mut next = cli("run")
         .stderr(Stdio::piped())
         .stdin(Stdio::piped())
@@ -51,12 +118,6 @@ fn first_run_lock_restart_and_missing_ledger() {
     );
     assert!(out.contains(grant) && out.contains("paused: true"), "{out}");
     assert!(std::fs::read_dir(&exchange).unwrap().next().is_none());
-    let ledger_dir = std::fs::read_dir(data.join("betterchat"))
-        .unwrap()
-        .next()
-        .unwrap()
-        .unwrap()
-        .path();
     std::fs::remove_file(ledger_dir.join("relay.sqlite")).unwrap();
     assert!(!cli("run").output().unwrap().status.success());
     assert!(!cli("init").output().unwrap().status.success());
