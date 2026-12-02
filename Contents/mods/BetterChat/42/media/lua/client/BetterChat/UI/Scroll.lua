@@ -307,7 +307,8 @@ end
 -- Keys ---------------------------------------------------------------------
 
 local function poll(chat, keyState, name, code, ctrl, now)
-	if ScrollNav.keyStep(keyState, Keyboard.isKeyDown(code), now) and entryFocused(chat) then
+	-- A page repeats while held; a jump (Ctrl) acts once per press.
+	if ScrollNav.keyStep(keyState, Keyboard.isKeyDown(code), now, not ctrl) and entryFocused(chat) then
 		Scroll.act(ScrollNav.keyAction(name, ctrl))
 	end
 end

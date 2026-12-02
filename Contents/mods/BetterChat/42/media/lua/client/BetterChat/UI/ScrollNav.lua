@@ -166,22 +166,26 @@ function ScrollNav.layout(mode, bar, text, tabBar)
 	return out
 end
 
-local REPEAT_DELAY_MS, REPEAT_EVERY_MS = 400, 90
+ScrollNav.REPEAT_DELAY_MS = 400
+ScrollNav.REPEAT_EVERY_MS = 90
 
--- Press-and-hold for a key polled once a frame: fires on the press, then
--- repeats after a delay. `state` is one table per key, `{}` at first.
-function ScrollNav.keyStep(state, down, now)
+-- Press-and-hold for a key polled once a frame. It acts once on the frame that
+-- sees it go down. While it stays down, and only when `repeats` is true, it
+-- acts again once REPEAT_DELAY_MS have passed and then at most once every
+-- REPEAT_EVERY_MS, however many frames that is (a slow frame acts once, not
+-- once per missed interval). `state` is one table per key, `{}` at first.
+function ScrollNav.keyStep(state, down, now, repeats)
 	if not down then
 		state.down = false
 		return false
 	end
 	if not state.down then
 		state.down = true
-		state.next = now + REPEAT_DELAY_MS
+		state.next = now + ScrollNav.REPEAT_DELAY_MS
 		return true
 	end
-	if now >= state.next then
-		state.next = now + REPEAT_EVERY_MS
+	if repeats and now >= state.next then
+		state.next = now + ScrollNav.REPEAT_EVERY_MS
 		return true
 	end
 	return false

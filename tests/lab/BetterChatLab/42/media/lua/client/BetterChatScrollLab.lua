@@ -9,7 +9,14 @@ local function verb(id, fn)
 end
 
 local frames = 0
-Events.OnPostUIDraw.Add(function() frames = frames + 1 end)
+-- While a key verb runs: the frames the game drew and whether the key was down in each.
+local sampler
+Events.OnPostUIDraw.Add(function()
+    frames = frames + 1
+    if sampler then
+        sampler.samples[#sampler.samples + 1] = {t = getTimestampMs(), down = Keyboard.isKeyDown(sampler.code)}
+    end
+end)
 local pending
 local function later(probe)
     pending = {seq = Stagehand.current, probe = probe, untilMs = getTimestampMs() + 30000}
@@ -303,6 +310,7 @@ verb("scroll-key", function(args)
     local caret = chat.textEntry:getCursorPos()
     local line = getTextManager():getFontFromEnum(tab().defaultFont):getLineHeight()
     local n = frames
+    sampler = {code = (key == "Prior") and Keyboard.KEY_PRIOR or Keyboard.KEY_NEXT, samples = {}}
     Stagehand.event("bc-key-ready", {key = key, ctrl = ctrl, n = n})
     local settled
     return later(function()
@@ -319,17 +327,39 @@ verb("scroll-key", function(args)
         if effect == "none" then
             assert(now.y == before.y, "the key scrolled: " .. describe(before) .. " -> " .. describe(now))
         elseif effect == "up" or effect == "down" then
-            -- The lab draws a few frames a second, so a held key can repeat: a whole number of pages.
             local moved = (effect == "up") and (now.y - before.y) or (before.y - now.y)
             local room = (effect == "up") and -before.y or (before.scrollHeight - before.area + before.y)
             local pages = moved / page
-            assert(moved > 0 and (math.abs(pages - math.floor(pages + 0.5)) < 0.01 or moved >= room - 0.01),
-                "page " .. effect .. " went from " .. before.y .. " to " .. now.y .. ", page " .. page)
+            assert(math.abs(pages - math.floor(pages + 0.5)) < 0.01 or moved >= room - 0.01,
+                "not a whole number of pages: " .. before.y .. " to " .. now.y .. ", page " .. page)
+            -- The spec: one page on the frame that sees the key go down; then, while it stays down,
+            -- another once 400 ms have passed and at most every 90 ms after, however slow the frames.
+            -- Counted from the frames this run drew (its clock may differ a little from the mod's).
+            local function expected(delay, every)
+                local n, due, was = 0, nil, false
+                for _, f in ipairs(sampler.samples) do
+                    if f.down and not was then
+                        n, due = n + 1, f.t + delay
+                    elseif f.down and f.t >= due then
+                        n, due = n + 1, f.t + every
+                    end
+                    was = f.down
+                end
+                return n
+            end
+            local lo, hi = expected(430, 120), expected(370, 60)
+            local got = math.floor(pages + 0.5)
+            if moved >= room - 0.01 then
+                assert(hi * page >= room - 0.01, "scrolled to the end with only " .. hi .. " pages held")
+            else
+                assert(got >= lo and got <= hi, "held key gave " .. got .. " pages, expected " .. lo .. " to " .. hi)
+            end
         elseif effect == "top" then
             assert(now.atTop and endsWith(now.first, "scroll-probe-1"), "not at the oldest line: " .. describe(now))
         elseif effect == "bottom" then
             assert(now.atBottom, "not at the newest line: " .. describe(now))
         end
+        sampler = nil
         return "pressed " .. describe(now)
     end)
 end)

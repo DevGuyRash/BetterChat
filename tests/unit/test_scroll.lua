@@ -68,16 +68,40 @@ assert(N.offsetFromThumb(44, 110, 22, 1000, 200) == -400)
 assert(N.offsetFromThumb(-5, 110, 22, 1000, 200) == 0 and N.offsetFromThumb(200, 110, 22, 1000, 200) == -800)
 assert(N.offsetFromThumb(10, 22, 22, 1000, 200) == 0)
 
--- Press, hold, repeat: fires on the press, again after 400 ms, then every 90.
-local s = {}
-assert(N.keyStep(s, true, 0) == true)
-assert(N.keyStep(s, true, 100) == false)
-assert(N.keyStep(s, true, 399) == false)
-assert(N.keyStep(s, true, 400) == true)
-assert(N.keyStep(s, true, 489) == false)
-assert(N.keyStep(s, true, 490) == true)
-assert(N.keyStep(s, false, 500) == false)
-assert(N.keyStep(s, true, 501) == true, "a new press fires at once")
+-- Press, hold, repeat: acts on the press, again after 400 ms, then at most every 90 ms,
+-- whatever the frame rate; a jump (no repeat) acts once.
+local function pages(frameMs, heldMs, repeats)
+	local s, n = {}, 0
+	local t = 0
+	-- Frames at 0, frameMs, 2 * frameMs ... with the key down until heldMs.
+	while t <= heldMs + frameMs do
+		if N.keyStep(s, t < heldMs, t, repeats) then
+			n = n + 1
+		end
+		t = t + frameMs
+	end
+	return n
+end
+-- 60 fps as 16 ms frames, held 500 ms: acts at 0; the first frame at or after 400 is 400 (25 x 16),
+-- next due at 490, first frame after is 496 (31 x 16), next due 586: a frame at 500 finds the key up. 3 pages.
+assert(pages(16, 500, true) == 3)
+-- Held 300 ms (under the delay): one page, not one per frame.
+assert(pages(16, 300, true) == 1)
+-- Held 1000 ms: 0, 400, 496, then every first frame at or after +90: 592 (37 x 16), 688, 784, 880, 976 = 8 pages.
+assert(pages(16, 1000, true) == 8)
+-- 2 fps (500 ms frames), held 700 ms: acts at 0, and at 500 (past the 400 delay); at 1000 the key is up. 2 pages.
+assert(pages(500, 700, true) == 2)
+-- 2 fps, held 1200 ms: 0, 500, 1000 (each frame is past its due time): 3 pages, one per frame, never several in one.
+assert(pages(500, 1200, true) == 3)
+-- A key released between frames at 2 fps is never seen: 0 pages.
+local missed = {}
+assert(N.keyStep(missed, false, 0, true) == false and N.keyStep(missed, false, 500, true) == false)
+-- A jump does not repeat: one action however long it is held, at either rate.
+assert(pages(16, 500, false) == 1 and pages(16, 2000, false) == 1 and pages(500, 1200, false) == 1)
+-- A new press after a release acts at once.
+local again = {}
+assert(N.keyStep(again, true, 0, true) and N.keyStep(again, false, 20, true) == false)
+assert(N.keyStep(again, true, 40, true) == true)
 
 assert(N.keyAction("pageUp", false) == "pageUp" and N.keyAction("pageDown", false) == "pageDown")
 assert(N.keyAction("pageUp", true) == "top" and N.keyAction("pageDown", true) == "bottom")
