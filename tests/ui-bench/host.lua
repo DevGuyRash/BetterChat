@@ -256,6 +256,11 @@ end
 CHAT.chatText.getHeight = function()
 	return 200
 end
+-- The composer keeps a lone text panel above the row (reads its top, sets its height).
+CHAT.chatText.getY = function()
+	return 30
+end
+CHAT.chatText.setHeight = noop
 -- What the chat's scroll code reads from a text panel: the game's own margins
 -- (ISRichTextPanel:new), geometry and scroll state, the reader at the newest line.
 CHAT.chatText.marginLeft, CHAT.chatText.marginRight = 20, 10

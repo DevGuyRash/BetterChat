@@ -44,13 +44,17 @@ local function lineHeight(tab)
 	return getTextManager():getFontFromEnum(font):getLineHeight()
 end
 
--- Whether a chat text box (the message box or the recipient box) has focus.
+-- Whether a chat text box (the message box, the recipient box or the stream box,
+-- which holds the keyboard through a hidden entry) has focus.
 local function entryFocused(chat)
 	if chat.textEntry and chat.textEntry:isFocused() then
 		return true
 	end
 	for _, child in pairs(chat.children) do
 		if child.Type == "BCRecipientField" and child.entry and child.entry:isFocused() then
+			return true
+		end
+		if child.Type == "BCStreamChip" and child.sink and child.sink:isFocused() then
 			return true
 		end
 	end
