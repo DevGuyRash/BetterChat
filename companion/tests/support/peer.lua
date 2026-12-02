@@ -27,8 +27,16 @@ local function path(name)
 end
 getFileReader = function(name)
     local f = io.open(path(name), "rb")
-    if f then return {read = function() local c = f:read(1); return c and c:byte() or -1 end,
-        close = function() assert(f:close()) end} end
+    if not f then return nil end
+    local mark
+    return {
+        mark = function() mark = assert(f:seek()) end,
+        reset = function() assert(f:seek("set", mark)) end,
+        skip = function(_, n) return #(f:read(n) or "") end,
+        read = function() local c = f:read(1); return c and c:byte() or -1 end,
+        readLine = function() return f:read("*l") end,
+        close = function() assert(f:close()) end,
+    }
 end
 getFileWriter = function(name, create, append)
     assert(create and not append)
