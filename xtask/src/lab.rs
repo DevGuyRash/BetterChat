@@ -50,21 +50,22 @@ fn pointer(display: &str, action: &str, from: (u32, u32), to: (u32, u32)) -> Res
     };
     let go = |x: u32, y: u32| ["mousemove".to_string(), x.to_string(), y.to_string()];
     xdotool(&go(from.0, from.1))?;
-    // Let a frame draw so the game sees the pointer before the button.
-    thread::sleep(Duration::from_millis(300));
+    // The lab renders in software at a few frames a second: let several frames draw so the game sees
+    // the pointer before the button, and holds of a button or key last longer than a frame.
+    thread::sleep(Duration::from_millis(1500));
     match action {
         "click" => {
             xdotool(&["mousedown".into(), "1".into()])?;
-            thread::sleep(Duration::from_millis(150));
+            thread::sleep(Duration::from_millis(1000));
             xdotool(&["mouseup".into(), "1".into()])
         }
         "drag" => {
             xdotool(&["mousedown".into(), "1".into()])?;
-            thread::sleep(Duration::from_millis(200));
+            thread::sleep(Duration::from_millis(1000));
             xdotool(&go(to.0, (from.1 + to.1) / 2))?;
-            thread::sleep(Duration::from_millis(200));
+            thread::sleep(Duration::from_millis(1000));
             xdotool(&go(to.0, to.1))?;
-            thread::sleep(Duration::from_millis(300));
+            thread::sleep(Duration::from_millis(1500));
             xdotool(&["mouseup".into(), "1".into()])
         }
         _ => Err("unknown pointer action".into()),
@@ -115,13 +116,13 @@ fn press(display: &str, key: &str, ctrl: bool) -> Result<()> {
             Err(format!("xdotool {} failed: {status}", args.join(" ")).into())
         }
     };
-    // The game reads key state once a frame, so the key is held across several.
+    // The game reads key state once a frame (a few a second in this lab), so the key is held across several.
     xdotool(&["mousemove", "400", "300"])?;
     if ctrl {
         xdotool(&["keydown", "Control_L"])?;
     }
     xdotool(&["keydown", key])?;
-    thread::sleep(Duration::from_millis(300));
+    thread::sleep(Duration::from_millis(700));
     xdotool(&["keyup", key])?;
     if ctrl {
         xdotool(&["keyup", "Control_L"])?;

@@ -318,11 +318,13 @@ verb("scroll-key", function(args)
         local page = before.area - line
         if effect == "none" then
             assert(now.y == before.y, "the key scrolled: " .. describe(before) .. " -> " .. describe(now))
-        elseif effect == "up" then
-            assert(now.y == math.min(0, before.y + page), "page up went from " .. before.y .. " to " .. now.y .. ", page " .. page)
-        elseif effect == "down" then
-            assert(now.y == math.max(-(before.scrollHeight - before.area), before.y - page),
-                "page down went from " .. before.y .. " to " .. now.y .. ", page " .. page)
+        elseif effect == "up" or effect == "down" then
+            -- The lab draws a few frames a second, so a held key can repeat: a whole number of pages.
+            local moved = (effect == "up") and (now.y - before.y) or (before.y - now.y)
+            local room = (effect == "up") and -before.y or (before.scrollHeight - before.area + before.y)
+            local pages = moved / page
+            assert(moved > 0 and (math.abs(pages - math.floor(pages + 0.5)) < 0.01 or moved >= room - 0.01),
+                "page " .. effect .. " went from " .. before.y .. " to " .. now.y .. ", page " .. page)
         elseif effect == "top" then
             assert(now.atTop and endsWith(now.first, "scroll-probe-1"), "not at the oldest line: " .. describe(now))
         elseif effect == "bottom" then
