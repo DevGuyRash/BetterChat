@@ -73,3 +73,18 @@ C.resolveUnquoted(full, "Bob Smith hello", online)
 assert(full.recipient == "Bob Smith" and full.message == "hello")
 local explicit = C.parse('/w "Bob" Smith hello', whisper, "say")
 assert(explicit.recipient == "Bob" and explicit.message == "Smith hello")
+
+-- Interleaved ranks, case ties and overlapping observations across uneven halves.
+local mixed = { nearby = { cat = 4, CAT = 4, ace = 1, fox = 8 }, scoreboard = { bee = 7, dog = 4, ace = 12, elk = 6 } }
+for _, case in ipairs({
+	{ "recent", { fox = 1, bee = 2 }, "bee,fox,ace,elk,CAT,cat,dog" },
+	{ "recent", nil, "ace,fox,bee,elk,CAT,cat,dog" },
+	{ "name", nil, "ace,bee,CAT,cat,dog,elk,fox" },
+}) do
+	local ranked = R.search(mixed, "", case[1], case[2])
+	local ordered = {}
+	for i, row in ipairs(ranked) do
+		ordered[i] = row.name
+	end
+	assert(table.concat(ordered, ",") == case[3])
+end

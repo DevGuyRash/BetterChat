@@ -1,6 +1,35 @@
 BetterChatRoster = {}
 local R = BetterChatRoster
 
+-- The game's first-pivot quicksort takes quadratic time on an ordered roster.
+local function mergeSort(rows, left, right, before, scratch)
+	if left >= right then
+		return
+	end
+	local mid = math.floor((left + right) / 2)
+	mergeSort(rows, left, mid, before, scratch)
+	mergeSort(rows, mid + 1, right, before, scratch)
+	if not before(rows[mid + 1], rows[mid]) then
+		return
+	end
+	for i = left, mid do
+		scratch[i] = rows[i]
+	end
+	local a, b = left, mid + 1
+	for i = left, right do
+		if a > mid then
+			break
+		end
+		if b <= right and before(rows[b], scratch[a]) then
+			rows[i] = rows[b]
+			b = b + 1
+		else
+			rows[i] = scratch[a]
+			a = a + 1
+		end
+	end
+end
+
 -- Timestamp maps retain evidence independently. Each snapshot replaces one source.
 function R.search(sources, fragment, order, partners)
 	local result, seen = {}, {}
@@ -20,7 +49,7 @@ function R.search(sources, fragment, order, partners)
 			end
 		end
 	end
-	table.sort(result, function(a, b)
+	mergeSort(result, 1, #result, function(a, b)
 		if partners and partners[a.name] ~= partners[b.name] then
 			return (partners[a.name] or 0) > (partners[b.name] or 0)
 		end
@@ -32,7 +61,7 @@ function R.search(sources, fragment, order, partners)
 			return a.name < b.name
 		end
 		return left < right
-	end)
+	end, {})
 	return result
 end
 return R

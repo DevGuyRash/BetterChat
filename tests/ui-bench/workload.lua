@@ -1,0 +1,219 @@
+local large = SIZE == "large"
+local population, authors, retained, terms = large and 256 or 16, large and 128 or 8, 200, large and 32 or 4
+local B = BetterChat
+local function measure(label, n, operation, check)
+	-- Warm each path for at least one batch and 150 ms of main-thread CPU.
+	local start = cpu()
+	repeat
+		for i = 1, n do
+			operation(i)
+		end
+	until cpu() - start >= 150000000
+	check()
+	local t, w, b = cpu(), wall(), bytes()
+	for i = 1, n do
+		operation(i)
+	end
+	local allocated, elapsed, spent = bytes() - b, wall() - w, cpu() - t
+	check()
+	print(
+		string.format(
+			"RESULT %s %s %d %.3f %.3f %.0f",
+			SIZE,
+			label,
+			n,
+			spent / n / 1000,
+			elapsed / n / 1000,
+			allocated / n
+		)
+	)
+end
+local function ok() end
+measure("empty", 1024, ok, ok)
+assert(require("BetterChat/Bridge/Text").runtime() == "utf16")
+local players, board = getOnlinePlayers(), {}
+local function playerName(i)
+	return string.format("Player %03d", i)
+end
+local function username(self)
+	return self.name
+end
+for i = 1, population do
+	players[i] = { name = playerName(i), getUsername = username }
+	board[i] = playerName(i + population / 2)
+end
+board.size = players.size
+board.get = players.get
+Events.OnScoreboardUpdate.fire(board)
+B.refreshRoster()
+for i = 1, retained do
+	B.observe({
+		author = string.format("Author %03d", (i - 1) % authors + 1),
+		message = "hello",
+		at = NOW,
+		rawType = "say",
+	})
+end
+assert(#B.messages() == retained and #B.roster("") == population * 1.5 + authors)
+
+local chip, field = CHAT.children[1], CHAT.children[2]
+local entry = CHAT.textEntry
+assert(chip and field and field.entry and BetterChatUI.attachedTo == CHAT)
+local function draft(stream, recipient, message)
+	assert(B.setComposition({ stream = stream, recipient = recipient, message = message }))
+end
+local function frame()
+	NOW = NOW + 16
+	CHAT:prerender()
+	CHAT:render()
+	if chip.visible then
+		chip:prerender()
+	end
+	if field.visible then
+		field:prerender()
+	end
+end
+draft("say", "", "hello")
+measure("say-frame", 512, frame, function()
+	assert(chip.visible and not field.visible)
+end)
+draft("whisper", "Player 001", string.rep("x", 165))
+measure("whisper-frame", 512, frame, function()
+	assert(field.visible and entry.text:len() == 165)
+end)
+local toast = require("BetterChat/UI/Toast")
+local cards = {}
+for i = 1, 3 do
+	cards[i] = toast.show({ title = "Mention from Player 001", body = string.rep("long message ", 10), stream = "say" })
+end
+-- Hold the cards at a visible age; frame() still advances stream cache time.
+measure("whisper-frame-3-toasts", 512, function()
+	frame()
+	for _, card in ipairs(cards) do
+		card.born = NOW - 100
+		card:prerender()
+	end
+end, function()
+	assert(cards[3].bcAlpha == 1 and #cards[3].lines == 3)
+end)
+toast.clear()
+
+local function typeMessage(i)
+	entry.text = i % 2 == 1 and "hello" or "hello!"
+	entry:onTextChange()
+end
+measure("message-key", 512, typeMessage, function()
+	assert(B.composition().message == "hello!")
+end)
+-- Refresh the time-gated nearby snapshot once before steady-state keystrokes.
+B.refreshRoster()
+local function preview(label, a, b, best)
+	measure(label, 64, function(i)
+		field.entry.text = i % 2 == 1 and a or b
+		field.entry:onTextChange()
+	end, function()
+		assert(field.ghost == best and B.composition().recipient == b, label)
+	end)
+end
+preview("recipient-broad", "P", "Pl", "Player 001")
+preview("recipient-narrow", "Player 00", "Player 001", nil)
+preview("recipient-miss", "Q", "Qu", nil)
+local rows
+measure("roster-all", 32, function()
+	rows = B.roster("", "recent")
+end, function()
+	assert(#rows == population * 1.5 + authors)
+end)
+local words = {}
+for i = 1, terms do
+	words[i] = "watchword" .. i
+end
+B.setMentionWords(words)
+local body = string.rep("meeting at the west gate ", large and 16 or 4)
+local text = body
+local msg = {
+	getText = function()
+		return text
+	end,
+	getAuthor = function()
+		return "Author 001"
+	end,
+	getChat = function()
+		return nil
+	end,
+	isLocal = function()
+		return false
+	end,
+	isServerAuthor = function()
+		return false
+	end,
+	isServerAlert = function()
+		return false
+	end,
+	isFromDiscord = function()
+		return false
+	end,
+}
+local tab = CHAT.chatText
+for i = 1, (large and 51 or 20) do
+	tab.chatTextLines[i] = "a survivor: " .. body .. " <LINE> "
+end
+local result
+for _, hit in ipairs({ false, true }) do
+	text = hit and body .. words[terms] or body
+	measure(hit and "match-last" or "match-miss", 256, function()
+		result = B.mentionsPlayer(text, "Local_Account", "Alice Brown")
+	end, function()
+		assert(result == hit)
+	end)
+	measure(hit and "message-hit" or "message-miss", 64, function()
+		Events.OnAddMessage.fire(msg, 0)
+	end, function()
+		local messages = B.messages()
+		assert(messages[#messages].mention == hit, "observation mention")
+		assert((tab.chatTextLines[#tab.chatTextLines]:sub(1, 5) == "<RGB:") == hit, "decorated line")
+		if hit then
+			assert(tab.text:sub(-#text) == text, "paginated text")
+		end
+	end)
+end
+assert(require("BetterChat/UI/Theme").rgbTag({ r = 1, g = 0.5, b = 0 }) == "<RGB:1.00,0.50,0.00>")
+
+-- Change source insertion order without changing membership or ranks.
+for i = 1, population do
+	local index = ((i - 1) * 13) % population + 1
+	players[i].name = playerName(index)
+	board[i] = playerName(index + population / 2)
+end
+NOW = NOW + 1000
+Events.OnScoreboardUpdate.fire(board)
+B.refreshRoster()
+preview("recipient-permuted", "P", "Pl", "Player 001")
+
+-- Check the rendered content once outside the timed loops.
+local labels = {}
+local function capture(_, label)
+	labels[label] = true
+end
+CHAT.drawTextRight = capture
+chip.drawText = capture
+field.drawText = capture
+draft("whisper", "Player 001", string.rep("x", 165))
+frame()
+assert(labels["165/200"] and labels["Whisper"] and labels['"'], "whisper frame draw calls")
+
+-- A preview only exposes one name. Check the full list that Tab and the
+-- picker consume as well, after re-inserting the overlapping sources.
+local candidates = B.candidates("Pl")
+local ranked = B.roster("", "recent")
+local playerCount = population + population / 2
+assert(#candidates == playerCount and #ranked == playerCount + authors)
+for i = 1, playerCount do
+	local name = playerName(i)
+	assert(candidates[i] == name and ranked[i].name == name, "player rank " .. i)
+	assert((ranked[i].sources.nearby ~= nil) == (i <= population), name)
+	assert((ranked[i].sources.scoreboard ~= nil) == (i > population / 2), name)
+end
+for i = 1, authors do
+	assert(ranked[playerCount + i].name == string.format("Author %03d", i), "author rank " .. i)
+end
