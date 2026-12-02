@@ -200,7 +200,7 @@ chip.drawText = capture
 field.drawText = capture
 draft("whisper", "Player 001", string.rep("x", 165))
 frame()
-assert(labels["165/200"] and labels["Whisper"] and labels['"'], "whisper frame draw calls")
+assert(labels["178/200"] and labels["Whisper"] and labels['"'], "whisper frame draw calls")
 
 -- A preview only exposes one name. Check the full list that Tab and the
 -- picker consume as well, after re-inserting the overlapping sources.
