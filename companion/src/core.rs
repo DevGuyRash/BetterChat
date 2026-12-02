@@ -12,7 +12,7 @@ use std::{
     path::Path,
     sync::{
         Arc, Mutex, MutexGuard,
-        atomic::{AtomicU64, Ordering},
+        atomic::{AtomicBool, AtomicU64, Ordering},
         mpsc,
     },
     thread,
@@ -320,6 +320,11 @@ impl Core {
         }
     }
     pub fn resume(&self) -> Result<()> {
+        self.resume_unless(&AtomicBool::new(false))
+    }
+    /// Resume unless `cancelled` is set by the time the relay lock is held, so
+    /// a Cancel decided before the resume commits always wins.
+    pub fn resume_unless(&self, cancelled: &AtomicBool) -> Result<()> {
         // An exited worker never drains the Pause counter; report that rather than a pending Pause.
         if self.thread.as_ref().is_none_or(|t| t.is_finished()) {
             return Err("worker_failed");
@@ -328,6 +333,9 @@ impl Core {
             return Err("pause_pending");
         }
         self.shared.update(|r| {
+            if cancelled.load(Ordering::Acquire) {
+                return Err("resume_cancelled");
+            }
             if self.shared.pause_requests.load(Ordering::Acquire) != 0 {
                 return Err("pause_pending");
             }

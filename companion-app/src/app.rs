@@ -271,11 +271,13 @@ fn worker(
                 Done::Forgot(service, outcome)
             }
             Job::Resume(cancel) => {
-                if cancel.load(Ordering::Acquire) {
-                    Done::Resumed(Err("resume_cancelled"))
-                } else {
-                    Done::Resumed(core.resume())
+                let result = core.resume_unless(&cancel);
+                if result.is_ok() && cancel.load(Ordering::Acquire) {
+                    // Cancelled after the resume committed: stop again here,
+                    // before this worker takes its next job.
+                    let _ = core.pause();
                 }
+                Done::Resumed(result)
             }
             Job::Pair(service) => Done::Paired(service, core.begin_pairing(service)),
             Job::Test { session, id, label } => {
@@ -697,7 +699,9 @@ impl CompanionApp {
             Ok(core) => {
                 self.attach_core(Arc::new(core), ctx);
                 self.startup_error = None;
-                self.say("Set up. The relay starts paused.", true);
+                if self.jobs.is_some() {
+                    self.say("Set up. The relay starts paused.", true);
+                }
             }
             Err(e) => self.startup_error = Some(e),
         }
@@ -868,7 +872,7 @@ impl CompanionApp {
         {
             style::faint(
                 ui,
-                "This build keeps relaying from the game switched off until it has been verified in a real game. Service setup and pairing work now; approving a route and sending a test message need the game connected, so they wait for that too.",
+                "This build keeps relaying from the game switched off until it has been verified in a real game. Service setup and pairing work now; approving a route needs the game connected, and a test message needs an approved route, so both wait for that too.",
             );
         }
         ui.add_space(4.0);
