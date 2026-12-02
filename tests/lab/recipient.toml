@@ -1,0 +1,12 @@
+name = "An ordinary player resolves a whisper before dispatch"
+
+[[step]]
+send = '''client2 lua local c=ISChat.instance; c:focus(); assert(BetterChat.setInputMode("classic")); BetterChat.snapshot("author", {["labplayer1 meet"]=1}); local e=c.textEntry; e:setText("/w labplayer1 meet outside"); e:onTextChange(); e:onCommandEntered(); assert(BetterChat.lastResult=="ambiguous-recipient"); assert(e:getInternalText()=="/w labplayer1 meet outside"); assert(#BetterChat.history("whisper")==0); local d=BetterChat.composition(); assert(d.recipientSplits[1]=="labplayer1" and d.recipientSplits[2]=="labplayer1 meet"); assert(BetterChat.chooseRecipient(d.message,"labplayer1")); assert(e:getInternalText()=='/w "labplayer1" meet outside'); e:onCommandEntered(); return BetterChat.lastResult'''
+expect = "handed-to-game"
+
+[[step]]
+wait_s = 3
+
+[[step]]
+send = '''client1 lua for _,r in ipairs(BetterChat.messages()) do if r.author=="labplayer2" and r.message=="meet outside" then return "received chosen split" end end; return "missing"'''
+expect = "received chosen split"

@@ -27,6 +27,11 @@ assert(#recent == 128 and recent[1].name == "author201")
 assert(B.cycle("Fresh") == nil)
 B.snapshot("scoreboard", { FreshlyJoined = 205 })
 assert(B.cycle("Fresh") == "FreshlyJoined")
+B.snapshot("nearby", { Bobby = 300 })
+assert(B.cycle("Bob", 0) == "Bobby")
+B.snapshot("scoreboard", { Bob = 1 })
+local late, exact = B.cycle("Bob", 1)
+assert(late == "Bob" and exact)
 for _, pair in ipairs({
 	{ "say", "say" },
 	{ "shout", "shout" },
@@ -68,11 +73,33 @@ local whisper = { { name = "whisper", command = "/w " } }
 local partial = C.parse("/w Bob Sm", whisper, "say")
 C.resolveUnquoted(partial, "Bob Sm", online)
 assert(partial.editing and partial.recipient == "Bob Sm" and partial.message == "")
-local full = C.parse("/w Bob Smith hello", whisper, "say")
-C.resolveUnquoted(full, "Bob Smith hello", online)
-assert(full.recipient == "Bob Smith" and full.message == "hello")
-local explicit = C.parse('/w "Bob" Smith hello', whisper, "say")
-assert(explicit.recipient == "Bob" and explicit.message == "Smith hello")
+local function resolve(raw, accounts)
+	local parsed = C.parse("/w " .. raw, whisper, "say")
+	C.resolveUnquoted(parsed, raw, R.search({ nearby = accounts }, parsed.recipient))
+	return parsed
+end
+local full = resolve("Bob meet outside", { Bob = 1, ["Bob meet"] = 9 })
+assert(full.recipient == "" and full.message == "Bob meet outside")
+assert(table.concat(full.recipientSplits, "|") == "Bob|Bob meet")
+local wire, reason = C.payload(full, policy)
+assert(not wire and reason == "ambiguous-recipient")
+assert(C.render(full, whisper) == "/w Bob meet outside")
+local unlisted = resolve("A[ b  c  hi", { ["a[ B"] = 2, ["A[ b  c"] = 3, ["a[ b  C"] = 4 })
+assert(table.concat(unlisted.recipientSplits, "|") == "A[|A[ b|A[ b  c")
+local dottedI = require("BetterChat/Bridge/Text").toGame(string.char(196, 176))
+local spacedName = dottedI .. " meet"
+local unicode = resolve(spacedName .. " here", { [spacedName] = 9 })
+assert(unicode.recipientSplits[1] == dottedI and unicode.recipientSplits[2] == spacedName)
+local boundary = resolve("Bob meeting outside", { ["Bob meet"] = 1 })
+assert(not boundary.recipientSplits and boundary.recipient == "Bob" and boundary.message == "meeting outside")
+local empty = resolve("Bob meet", { ["Bob meet"] = 3 })
+assert(table.concat(empty.recipientSplits, "|") == "Bob|Bob meet")
+local explicit = C.parse('/w "Bob" meet outside', whisper, "say")
+assert(C.payload(explicit, policy) == "Bob meet outside")
+local spaced = C.parse('/w "Bob meet"  outside', whisper, "say")
+assert(C.payload(spaced, policy) == '"Bob meet"  outside')
+local cases = R.search({ nearby = { BOB = 1, Bob = 2, Bobby = 3 } }, "BOB", "recent", { Bobby = 2, Bob = 1 })
+assert(cases[1].name == "BOB" and cases[2].name == "Bob" and cases[3].name == "Bobby")
 
 -- Interleaved ranks, case ties and overlapping observations across uneven halves.
 local mixed = { nearby = { cat = 4, CAT = 4, ace = 1, fox = 8 }, scoreboard = { bee = 7, dog = 4, ace = 12, elk = 6 } }

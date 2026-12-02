@@ -47,21 +47,49 @@ function C.parse(line, streams, fallback)
 	return { stream = stream, recipient = name, message = rest, editing = editing }
 end
 
-function C.resolveUnquoted(parsed, raw, rows)
+function C.resolveUnquoted(parsed, raw, rows, previousSplits)
 	local folded = raw:lower()
-	local longest
-	for _, row in ipairs(rows) do
-		local name = row.name
-		if row.folded:sub(1, #folded) == folded then
-			parsed.recipient, parsed.message, parsed.editing = raw, "", true
-			return
+	local partial, splits, wholeFirst
+	local first = #parsed.recipient:lower()
+	local longest = 0
+	local function consider(candidate)
+		local n = #candidate
+		if n == first and candidate == folded:sub(1, first) then
+			wholeFirst = true
 		end
-		if folded:sub(1, #row.folded + 1) == row.folded .. " " and (not longest or #name > #longest) then
-			longest = raw:sub(1, #name)
+		if #folded < n and candidate:sub(1, #folded) == folded then
+			partial = true
+		elseif n > first and folded:sub(1, n) == candidate and (n == #folded or folded:sub(n + 1, n + 1) == " ") then
+			splits = splits or {}
+			splits[n] = true
+			longest = math.max(longest, n)
 		end
 	end
-	if longest then
-		parsed.recipient, parsed.message = longest, raw:sub(#longest + 2)
+	for _, row in ipairs(rows) do
+		consider(row.folded)
+	end
+	if previousSplits then
+		for _, name in ipairs(previousSplits) do
+			consider(name:lower())
+		end
+	end
+	if splits then
+		local names = { parsed.recipient }
+		-- Case folding can change length. Pair the delimiters to keep the original spelling.
+		local rawSpace, foldedSpace = #parsed.recipient + 1, first + 1
+		while foldedSpace <= longest do
+			rawSpace = raw:find(" ", rawSpace + 1, true) or #raw + 1
+			foldedSpace = folded:find(" ", foldedSpace + 1, true) or #folded + 1
+			if splits[foldedSpace - 1] then
+				names[#names + 1] = raw:sub(1, rawSpace - 1)
+			end
+		end
+		parsed.recipient, parsed.message, parsed.recipientSplits = "", raw, names
+	elseif partial then
+		parsed.editing = true
+		if not (wholeFirst and raw == parsed.recipient .. " ") then
+			parsed.recipient, parsed.message = raw, ""
+		end
 	end
 end
 
@@ -70,6 +98,9 @@ function C.render(d, streams)
 		if s.name == d.stream then
 			local prefix = s.shortCommand or s.command
 			if d.stream == "whisper" then
+				if d.recipientSplits then
+					return prefix .. d.message
+				end
 				if d.recipient == "" and d.message == "" then
 					return prefix
 				end
@@ -82,6 +113,9 @@ function C.render(d, streams)
 end
 
 function C.payload(d, policy)
+	if d.recipientSplits then
+		return nil, "ambiguous-recipient"
+	end
 	if policy.reason then
 		return nil, policy.reason
 	end
