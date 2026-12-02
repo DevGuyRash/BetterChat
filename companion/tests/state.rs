@@ -1050,9 +1050,18 @@ fn colliding_ids_cannot_redirect_approved_routes() {
         state.grants(&pair()).unwrap().as_slice(),
         std::slice::from_ref(&original)
     );
+    let pending = accepted(
+        state
+            .accept_action(&reply("before-edit", NOW), NOW)
+            .unwrap(),
+    );
     let mut changed = original;
     changed.mode = ExportMode::Notice;
     changed.speak = false;
     state.approve_grant(&changed, NOW).unwrap();
     assert_eq!(state.grants(&pair()).unwrap(), [changed]);
+    assert_eq!(
+        state.status(&pending.id).unwrap(),
+        Some(CommandStatus::Cancelled)
+    );
 }

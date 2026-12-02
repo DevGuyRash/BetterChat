@@ -33,8 +33,9 @@ fn first_run_lock_restart_and_missing_ledger() {
     let grant = r#"{"id":"w","session":{"server":"server","account":"id"},"service":"telegram","installation":"7","conversation":"8","controller":"9","stream":"whisper","target":"Test User","mode":"notice","speak":true}"#;
     let mut input = instance.stdin.take().unwrap();
     let control = exchange.join("control-0.log");
-    let hello = |generation, challenge: &str| {
-        let record = ["hello", "server", "id", challenge, "", ""]
+    let hello = |generation, challenge: &str, attachment: &str| {
+        let revision = if attachment.is_empty() { "0" } else { "1" };
+        let record = ["hello", "server", "id", challenge, attachment, revision]
             .map(str::to_owned)
             .to_vec();
         std::fs::write(
@@ -49,31 +50,45 @@ fn first_run_lock_restart_and_missing_ledger() {
         )
         .unwrap();
     };
-    let mut wait_status = |input: &mut std::process::ChildStdin, expected: &str| {
+    let mut wait_status = |input: &mut std::process::ChildStdin, expected: &[&str]| {
         let end = Instant::now() + Duration::from_secs(10);
         loop {
             writeln!(input, "status").unwrap();
             line.clear();
             output.read_line(&mut line).unwrap();
-            if line.contains(expected) {
+            if expected.iter().all(|field| line.contains(*field)) {
                 break;
             }
             assert!(Instant::now() < end, "{line}");
             std::thread::sleep(Duration::from_millis(20));
         }
     };
-    hello(1, "");
-    wait_status(&mut input, "account: \"id\"");
+    hello(1, "", "");
+    wait_status(&mut input, &["account: \"id\""]);
     writeln!(input, "confirm {grant}\nconfirm-session {grant}").unwrap();
-    wait_status(&mut input, "identity_fresh: false");
+    wait_status(&mut input, &["identity_fresh: false"]);
     let inbound = exchange.join("inbound.log");
     let challenge = decode(&std::fs::read(&inbound).unwrap())
         .unwrap()
         .attachment;
-    hello(2, &challenge);
-    wait_status(&mut input, "identity_fresh: true");
+    hello(2, &challenge, "");
+    wait_status(
+        &mut input,
+        &["stop_acknowledged: true", "stop_pending: false"],
+    );
+    hello(3, &challenge, "unexpected-attachment");
+    wait_status(
+        &mut input,
+        &["stop_acknowledged: false", "stop_pending: true"],
+    );
+    hello(4, &challenge, "");
+    wait_status(
+        &mut input,
+        &["stop_acknowledged: true", "stop_pending: false"],
+    );
+    wait_status(&mut input, &["identity_fresh: true"]);
     writeln!(input, "confirm {grant}").unwrap();
-    wait_status(&mut input, "grants_generation: 1");
+    wait_status(&mut input, &["grants_generation: 1"]);
     let ledger_dir = std::fs::read_dir(data.join("betterchat"))
         .unwrap()
         .next()
@@ -84,7 +99,7 @@ fn first_run_lock_restart_and_missing_ledger() {
     // A reader in DELETE journal mode lets the delete execute but blocks its commit.
     db.execute_batch("BEGIN; SELECT id FROM grants").unwrap();
     writeln!(input, "revoke missing\nrevoke w").unwrap();
-    wait_status(&mut input, "grants_generation: 1");
+    wait_status(&mut input, &["grants_generation: 1"]);
     db.execute_batch("ROLLBACK").unwrap();
     writeln!(input, "quit").unwrap();
     drop(input);

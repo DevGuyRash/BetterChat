@@ -182,9 +182,7 @@ impl Relay {
         retired.and(published)
     }
     pub fn pause(&mut self) -> Result<()> {
-        if self.status.paused
-            && matches!(self.status.phase, "stop_requested" | "game_sending_stopped")
-        {
+        if self.status.paused && (self.status.stop_pending || self.status.stop_acknowledged) {
             return self.db.pause(now()).map_err(|_| "ledger");
         }
         self.status.paused = true;
@@ -452,6 +450,11 @@ impl Relay {
         if h.challenge == self.challenge {
             self.status.identity_fresh = true;
             self.identity_fresh_until = Some(Instant::now() + Duration::from_secs(5));
+            if self.status.stop_acknowledged && !h.attachment.is_empty() {
+                self.status.stop_acknowledged = false;
+                self.status.stop_pending = true;
+                self.status.phase = "stop_requested";
+            }
             if self.status.paused || self.status.stop_pending {
                 if h.attachment.is_empty() {
                     self.status.stop_acknowledged = true;

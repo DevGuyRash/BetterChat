@@ -32,7 +32,7 @@ Label `status.identity` “reported by the game” and ask the player to check t
 
 Read `core.saved_grants(&session)` for a sorted list of `state::SavedGrant { grant, lifetime }`. The lifetime is `state::GrantLifetime::Remembered` or `Session`, including for existing entries and arbitrary CLI IDs. The older `grants` method still returns plain grant records. Key a window cache on the core instance, `status.identity` and `status.grants_generation`. Compare the counter for inequality. It advances when approvals change, a revoke commits, session approvals expire, or a failed grant-list read recovers. A grant-list error means the list is unavailable.
 
-An existing ID names one server, account, service, installation, controller, audience, conversation, stream, exact target (including unrestricted whisper), and lifetime. The caller may update export mode and speaking permission under that ID. Reconfirming identical rights preserves the attachment. Reusing the ID for another route or lifetime returns `grant_id_conflict`. Different IDs covering overlapping destinations return `grant_overlap`, including a session-only route followed by Remember. Revoke the existing route explicitly before replacing it. `grant_capacity` means the installation-wide or per-session limit was reached. A rejected change preserves existing permissions.
+An existing ID names one server, account, service, installation, controller, audience, conversation, stream, exact target (including unrestricted whisper), and lifetime. The caller may update export mode and speaking permission under that ID. Reconfirming identical rights preserves the attachment. Reusing the ID for another route or lifetime returns `grant_id_conflict`. Different IDs covering overlapping destinations return `grant_overlap`, including a session-only route followed by Remember. Revoke the existing route explicitly before replacing it. `grant_capacity` means the installation-wide or per-session limit was reached. A rejected change preserves existing permissions. Direct ledger callers receive `StateError::GrantIdConflict` for an occupied ID, `StateError::OverlappingGrant` for overlapping routes, `StateError::Capacity` for a full ledger and `StateError::GrantAbsent` for revocation of an absent ID.
 
 | Operation result | Window action |
 |---|---|
@@ -55,7 +55,7 @@ Grant changes retire pending commands and clear reply mappings in the same trans
 | `pause_error` is present | Applying Pause encountered the named error. Report it and allow another Pause. A completed Pause attempt replaces the error and a successful resume clears it. |
 | `paused` | The local relay is paused. Use this flag to choose the Resume control. |
 | `stop_pending` | The current game-side stop awaits acknowledgement, including when `identity` is absent. |
-| `stop_acknowledged` | The game echoed the current challenge with no attachment. When `paused` is false, remaining approved routes may reattach. |
+| `stop_acknowledged` | The game echoed the current challenge with no attachment. A newer echo reporting an attachment reopens the stop request. When `paused` is false, remaining approved routes may reattach. |
 | Both stop flags are false | There is no outstanding stop request or current game acknowledgement. At startup the local relay is paused in this state. |
 
 ## CLI
