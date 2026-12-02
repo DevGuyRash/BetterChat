@@ -427,8 +427,6 @@ verb("roster", function()
 end)
 
 verb("reset", function(args)
-    -- Debug prints in the stream box (see StreamChip) while a lab diagnosis is open.
-    widget("BCStreamChip").debug = true
     layout(tonumber(args[2]) or 1)
     local c = ISChat.instance
     c:focus()
