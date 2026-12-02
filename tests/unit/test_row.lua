@@ -21,6 +21,8 @@ local streams = {
 	{ name = "whisper", command = "/whisper ", shortCommand = "/w ", tabID = 1 },
 }
 table.insert(streams, { name = "admin", command = "/admin ", shortCommand = "/a ", tabID = 2 })
+table.insert(streams, { name = "general", command = "/all ", tabID = 1 })
+table.insert(streams, { name = "faction", command = "/faction ", shortCommand = "/f ", tabID = 1 })
 local function exercise(existing)
 	Events = {}
 	for _, k in ipairs({
@@ -106,6 +108,9 @@ local function exercise(existing)
 	proceedPM = function(text)
 		wire = text
 		calls = calls + 1
+		if text == "Bob still private" then
+			return "Bob"
+		end
 		return rejectPM and "" or "A[ Smith"
 	end
 	processSayMessage = function(body)
@@ -116,6 +121,13 @@ local function exercise(existing)
 	end
 	processShoutMessage = function()
 		error("unavailable")
+	end
+	local faction
+	proceedFactionMessage = function(body)
+		faction = body
+	end
+	processGeneralMessage = function()
+		error("unexpected public send")
 	end
 	local vanillaRows = 0
 	local function addVanillaLine()
@@ -133,8 +145,23 @@ local function exercise(existing)
 			error("vanilla Tab")
 		end,
 	}
+	-- Build 42 ISChat:onPressUp/Down read the current tab's newest-first log.
+	local function historyStep(delta)
+		return function(e)
+			local tab = ISChat.instance.chatText
+			tab.logIndex = math.min(#tab.log, math.max(0, tab.logIndex + delta))
+			if tab.log[tab.logIndex] or delta < 0 then
+				e:setText(tab.log[tab.logIndex] or "")
+			end
+		end
+	end
 	local text = ""
 	local entry = {
+		onPressUp = historyStep(1),
+		onPressDown = historyStep(-1),
+		getText = function()
+			return text
+		end,
 		getInternalText = function()
 			return text
 		end,
@@ -170,7 +197,7 @@ local function exercise(existing)
 		ISChat.instance = {
 			textEntry = entry,
 			currentTabID = 1,
-			chatText = { tabID = 0, lastChatCommand = "/s " },
+			chatText = { tabID = 0, logIndex = 0, log = {}, lastChatCommand = "/s " },
 			timerMessageSlowMode = 0,
 			focus = function(self)
 				activeEntry = entry
@@ -182,7 +209,10 @@ local function exercise(existing)
 				ISChat.focused = false
 				activeEntry = nil
 			end,
-			logChatCommand = function() end,
+			logChatCommand = function(self, command)
+				table.insert(self.chatText.log, 1, command)
+				self.chatText.logIndex = 0
+			end,
 		}
 		Events.SwitchChatStream.Add(ISChat.onSwitchStream)
 		Events.OnAddMessage.Add(ISChat.addLineInChat)
@@ -270,7 +300,7 @@ local function exercise(existing)
 	assert(B.composition().message == "hello" and not said)
 	assert(B.setInputMode("segmented") and text == "hello")
 	typeText("")
-	typeKeys("/s private")
+	typeKeys("private")
 	assert(B.composition().stream == "whisper" and B.composition().recipient == "A[ Smith")
 	local recipientTabs = 0
 	activeEntry = {
@@ -282,18 +312,124 @@ local function exercise(existing)
 	assert(entry:isFocused())
 	pressTab()
 	assert(recipientTabs == 1)
-	assert(B.composition().stream == "whisper" and text == "/s private")
+	assert(B.composition().stream == "whisper" and text == "private")
 	activeEntry = entry
 	rejectPM = true
 	entry:onCommandEntered()
-	assert(notice == "BetterChat: parser-rejected" and text == "/s private" and not said)
+	assert(notice == "BetterChat: parser-rejected" and text == "private" and not said)
 	local h = B.history("whisper")
 	assert(h[1].at == 100000 and h[2].at == 104000 and h[2].outcome == "parser-rejected")
 	B.setComposition({ stream = "say", recipient = "", message = "" })
+	local focus, hints = nil, 0
+	local unsubscribe = B.subscribe(function(d, field)
+		if field then
+			assert(d.stream == "whisper")
+			focus, hints = field, hints + 1
+		end
+	end)
 	typeKeys("/w ")
+	assert(focus == "recipient")
+	typeKeys("/whisper ")
+	assert(hints == 2)
 	assert(text == "" and B.composition().stream == "whisper")
 	typeText("/w Bob pasted")
-	assert(B.composition().message == "/w Bob pasted" and B.composition().recipient == "")
+	assert(text == "pasted" and B.composition().message == "pasted" and B.composition().recipient == "Bob")
+	now = 108000
+	rejectPM = false
+	typeText('/w "A[ Smith" private')
+	entry:onCommandEntered()
+	assert(wire == '"A[ Smith" private' and calls == 3)
+	c:focus()
+	B.setComposition({ stream = "say", recipient = "", message = "" })
+	entry:onPressUp()
+	assert(B.composition().stream == "whisper" and B.composition().recipient == "A[ Smith" and text == "private")
+	now = 112000
+	entry:onCommandEntered()
+	assert(wire == '"A[ Smith" private' and calls == 4 and not said)
+	c:focus()
+	B.setComposition({ stream = "general", recipient = "", message = "" })
+	typeKeys("/f meet at base")
+	assert(B.composition().stream == "faction" and text == "meet at base")
+	now = 116000
+	entry:onCommandEntered()
+	assert(faction == "meet at base")
+	c:focus()
+	-- The stock cursor steps back from the newest faction message to the older whisper.
+	entry:onPressUp()
+	entry:onPressUp()
+	assert(text == "private" and B.composition().recipient == "A[ Smith")
+	entry:onPressDown()
+	assert(B.composition().stream == "faction" and B.composition().recipient == "" and text == "meet at base")
+	entry:onPressDown()
+	assert(text == "" and not B.canSend())
+	-- Leave the newest public entry and resume the private destination, even with an empty body.
+	c:logChatCommand("/all hi")
+	B.setComposition({ stream = "whisper", recipient = "Bob", message = "" })
+	entry:onPressUp()
+	assert(text == "hi" and B.composition().stream == "general")
+	entry:onPressDown()
+	assert(text == "" and B.composition().stream == "whisper" and B.composition().recipient == "Bob")
+	typeKeys("still private")
+	entry:onPressUp()
+	entry:onPressUp()
+	entry:onPressDown()
+	entry:onPressDown()
+	entry:onPressDown()
+	assert(text == "still private" and B.composition().message == text and B.composition().recipient == "Bob")
+	now = 120000
+	entry:onCommandEntered()
+	assert(B.lastResult == "handed-to-game" and wire == "Bob still private")
+	c:focus()
+
+	-- The chip and whisperTo update the destination, then whisperTo focuses the chat window.
+	typeText("/kick Bob")
+	B.setComposition({ stream = "general", recipient = "", message = "" })
+	assert(text == "/kick Bob" and not B.canSend())
+	B.setComposition({ stream = "whisper", recipient = "Bob", message = "" })
+	c:focus()
+	assert(text == "/kick Bob" and B.composition().recipient == "Bob")
+	entry:onPressUp()
+	assert(text == "still private")
+	entry:onPressDown()
+	assert(text == "/kick Bob" and not B.canSend() and not B.setInputMode("classic"))
+	now = 124000
+	entry:onCommandEntered()
+	assert(stockCommand == "/kick Bob" and not ISChat.focused and wire == "Bob still private" and not said)
+	c:focus()
+	assert(text == "" and B.composition().stream == "whisper" and B.composition().recipient == "Bob")
+
+	-- Vanilla flattens newlines before matching stream prefixes. Retain and explain this ambiguous paste.
+	B.reasonText = function(code)
+		assert(code == "invalid-command")
+		return "Edit the command"
+	end
+	typeText("/f\nprivate")
+	entry:onCommandEntered()
+	assert(B.lastResult == "invalid-command" and notice == "BetterChat: Edit the command")
+	assert(ISChat.focused and text == "/f\nprivate" and stockCommand == "/kick Bob" and faction == "meet at base")
+	B.reasonText = nil
+	for _, cmd in ipairs({ "/kick Bob", "/help", "/me waves" }) do
+		typeText(cmd)
+		assert(not B.canSend() and not B.setInputMode("classic"))
+		entry:onCommandEntered()
+		assert(stockCommand == cmd and not said)
+		c:focus()
+	end
+	-- An existing vanilla log can contain bare text and local commands.
+	c:logChatCommand("/kick Bob")
+	c:logChatCommand("old say")
+	B.setComposition({ stream = "whisper", recipient = "Other", message = "old say" })
+	entry:onPressUp()
+	assert(B.composition().stream == "say" and text == "old say")
+	entry:onPressUp()
+	assert(text == "/kick Bob" and not B.canSend())
+	entry:onPressDown()
+	assert(text == "old say" and B.composition().stream == "say")
+	typeText("/y unavailable")
+	entry:onCommandEntered()
+	assert(B.lastResult == "stream-unavailable" and text == "unavailable" and B.composition().stream == "yell")
+	assert(not said and hints == 2)
+	unsubscribe()
 	-- Only successful whisper handoffs rank as recent partners, even after nearby players disappear.
 	B.snapshot("nearby", { ["A[ Stone"] = 200000 })
 	B.resetCycle()
@@ -334,7 +470,7 @@ local function exercise(existing)
 	Events.OnDisconnect.fire()
 	typeText("/help /old")
 	entry:onCommandEntered()
-	assert(stockCommand == "/help /example" and #B.history("whisper") == 0 and not B.canSend())
+	assert(stockCommand == "/me waves" and #B.history("whisper") == 0 and not B.canSend())
 	assert(B.setInputMode("segmented"))
 	local focus = c.focus
 	Events.OnGameStart.fire()

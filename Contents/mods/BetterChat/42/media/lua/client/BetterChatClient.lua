@@ -8,6 +8,7 @@ end
 B.installed = true
 local chat, syncing, line, pendingPrefix
 local localCommand
+local historyDrafts = {}
 local mode = "classic"
 local connected = true
 local lastNear, lastBoard = -60000, -60000
@@ -151,7 +152,48 @@ local function render(d)
 	return mode == "segmented" and d.message or C.render(d, streams)
 end
 
-local function read(typing)
+local function parseLine(text, implicit)
+	local parsed = C.parse(text, streams, implicit)
+	if parsed.stream == "whisper" and not parsed.editing then
+		local raw = text:match("^/[^ ]+ (.*)$")
+		if raw and raw:sub(1, 1) ~= '"' then
+			C.resolveUnquoted(parsed, raw, B.roster(parsed.recipient))
+		end
+	end
+	return parsed
+end
+
+local function showSegmented(d, command, focus)
+	localCommand = command ~= nil
+	B.resetCycle()
+	pendingPrefix = nil
+	write(command or d.message)
+	syncing = true
+	B.setComposition(d, focus)
+	syncing = false
+end
+
+local function readSegmented(text, history)
+	local d = B.composition()
+	local command, focus
+	if text:sub(1, 1) == "/" or (history and text ~= "") then
+		local parsed = history and C.parse(text, streams, fallback()) or parseLine(text, fallback())
+		if parsed.stream == "command" or (not history and not text:find(" ", 1, true)) then
+			command = text
+			d.message = ""
+		else
+			d = parsed
+			if not history and d.stream == "whisper" and d.editing then
+				focus = "recipient"
+			end
+		end
+	else
+		d.message = text
+	end
+	showSegmented(d, command, focus)
+end
+
+local function read()
 	if syncing or not chat or not ISChat.focused then
 		return
 	end
@@ -160,14 +202,7 @@ local function read(typing)
 		return
 	end
 	if mode == "segmented" then
-		line = text
-		local d = B.composition()
-		if typing and d.stream ~= "whisper" and d.message == "/w" and text == "/w " then
-			d.stream, d.message = "whisper", ""
-		else
-			d.message = text
-		end
-		B.setComposition(d)
+		readSegmented(text, false)
 		return
 	end
 	local prefix, rest = text:match("^(/[^ ]+ )(.*)$")
@@ -189,15 +224,10 @@ local function read(typing)
 	line = text
 	B.resetCycle()
 	pendingPrefix = nil
-	local parsed = C.parse(text, streams, implicit)
+	local parsed = parseLine(text, implicit)
 	localCommand = parsed.stream == "command"
 	if localCommand then
 		parsed = { stream = B.composition().stream, recipient = "", message = "" }
-	elseif parsed.stream == "whisper" and not parsed.editing then
-		local raw = text:match("^/[^ ]+ (.*)$")
-		if raw and raw:sub(1, 1) ~= '"' then
-			C.resolveUnquoted(parsed, raw, B.roster(parsed.recipient))
-		end
 	end
 	syncing = true
 	B.setComposition(parsed)
@@ -212,7 +242,7 @@ local function read(typing)
 end
 
 B.subscribe(function(d)
-	if not syncing then
+	if not syncing and not (mode == "segmented" and localCommand) then
 		localCommand = false
 		pendingPrefix = nil
 		write(render(d))
@@ -231,6 +261,7 @@ function B.setInputMode(nextMode)
 			return false
 		end
 		mode = nextMode
+		historyDrafts = {}
 		pendingPrefix = nil
 		B.resetCycle()
 		write(render(B.composition()))
@@ -288,21 +319,40 @@ local function switch()
 	end
 end
 
+local function rejectionHalo(reason)
+	local player = getPlayer()
+	if player then
+		player:setHaloNote("BetterChat: " .. ((B.reasonText and B.reasonText(reason)) or reason))
+	end
+end
+
 local function enter()
 	if not chat or not ISChat.focused then
 		return
 	end
 	read()
+	if mode == "segmented" and localCommand and C.parse(line, streams, fallback()).stream ~= "command" then
+		readSegmented(line .. " ", false)
+		return
+	end
 	local d = B.composition()
 	-- Only an explicit local slash command goes through the stock command handler.
-	if mode == "classic" and localCommand then
-		if C.parse(chat.textEntry:getInternalText(), streams, fallback()).stream ~= "command" then
+	if localCommand then
+		local raw = chat.textEntry:getText()
+		if raw ~= line or C.parse(raw:gsub("[\r\n]", " "), streams, fallback()).stream ~= "command" then
+			B.lastResult = "invalid-command"
+			rejectionHalo(B.lastResult)
 			return
 		end
 		ISChat.onCommandEntered(chat.textEntry)
 		if not ISChat.focused then
-			line, localCommand = nil, false
-			B.setComposition({ stream = fallback(), recipient = "", message = "" })
+			localCommand = false
+			if mode == "segmented" then
+				write(B.composition().message)
+			else
+				line = nil
+				B.setComposition({ stream = fallback(), recipient = "", message = "" })
+			end
 		end
 		return
 	end
@@ -311,7 +361,7 @@ local function enter()
 		chat:unfocus()
 		return
 	end
-	local original = mode == "classic" and line or C.render(d, streams)
+	local original = mode == "classic" and line:sub(1, 1) == "/" and line or C.render(d, streams)
 	local ok, reason = B.send()
 	if ok then
 		chat:logChatCommand(original)
@@ -330,8 +380,8 @@ local function enter()
 		end
 	elseif reason == "slow-mode" then
 		chat.showSlowModeFeedback = true
-	elseif getPlayer() then
-		getPlayer():setHaloNote("BetterChat: " .. ((B.reasonText and B.reasonText(reason)) or reason))
+	else
+		rejectionHalo(reason)
 	end
 	B.lastResult = reason
 end
@@ -340,12 +390,39 @@ end
 Events.SwitchChatStream.Remove(ISChat.onSwitchStream)
 ISChat.onSwitchStream = function() end
 
+local function historyKey(previous, down)
+	return function(entry)
+		if mode ~= "segmented" or not ISChat.focused then
+			return previous(entry)
+		end
+		read()
+		local tab = chat.chatText
+		local saved = historyDrafts[tab.tabID]
+		if tab.logIndex == 0 or not saved then
+			saved = { draft = B.composition(), command = localCommand and line or nil }
+		end
+		syncing = true
+		previous(entry)
+		syncing = false
+		local selected = tab.log[tab.logIndex]
+		local text = entry:getInternalText()
+		if selected and text == selected then
+			historyDrafts[tab.tabID] = saved
+			readSegmented(text, true)
+		elseif down and tab.logIndex == 0 and text == "" then
+			historyDrafts[tab.tabID] = nil
+			showSegmented(saved.draft, saved.command)
+		end
+	end
+end
+
 local function install()
 	local window = ISChat.instance
 	if not window or not window.textEntry or chat == window then
 		return
 	end
 	chat = window
+	historyDrafts = {}
 	if window.betterChatInstalled then
 		return
 	end
@@ -360,9 +437,9 @@ local function install()
 			otherKey(self, key)
 		end
 	end
-	entry.onTextChange = function()
-		read(true)
-	end
+	entry.onPressUp = historyKey(entry.onPressUp, false)
+	entry.onPressDown = historyKey(entry.onPressDown, true)
+	entry.onTextChange = read
 	entry.onCommandEntered = enter
 	chat.focus = function(self)
 		syncing = true
@@ -392,6 +469,7 @@ Events.OnDisconnect.Add(function()
 	connected = false
 	Relay.disconnect()
 	chat = nil
+	historyDrafts = {}
 	B.resetSession()
 	line, pendingPrefix, localCommand = nil, nil, false
 	lastNear, lastBoard = -60000, -60000
