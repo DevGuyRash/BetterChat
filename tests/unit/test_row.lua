@@ -40,6 +40,7 @@ local function exercise(existing)
 	package.loaded["BetterChatClient"] = nil
 	package.loaded["Chat/ISChat"] = true
 	local wire, calls, now = nil, 0, 100000
+	local acceptedRecipient = "A[ Smith"
 	local notice, wrongTab, activeEntry, rejectPM, said, stockCommand
 	showWrongChatTabMessage = function(a, b, c)
 		wrongTab = { a, b, c }
@@ -111,7 +112,7 @@ local function exercise(existing)
 		if text == "Bob still private" then
 			return "Bob"
 		end
-		return rejectPM and "" or "A[ Smith"
+		return rejectPM and "" or acceptedRecipient
 	end
 	processSayMessage = function(body)
 		said = body
@@ -155,7 +156,7 @@ local function exercise(existing)
 			end
 		end
 	end
-	local text = ""
+	local text, caret = "", nil
 	local entry = {
 		onPressUp = historyStep(1),
 		onPressDown = historyStep(-1),
@@ -167,7 +168,7 @@ local function exercise(existing)
 		end,
 		setCursorPos = function() end,
 		getCursorPos = function()
-			return #text
+			return caret or #text
 		end,
 		onOtherKey = function(_, key)
 			assert(key ~= Keyboard.KEY_TAB, "vanilla Tab callback")
@@ -293,6 +294,8 @@ local function exercise(existing)
 	assert(text == '/w "A[ Smith" ')
 	typeText("/w ")
 	typeKeys("A[ Smith hello")
+	assert(text == "/w A[ Smith hello" and not B.canSend())
+	assert(B.chooseRecipient("A[ Smith hello", "A[ Smith"))
 	assert(text == '/w "A[ Smith" hello' and B.composition().recipient == "A[ Smith")
 	local ok, reason = B.setComposition({ stream = "command", recipient = "", message = "/bad" })
 	assert(not ok and reason == "unknown-stream" and B.dispatch == nil)
@@ -430,6 +433,35 @@ local function exercise(existing)
 	assert(B.lastResult == "stream-unavailable" and text == "unavailable" and B.composition().stream == "yell")
 	assert(not said and hints == 2)
 	unsubscribe()
+	B.snapshot("scoreboard", { Bob = 1, ["Bob meet"] = 2 })
+	local ambiguousLine = "/w Bob meet outside"
+	local beforePaste = calls
+	typeText(ambiguousLine)
+	entry:onCommandEntered()
+	assert(B.lastResult == "ambiguous-recipient" and calls == beforePaste and not said)
+	assert(text == ambiguousLine and table.concat(B.composition().recipientSplits, "|") == "Bob|Bob meet")
+	typeKeys("!")
+	assert(not B.canSend() and text == ambiguousLine .. "!")
+	assert(B.chooseRecipient("Bob meet outside!", "Bob") and text == "meet outside!")
+	now, acceptedRecipient = now + 4000, "Bob"
+	entry:onCommandEntered()
+	assert(B.lastResult == "handed-to-game" and wire == "Bob meet outside!" and calls == beforePaste + 1)
+	c:focus()
+	B.setComposition({ stream = "general", recipient = "", message = "public draft" })
+	c:logChatCommand(ambiguousLine)
+	entry:onPressUp()
+	entry:onCommandEntered()
+	assert(text == ambiguousLine and B.lastResult == "ambiguous-recipient" and calls == beforePaste + 1)
+	assert(B.composition().stream == "whisper" and B.composition().recipient == "" and not said)
+	entry:onPressDown()
+	assert(text == "public draft" and B.composition().stream == "general")
+	entry:onPressUp()
+	typeText('/w "Bob meet" outside')
+	assert(text == "outside" and B.composition().recipient == "Bob meet")
+	now, acceptedRecipient = now + 4000, "Bob meet"
+	entry:onCommandEntered()
+	assert(B.lastResult == "handed-to-game" and wire == '"Bob meet" outside' and calls == beforePaste + 2)
+	c:focus()
 	-- Only successful whisper handoffs rank as recent partners, even after nearby players disappear.
 	B.snapshot("nearby", { ["A[ Stone"] = 200000 })
 	B.resetCycle()
@@ -465,6 +497,80 @@ local function exercise(existing)
 	assert(B.messages()[1].mention)
 	assert(B.setting == nil and B.setSetting == nil and B.settingsData == nil)
 	assert(B.setInputMode("classic"))
+	B.snapshot("scoreboard", { Bob = 1, ["Bob meet"] = 2 })
+	typeText("/w Bob meet outside")
+	local unresolved = B.composition()
+	assert(unresolved.recipient == "" and unresolved.message == "Bob meet outside")
+	assert(table.concat(unresolved.recipientSplits, "|") == "Bob|Bob meet")
+	local notifications = 0
+	local unsubscribe = B.subscribe(function()
+		notifications = notifications + 1
+	end)
+	assert(B.setComposition(B.composition()) and notifications == 0)
+	unsubscribe()
+	local edited = B.composition()
+	edited.message = "Bobby outside"
+	assert(B.setComposition(edited) and not B.chooseRecipient(edited.message, "Bob"))
+	assert(B.setComposition(unresolved))
+	local switched = B.composition()
+	switched.stream = "say"
+	assert(not B.setComposition(switched) and B.composition().stream == "whisper")
+	unresolved.recipientSplits[1] = "Mallory"
+	assert(not B.chooseRecipient(unresolved.message, "Mallory"))
+	local can, why = B.canSend()
+	assert(not can and why == "ambiguous-recipient")
+	local sent, outcome, id = B.send()
+	assert(not sent and outcome == why and id == nil)
+	local before = calls
+	entry:onCommandEntered()
+	assert(ISChat.focused and B.lastResult == why and not said and calls == before)
+	pressTab()
+	assert(not B.setInputMode("segmented"))
+	c:unfocus()
+	c:focus()
+	assert(text == "/w Bob meet outside")
+	B.snapshot("scoreboard", { Bob = 1 })
+	typeKeys("!")
+	assert(not B.chooseRecipient(unresolved.message, "Bob"))
+	assert(not B.canSend() and B.chooseRecipient("Bob meet outside!", "Bob"))
+	assert(text == '/w "Bob" meet outside!')
+	now, acceptedRecipient, rejectPM = now + 4000, "Bob", false
+	entry:onCommandEntered()
+	assert(B.lastResult == "handed-to-game" and wire == "Bob meet outside!" and calls == before + 1)
+	c:focus()
+	B.snapshot("scoreboard", { Bob = 1, ["Bob meet"] = 100 })
+	typeText("/w ")
+	typeKeys("Bob meet outside")
+	assert(text == "/w Bob meet outside" and not B.canSend())
+	assert(B.chooseRecipient("Bob meet outside", "Bob meet"))
+	assert(text == '/w "Bob meet" outside')
+	now, acceptedRecipient = now + 4000, "Bob meet"
+	entry:onCommandEntered()
+	assert(wire == '"Bob meet" outside' and calls == before + 2 and B.lastResult == "handed-to-game")
+	c:focus()
+	B.resetCycle()
+	local ranked, exact = B.candidates("Bob")
+	assert(exact and table.concat(ranked, "|") == "Bob|Bob meet")
+	local preview, same = B.cycle("Bob", 0)
+	assert(same and preview == "Bob")
+	typeText("/w Bob")
+	pressTab()
+	assert(text == '/w "Bob" ')
+	pressTab()
+	assert(text == '/w "Bob meet" ')
+	typeText("/w Bob ")
+	pressTab()
+	assert(text == '/w "Bob" ')
+	typeText('/w "Bob" retained body')
+	caret = #'/w "Bo'
+	pressTab()
+	assert(text == '/w "Bob" retained body' and B.composition().recipient == "Bob")
+	caret = nil
+	B.resetCycle()
+	local reverse, sameReverse = B.cycle("Bob", -1)
+	assert(sameReverse and reverse == "Bob")
+	local longer, sameLonger = B.cycle("Bob", -1)
+	assert(not sameLonger and longer == "Bob meet")
 	B.setComposition({ stream = "say", recipient = "", message = "" })
 	typeText("/help ")
 	Events.OnDisconnect.fire()

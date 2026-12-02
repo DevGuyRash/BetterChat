@@ -33,6 +33,7 @@ end
 -- Timestamp maps retain evidence independently. Each snapshot replaces one source.
 function R.search(sources, fragment, order, partners)
 	local result, seen = {}, {}
+	local typed = fragment
 	fragment = string.lower(fragment or "")
 	for source, names in pairs(sources) do
 		for name, at in pairs(names) do
@@ -50,6 +51,14 @@ function R.search(sources, fragment, order, partners)
 		end
 	end
 	mergeSort(result, 1, #result, function(a, b)
+		if partners then
+			if (a.name == typed) ~= (b.name == typed) then
+				return a.name == typed
+			end
+			if (a.folded == fragment) ~= (b.folded == fragment) then
+				return a.folded == fragment
+			end
+		end
 		if partners and partners[a.name] ~= partners[b.name] then
 			return (partners[a.name] or 0) > (partners[b.name] or 0)
 		end

@@ -12,8 +12,19 @@ local sequence, cycle, cursor = 0, {}, 0
 local mentionWords = {}
 local streams = {}
 
+local function copyDraft(d)
+	local copy = { stream = d.stream, recipient = d.recipient, message = d.message }
+	if d.recipientSplits then
+		copy.recipientSplits = {}
+		for i, name in ipairs(d.recipientSplits) do
+			copy.recipientSplits[i] = name
+		end
+	end
+	return copy
+end
+
 function B.composition()
-	return { stream = draft.stream, recipient = draft.recipient, message = draft.message }
+	return copyDraft(draft)
 end
 
 function B.subscribe(fn)
@@ -30,21 +41,45 @@ function B.subscribe(fn)
 	end
 end
 
+local function sameSplits(a, b)
+	if a == b then
+		return true
+	end
+	if not a or not b or #a ~= #b then
+		return false
+	end
+	for i, name in ipairs(a) do
+		if name ~= b[i] then
+			return false
+		end
+	end
+	return true
+end
+
 local function setDraft(d, focus)
 	assert(
 		type(d.stream) == "string" and type(d.recipient) == "string" and type(d.message) == "string",
 		"invalid composition"
 	)
-	if not focus and draft.stream == d.stream and draft.recipient == d.recipient and draft.message == d.message then
+	if
+		not focus
+		and draft.stream == d.stream
+		and draft.recipient == d.recipient
+		and draft.message == d.message
+		and sameSplits(draft.recipientSplits, d.recipientSplits)
+	then
 		return
 	end
-	draft = { stream = d.stream, recipient = d.recipient, message = d.message }
+	draft = copyDraft(d)
 	for fn in pairs(listeners) do
 		fn(B.composition(), focus)
 	end
 end
 
 function B.setComposition(d, focus)
+	if d.recipientSplits and d.stream ~= "whisper" then
+		return false, "ambiguous-recipient"
+	end
 	for _, stream in ipairs(streams) do
 		if stream.name == d.stream then
 			setDraft(d, focus)
@@ -52,6 +87,18 @@ function B.setComposition(d, focus)
 		end
 	end
 	return false, "unknown-stream"
+end
+
+function B.chooseRecipient(raw, name)
+	if draft.recipientSplits and draft.message == raw then
+		for _, choice in ipairs(draft.recipientSplits) do
+			if choice == name and (raw == name or raw:sub(1, #name + 1) == name .. " ") then
+				setDraft({ stream = "whisper", recipient = name, message = raw:sub(#name + 2) })
+				return true
+			end
+		end
+	end
+	return false
 end
 
 function B.snapshot(source, names)
@@ -75,7 +122,16 @@ function B.resetSession()
 end
 
 local function matches(prefix)
-	if prefix ~= cycle.prefix or #cycle.rows == 0 then
+	local refresh = prefix ~= cycle.prefix or #cycle.rows == 0
+	if not refresh and cursor == 0 and cycle.rows[1].name ~= prefix then
+		for _, names in pairs(sources) do
+			if names[prefix] then
+				refresh = true
+				break
+			end
+		end
+	end
+	if refresh then
 		local partners, attemptedAt = {}, {}
 		for i, attempt in ipairs(histories.whisper or {}) do
 			if attempt.outcome == "handed-to-game" then
@@ -97,7 +153,7 @@ function B.candidates(prefix)
 	for i, row in ipairs(matches(prefix or "")) do
 		names[i] = row.name
 	end
-	return names
+	return names, names[1] ~= nil and names[1] == prefix
 end
 
 function B.cycle(prefix, step)
@@ -105,15 +161,18 @@ function B.cycle(prefix, step)
 	if #rows == 0 then
 		return nil
 	end
-	local index = cursor
-	if step == -1 and index == 0 then
+	local index
+	if cursor == 0 and (step ~= -1 or rows[1].folded == (prefix or ""):lower()) then
 		index = 1
+	elseif step == -1 then
+		index = cursor <= 1 and #rows or cursor - 1
+	else
+		index = cursor % #rows + 1
 	end
-	index = (index - 1 + #rows + (step == -1 and -1 or 1)) % #rows + 1
 	if step ~= 0 then
 		cursor = index
 	end
-	return rows[index].name
+	return rows[index].name, rows[index].name == prefix
 end
 
 local function append(list, item, cap)

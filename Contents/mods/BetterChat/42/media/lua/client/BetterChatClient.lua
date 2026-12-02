@@ -149,15 +149,15 @@ local function fallback()
 end
 
 local function render(d)
-	return mode == "segmented" and d.message or C.render(d, streams)
+	return mode == "segmented" and not d.recipientSplits and d.message or C.render(d, streams)
 end
 
 local function parseLine(text, implicit)
 	local parsed = C.parse(text, streams, implicit)
 	if parsed.stream == "whisper" and not parsed.editing then
-		local raw = text:match("^/[^ ]+ (.*)$")
-		if raw and raw:sub(1, 1) ~= '"' then
-			C.resolveUnquoted(parsed, raw, B.roster(parsed.recipient))
+		local raw = text:match("^/[^ ]+ (.*)$") or text
+		if raw:sub(1, 1) ~= '"' then
+			C.resolveUnquoted(parsed, raw, B.roster(parsed.recipient), B.composition().recipientSplits)
 		end
 	end
 	return parsed
@@ -167,7 +167,7 @@ local function showSegmented(d, command, focus)
 	localCommand = command ~= nil
 	B.resetCycle()
 	pendingPrefix = nil
-	write(command or d.message)
+	write(command or render(d))
 	syncing = true
 	B.setComposition(d, focus)
 	syncing = false
@@ -177,16 +177,20 @@ local function readSegmented(text, history)
 	local d = B.composition()
 	local command, focus
 	if text:sub(1, 1) == "/" or (history and text ~= "") then
-		local parsed = history and C.parse(text, streams, fallback()) or parseLine(text, fallback())
+		local parsed = parseLine(text, fallback())
 		if parsed.stream == "command" or (not history and not text:find(" ", 1, true)) then
 			command = text
-			d.message = ""
+			if not d.recipientSplits then
+				d.message = ""
+			end
 		else
 			d = parsed
 			if not history and d.stream == "whisper" and d.editing then
 				focus = "recipient"
 			end
 		end
+	elseif d.recipientSplits then
+		d = parseLine(text, "whisper")
 	else
 		d.message = text
 	end
@@ -257,6 +261,9 @@ function B.setInputMode(nextMode)
 		if chat then
 			read()
 		end
+		if B.composition().recipientSplits then
+			return false, "ambiguous-recipient"
+		end
 		if localCommand then
 			return false
 		end
@@ -278,6 +285,9 @@ local function switch()
 		return
 	end
 	local d = B.composition()
+	if d.recipientSplits then
+		return
+	end
 	local fragment = pendingPrefix
 	if mode == "classic" and d.stream == "whisper" and not fragment then
 		local parsed = C.parse(line or "", streams, fallback())
@@ -290,7 +300,7 @@ local function switch()
 		local left = (line or ""):sub(1, chat.textEntry:getCursorPos())
 		local partial = C.parse(left, streams, fallback())
 		if partial.stream == "whisper" and partial.editing then
-			fragment = partial.recipient
+			fragment = d.recipient
 		end
 	end
 	if mode == "classic" and d.stream == "whisper" and fragment and fragment ~= "" then
@@ -348,7 +358,7 @@ local function enter()
 		if not ISChat.focused then
 			localCommand = false
 			if mode == "segmented" then
-				write(B.composition().message)
+				write(render(B.composition()))
 			else
 				line = nil
 				B.setComposition({ stream = fallback(), recipient = "", message = "" })
