@@ -80,6 +80,24 @@ function RecipientField:createChildren()
 	end
 	self:addChild(entry)
 	self.entry = entry
+	self:layoutEntry(t.font)
+end
+
+-- The game's text box draws its text at the top, `inset` below its edge, not
+-- centred. So the entry is one line tall and placed where a centred line
+-- starts, and the quotes and the suggestion are drawn on that same line.
+function RecipientField:layoutEntry(font)
+	local entry = self.entry
+	if not entry then
+		return
+	end
+	local inset = entry.javaObject and entry.javaObject:getInset() or 2
+	local fh = getTextManager():getFontHeight(font)
+	local top = math.max(0, math.floor((self.height - fh) / 2) - inset)
+	entry:setY(top)
+	entry:setHeight(fh + inset * 2)
+	self.textY = top + inset
+	self.laidFont, self.laidHeight = font, self.height
 end
 
 -- Width the field wants: the name plus quotes and the button, within limits.
@@ -99,9 +117,7 @@ end
 
 function RecipientField:setHeight(h)
 	ISPanel.setHeight(self, h)
-	if self.entry then
-		self.entry:setHeight(h)
-	end
+	self:layoutEntry(Theme.get().font)
 end
 
 -- Show the engine's recipient without re-triggering our own change handler.
@@ -226,8 +242,10 @@ function RecipientField:prerender()
 	Draw.fill(self, 0, 0, self.width, self.height, t.input)
 	Draw.frame(self, 0, 0, self.width, self.height, focused and t.inputFocus or t.inputBorder)
 	local font = t.font
-	local fh = getTextManager():getFontHeight(font)
-	local ty = math.floor((self.height - fh) / 2)
+	if self.laidFont ~= font or self.laidHeight ~= self.height then
+		self:layoutEntry(font)
+	end
+	local ty = self.textY
 	local name = self.entry:getInternalText() or ""
 	local inset = self.entry.javaObject and self.entry.javaObject:getInset() or 2
 	local qc = name ~= "" and accent or t.faint
