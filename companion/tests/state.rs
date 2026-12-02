@@ -583,6 +583,11 @@ fn private_grants_are_bounded_per_exact_pair_including_updates() {
         current.conversation = format!("conversation-{index}");
         state.approve_grant(&current, NOW).unwrap();
     }
+    let mut edit = grant();
+    edit.id = "grant-0".into();
+    edit.conversation = "conversation-0".into();
+    edit.speak = false;
+    state.approve_grant(&edit, NOW).unwrap();
     let mut extra = grant();
     extra.id = "seventeenth".into();
     extra.conversation = "unique-capacity-conversation".into();
@@ -595,6 +600,22 @@ fn private_grants_are_bounded_per_exact_pair_including_updates() {
         Err(StateError::GrantIdConflict)
     );
     assert_eq!(state.grants(&pair()).unwrap().len(), 16);
+    drop(state);
+    let mut state = PrivateState::open(
+        &temp.path().join("state.sqlite"),
+        Limits {
+            max_grants_per_pair: 15,
+            ..Limits::default()
+        },
+    )
+    .unwrap();
+    let mut over_limit = edit.clone();
+    over_limit.speak = true;
+    assert_eq!(
+        state.approve_grant(&over_limit, NOW),
+        Err(StateError::Capacity)
+    );
+    assert!(state.grants(&pair()).unwrap().contains(&edit));
 }
 
 #[test]
