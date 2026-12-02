@@ -56,7 +56,9 @@ verb("layout", function(args)
     layout(index)
     assert(widget("BCStreamChip"):getIsVisible() == (index ~= 3), "stream chip visibility")
     assert(widget("BCRecipientField"):getIsVisible() == (index == 1), "recipient visibility")
-    local expected = index == 3 and '/w "Lab [50%] Friend" layout probe' or "layout probe"
+    -- Only the segmented layout (1) has a recipient box; the chip and classic
+    -- layouts keep the whisper's recipient in the row, where it stays editable.
+    local expected = index == 1 and "layout probe" or '/w "Lab [50%] Friend" layout probe'
     assert(chat.textEntry:getInternalText() == expected, "message entry: " .. chat.textEntry:getInternalText())
     return "layout matched"
 end)
