@@ -837,14 +837,15 @@ impl CompanionApp {
             return ("Resuming...".into(), style::WARN);
         }
         if s.paused {
-            return if s.stop_pending {
-                // Includes a stop owed to a game that is not connected now.
+            return if s.identity.is_none() {
+                // A stop may still be owed to the game; it is delivered when
+                // the game next connects, which the player needn't track.
+                ("Paused (no game connected)".into(), style::WARN)
+            } else if s.stop_pending {
                 (
                     "Paused here; waiting for the game to confirm it stopped".into(),
                     style::WARN,
                 )
-            } else if s.identity.is_none() {
-                ("Paused (no game connected)".into(), style::WARN)
             } else {
                 ("Paused".into(), style::WARN)
             };
@@ -1728,19 +1729,24 @@ impl eframe::App for CompanionApp {
         egui::Panel::bottom("footer")
             .frame(egui::Frame::new().fill(style::PANEL).inner_margin(egui::Margin::symmetric(14, 6)))
             .show(ui, |ui| {
-                ui.horizontal(|ui| {
-                    ui.checkbox(&mut self.keep_running, "Keep relaying when the window is closed")
-                        .on_hover_text("Closing then minimises the window instead of exiting. It stays in your taskbar, and in the tray where your desktop has one.");
-                    if let Some(n) = &self.notice {
-                        let (text, good) = (n.text.clone(), n.good);
-                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            if !good && ui.small_button("Dismiss").clicked() {
-                                self.notice = None;
-                            }
-                            ui.label(RichText::new(text).color(if good { style::GOOD } else { style::BAD }));
-                        });
-                    }
-                });
+                // The notice gets its own row so a long message wraps instead
+                // of running into the checkbox.
+                if let Some(n) = &self.notice {
+                    let (text, good) = (n.text.clone(), n.good);
+                    ui.horizontal(|ui| {
+                        if !good && ui.small_button("Dismiss").clicked() {
+                            self.notice = None;
+                        }
+                        ui.add(
+                            egui::Label::new(
+                                RichText::new(text).color(if good { style::GOOD } else { style::BAD }),
+                            )
+                            .wrap(),
+                        );
+                    });
+                }
+                ui.checkbox(&mut self.keep_running, "Keep relaying when the window is closed")
+                    .on_hover_text("Closing then minimises the window instead of exiting. It stays in your taskbar, and in the tray where your desktop has one.");
             });
         egui::CentralPanel::default().show(ui, |ui| {
             egui::ScrollArea::vertical().show(ui, |ui| {
