@@ -8,6 +8,9 @@ end
 B.installed = true
 local chat, syncing, line, pendingPrefix
 local localCommand
+-- Set while the segmented message box holds literal text that starts with "/"
+-- (from a parsed line such as `/w "Bob" /all ...`); cleared once it is empty.
+local literalBody = false
 local historyDrafts = {}
 local mode = "classic"
 local connected = true
@@ -178,13 +181,15 @@ local function readSegmented(text, history)
 	local command, focus
 	-- A typed slash command never reaches the message (it is held as a local
 	-- command until parsed), so a message that starts with "/" is literal
-	-- text from a parsed line, e.g. `/w "Bob" /all ...`. Editing it must not
-	-- re-read it as a command and change where it goes.
-	local literal = not history
-		and not localCommand
-		and not d.recipientSplits
-		and d.message:sub(1, 1) == "/"
-		and text:sub(1, 1) == "/"
+	-- text from a parsed line, e.g. `/w "Bob" /all ...`. Until the box is
+	-- emptied, no edit of it (deleting and retyping the slash included) is
+	-- re-read as a command that changes where it goes.
+	if text == "" or d.message == "" then
+		literalBody = false
+	elseif not history and not localCommand and not d.recipientSplits and d.message:sub(1, 1) == "/" then
+		literalBody = true
+	end
+	local literal = literalBody and not history and not localCommand and not d.recipientSplits
 	if not literal and (text:sub(1, 1) == "/" or (history and text ~= "")) then
 		local parsed = parseLine(text, fallback())
 		if parsed.stream == "command" or (not history and not text:find(" ", 1, true)) then
@@ -195,6 +200,7 @@ local function readSegmented(text, history)
 			d.recipientSplits = nil
 		else
 			d = parsed
+			literalBody = d.message:sub(1, 1) == "/"
 			if not history and d.stream == "whisper" and d.editing then
 				focus = "recipient"
 			end
@@ -491,7 +497,7 @@ Events.OnDisconnect.Add(function()
 	chat = nil
 	historyDrafts = {}
 	B.resetSession()
-	line, pendingPrefix, localCommand = nil, nil, false
+	line, pendingPrefix, localCommand, literalBody = nil, nil, false, false
 	lastNear, lastBoard = -60000, -60000
 end)
 Events.OnGameStart.Add(function()

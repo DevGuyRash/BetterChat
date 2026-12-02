@@ -590,6 +590,11 @@ local function exercise(existing)
 	typeKeys("!")
 	local edited = B.composition()
 	assert(edited.stream == "whisper" and edited.recipient == "Bob" and edited.message == "/all private detail!")
+	-- Deleting the leading slash and typing it back is still an edit.
+	typeText("all private detail!")
+	typeText("/all private detail!")
+	edited = B.composition()
+	assert(edited.stream == "whisper" and edited.recipient == "Bob" and edited.message == "/all private detail!")
 	-- Once the message is cleared, a typed slash command switches streams again.
 	typeText("")
 	typeKeys("/s ")
