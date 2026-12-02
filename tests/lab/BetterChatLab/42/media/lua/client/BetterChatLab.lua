@@ -347,7 +347,20 @@ verb("type", function(args)
     local x0, y0 = player:getX(), player:getY()
     local keys = {}
     for ch in text:gmatch(".") do keys[#keys + 1] = ch end
+    -- Which key presses and text changes the game reports while the keys are sent.
+    local presses, changes = {}, {}
+    local onPress = function(key) presses[#presses + 1] = tostring(key) end
+    Events.OnKeyPressed.Add(onPress)
+    local change = entry.onTextChange
+    entry.onTextChange = function(self, ...)
+        changes[#changes + 1] = "[" .. tostring(entry:getInternalText()) .. "]"
+        if change then return change(self, ...) end
+    end
     return hostInput("bc-keys-ready", {keys = table.concat(keys, " ")}, function()
+        Events.OnKeyPressed.Remove(onPress)
+        entry.onTextChange = change
+        print("[BCDBG] type " .. text .. " in " .. box .. ": OnKeyPressed " .. table.concat(presses, ",")
+            .. "; text changes " .. table.concat(changes, ","))
         assert(math.abs(player:getX() - x0) < 0.05 and math.abs(player:getY() - y0) < 0.05,
             "the player moved while typing: the letters reached the game")
         local got = entry:getInternalText()

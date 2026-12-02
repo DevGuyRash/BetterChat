@@ -286,6 +286,35 @@ local function enforceOneCaret(s)
 	s.seenStream, s.seenName, s.seenMessage = a, b, c
 end
 
+-- With one of BetterChat's popups open (the stream menu, the recipient picker, the
+-- whisper chooser) the game does not deliver Up and Down to the focused text box
+-- (Enter and Escape still arrive, as the lab showed), so the keys are read as
+-- key-down edges, as the arrows are. A move the box's own handler already made
+-- (ListPopup:move notes the time) is not repeated.
+local function pollPopupKeys(s)
+	local popup
+	if s.chip:isMenuOpen() then
+		popup = s.chip.menu
+	elseif s.recipient:isPickerOpen() then
+		popup = s.recipient.picker.popup
+	elseif s.splits and s.splits:isOpen() then
+		popup = s.splits
+	end
+	if not popup then
+		s.popupUp, s.popupDown = false, false
+		return
+	end
+	local up, down = Keyboard.isKeyDown(Keyboard.KEY_UP), Keyboard.isKeyDown(Keyboard.KEY_DOWN)
+	if getTimestampMs() - (popup.movedAt or 0) > 300 then
+		if down and not s.popupDown then
+			popup:move(1)
+		elseif up and not s.popupUp then
+			popup:move(-1)
+		end
+	end
+	s.popupUp, s.popupDown = up, down
+end
+
 -- While names are on show (the name box has the keyboard, or the picker is
 -- open) follow players joining and leaving: ask who is online about once a
 -- second and, when the set of names changed, redo the suggestion and the
@@ -433,6 +462,7 @@ function Composer.reflow()
 			Composer.focusBox("message")
 		end
 		enforceOneCaret(s)
+		pollPopupKeys(s)
 		local which = Composer.focusedBox()
 		if which then
 			pollArrows(s, which)

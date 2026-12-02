@@ -195,6 +195,8 @@ end
 -- Move the selection by `delta`, skipping headers and disabled rows, and
 -- stopping at the ends instead of wrapping (wrapping hides where you are).
 function ListPopup:move(delta)
+	-- Noted so the composer's key polling does not move it a second time.
+	self.movedAt = getTimestampMs()
 	local step = delta < 0 and -1 or 1
 	local start = self.selected == 0 and (step > 0 and 0 or #self.rows + 1) or self.selected
 	local found = self:firstPickable(start + step, step)

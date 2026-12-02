@@ -622,6 +622,26 @@ send = '''client0 bc-snap picker-after-pick'''
 expect = "captured"
 
 [[step]]
+name = "Open the picker once more"
+send = '''client0 bc-click picker'''
+expect = "clicked"
+
+[[step]]
+name = "Down moves the picker's selection (keys: Down)"
+send = '''client0 bc-keys Down'''
+expect = "sent"
+
+[[step]]
+name = "Enter picks the second name (keys: Return)"
+send = '''client0 bc-keys Return'''
+expect = "sent"
+
+[[step]]
+name = "The second name is in"
+send = '''client0 bc-state recipient=Bob_Smith box=message focused=1'''
+expect = "state ok"
+
+[[step]]
 name = "Open the picker again"
 send = '''client0 bc-click picker'''
 expect = "clicked"
@@ -783,7 +803,7 @@ expect = "sent"
 
 [[step]]
 name = "The menu is open on Whisper"
-send = '''client0 bc-state menu=true box=stream'''
+send = '''client0 bc-state menu=true box=stream selected=3'''
 expect = "state ok"
 
 [[step]]
