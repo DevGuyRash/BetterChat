@@ -14,3 +14,11 @@ The lab fixture connects client zero as the ordinary account `Lab [50%] Friend` 
 Find `composer.png`, `stream-menu.png` and `recipient-picker.png` beside the player report. The fixture holds each state after rendering until the host acknowledges the capture. The host gets the X display from this run's `display0` spawn event. The peer suite teleports the second ordinary player near the named account, completes its quoted username with Tab, and sends a general message containing the receiver's configured mention word. The receiver checks the actual marked vanilla chat line and the matching engine record.
 
 The two TOMLs and `BetterChatLab/` are development fixtures. For the player scenario, use the command above so the screenshot steps have a host to capture and acknowledge them.
+
+## Scroll bar, jump buttons, keys and history
+
+```sh
+LAB_WAIT_MAX=28800 taskset -c 0,1 env CARGO_TARGET_DIR="$PWD/target" cargo xtask lab scroll
+```
+
+One client, as in the player suite. It delivers messages through the game's `OnAddMessage` event, checks the kept and painted line counts at the default and at 500, measures each placement of the scroll bar and buttons, and uses real mouse clicks, a real thumb drag and real Page Up/Down and Ctrl+Page key presses (the host runs `xdotool` on the client's private display and holds each input across several frames, since the lab draws only a few a second). Screenshots of each placement land beside the report.

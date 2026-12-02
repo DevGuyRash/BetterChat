@@ -3,6 +3,8 @@
 -- every mod can read, so relay credentials never appear on this page (they
 -- are entered in the companion), and nothing here grants the relay anything.
 local Theme = require("BetterChat/UI/Theme")
+local ScrollNav = require("BetterChat/UI/ScrollNav")
+local History = require("BetterChat/UI/History")
 
 local Settings = {}
 
@@ -53,6 +55,16 @@ end
 
 function Settings.layout()
 	return LAYOUTS[value("layout") or 1] or "segmented"
+end
+
+-- Where the jump-to-oldest and jump-to-newest buttons go (ScrollNav.MODES).
+function Settings.jumpButtons()
+	return ScrollNav.MODES[value("jumpButtons") or 1] or "off"
+end
+
+-- How many chat lines each tab keeps (History.SIZES).
+function Settings.keptLines()
+	return History.SIZES[value("keptLines") or 1] or History.SIZES[1]
 end
 
 function Settings.flag(id)
@@ -123,6 +135,32 @@ function Settings.register()
 	local theme = options:addComboBox("theme", "Theme", "How the chat window, menus and composer look.")
 	for i, id in ipairs(Theme.order) do
 		theme:addItem(Theme.themes[id].name, i == 1)
+	end
+
+	options:addTitle("Chat window")
+	options:addTickBox(
+		"scrollBar",
+		"Show a scroll bar",
+		false,
+		"A themed scroll bar at the right of the chat text: drag the thumb or click the track to page. Vanilla hides it. The jump button placements below that sit at the bar's ends show it too."
+	)
+	local jump = options:addComboBox(
+		"jumpButtons",
+		"Jump to top/bottom buttons",
+		"Two small arrow buttons that scroll the chat to its oldest or newest line. At both ends of the scroll bar, Bottom only and Top only put them in the bar's column and show the bar. Beside the chat tabs puts them in the tab bar; with a single tab there is no tab bar, so they go to the top of the text, and if the tabs fill the bar they are not shown.\nPage Up and Page Down scroll a page, and with Ctrl jump to the oldest or newest line, while you are typing in the chat, with or without the buttons."
+	)
+	jump:addItem("Off", true)
+	jump:addItem("At both ends of the scroll bar")
+	jump:addItem("Bottom only")
+	jump:addItem("Top only")
+	jump:addItem("Beside the chat tabs")
+	local kept = options:addComboBox(
+		"keptLines",
+		"Chat lines kept per tab",
+		"How far back you can scroll in each chat tab. 50 is the game's own limit; 500 is the most offered (a choice: the game's chat text panel shows no more). A tab lays out only its newest lines until you scroll up to its top, so reading new messages costs what it always did; scrolling back through many lines on a busy server costs more, and a jump to the top lays out all of them at once. This also limits how many messages the chat holds for a timestamp, tag or font change to redraw: vanilla holds every message since you joined, this holds at most the size chosen here, even at 50."
+	)
+	for i, n in ipairs(History.SIZES) do
+		kept:addItem(n == History.SIZES[1] and (n .. " (game default)") or tostring(n), i == 1)
 	end
 
 	options:addTitle("Composer")

@@ -39,6 +39,15 @@ local function mentionsMe(message)
 	return BetterChat.mentionsPlayer(message:getText(), player:getUsername(), player:getFullName())
 end
 
+-- A line as it should read: marked when its message was a mention. For the
+-- history window, which lays older lines out again from their messages.
+function Mentions.decorate(message, line)
+	if mentionsMe(message) then
+		return marker() .. line
+	end
+	return line
+end
+
 local function onMessage(message, tabID)
 	local chat = ISChat.instance
 	if not chat or not mentionsMe(message) then
@@ -68,14 +77,17 @@ end
 -- mentions again by the same match rather than remembering marks (the game's
 -- Lua ignores weak tables, so remembered marks need a cap that can evict a
 -- line still shown). This runs only when the player toggles a chat display
--- option, over at most REMARK_MAX messages per tab.
+-- option, over at most REMARK_MAX messages per tab. The chat history may
+-- paint fewer lines than it holds messages (the newest ones), so lines are
+-- matched to messages from the end.
 local function remark(chat)
 	for _, tab in ipairs(chat.tabs or {}) do
 		local any = false
 		local lines, messages = tab.chatTextLines, tab.chatMessages
-		if #lines == #messages then
-			for i = math.max(1, #messages - REMARK_MAX + 1), #messages do
-				if mentionsMe(messages[i]) then
+		local skip = #messages - #lines
+		if skip >= 0 then
+			for i = math.max(1, #lines - REMARK_MAX + 1), #lines do
+				if mentionsMe(messages[skip + i]) then
 					lines[i] = marker() .. lines[i]
 					any = true
 				end
@@ -97,6 +109,10 @@ function Mentions.install()
 	ISChat.updateChatPrefixSettings = function(self, ...)
 		updatePrefixes(self, ...)
 		remark(self)
+		-- Whoever remembers rows (the chat history) takes them as marked.
+		if Mentions.afterRemark then
+			Mentions.afterRemark(self)
+		end
 	end
 end
 

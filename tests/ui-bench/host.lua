@@ -35,6 +35,7 @@ for _, name in ipairs({
 	"OnAddMessage",
 	"SwitchChatStream",
 	"OnChatWindowInit",
+	"OnTabAdded",
 }) do
 	Events[name] = event()
 end
@@ -73,8 +74,9 @@ PZAPI = { ModOptions = {
 } }
 
 local panel = {}
-function panel:derive()
+function panel:derive(name)
 	local c = {}
+	c.Type = name
 	c.__index = c
 	return setmetatable(c, { __index = self })
 end
@@ -84,6 +86,14 @@ end
 function panel:instantiate()
 	if self.createChildren then
 		self:createChildren()
+	end
+end
+function panel:removeChild(child)
+	for i, c in ipairs(self.children) do
+		if c == child then
+			table.remove(self.children, i)
+			return
+		end
 	end
 end
 function panel:addChild(child)
@@ -133,6 +143,9 @@ function ISTextEntryBox:new(text, x, y, w, h)
 	local box = panel.new(self, x, y, w, h)
 	box.text = text
 	return box
+end
+function ISTextEntryBox:isFocused()
+	return true
 end
 function ISTextEntryBox:getInternalText()
 	return self.text
@@ -230,5 +243,35 @@ end
 CHAT.chatText.getHeight = function()
 	return 200
 end
+-- What the chat's scroll code reads from a text panel: the game's own margins
+-- (ISRichTextPanel:new), geometry and scroll state, the reader at the newest line.
+CHAT.chatText.marginLeft, CHAT.chatText.marginRight = 20, 10
+CHAT.chatText.marginTop, CHAT.chatText.marginBottom = 2, 0
+CHAT.chatText.width, CHAT.chatText.maxLines = 476, 500
+CHAT.chatText.getWidth = function()
+	return 476
+end
+CHAT.chatText.getScrollAreaHeight = function()
+	return 200
+end
+CHAT.chatText.getYScroll = function()
+	return -400
+end
+CHAT.chatText.setYScroll = noop
+CHAT.chatText.getAbsoluteX = function()
+	return 12
+end
+CHAT.chatText.getAbsoluteY = function()
+	return 60
+end
+CHAT.getAbsoluteX = function()
+	return 10
+end
+CHAT.getAbsoluteY = function()
+	return 300
+end
+CHAT.tabCnt = 1
+ISChat.minControlOpaque, ISChat.maxGeneralOpaque = 0.5, 1
+Keyboard = { KEY_PRIOR = 201, KEY_NEXT = 209, KEY_LCONTROL = 29, KEY_RCONTROL = 157, isKeyDown = no }
 CHAT.chatText.paginate = noop
 Events.OnAddMessage.Add(ISChat.addLineInChat)

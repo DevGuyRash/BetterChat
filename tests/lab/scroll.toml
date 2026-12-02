@@ -1,0 +1,381 @@
+name = "BetterChat scroll bar, jump buttons, scroll keys and chat history"
+keep_going = true
+
+[[step]]
+name = "Load the engine and attach the UI to vanilla chat"
+send = '''client0 bc-load'''
+expect = "attached"
+
+[[step]]
+name = "Place the chat window"
+send = '''client0 bc-scroll-place 20 40 520 320'''
+expect = "placed"
+
+[[step]]
+name = "Default 50, nothing shown: empty chat"
+send = '''client0 bc-scroll-setup 1 1 0'''
+expect = "ready"
+
+[[step]]
+name = "Default 50: 120 lines arrive"
+send = '''client0 bc-scroll-fill 120'''
+expect = "filled"
+
+[[step]]
+name = "Default 50: vanilla keeps 51 and the newest is last"
+send = '''client0 bc-scroll-expect lines 51 held 51 window 51 atBottom true last scroll-probe-120 first scroll-probe-70'''
+expect = "matched"
+
+[[step]]
+name = "Default 50: scrolling to the top finds nothing older"
+send = '''client0 bc-scroll-to top'''
+expect = "scrolled"
+
+[[step]]
+name = "Default 50: still 51 lines"
+send = '''client0 bc-scroll-expect lines 51 held 51 window 51 atTop true first scroll-probe-70'''
+expect = "matched"
+
+[[step]]
+name = "Keep 500, nothing shown: empty chat"
+send = '''client0 bc-scroll-setup 4 1 0'''
+expect = "ready"
+
+[[step]]
+name = "Keep 500: 120 lines arrive"
+send = '''client0 bc-scroll-fill 120'''
+expect = "filled"
+
+[[step]]
+name = "Keep 500: all 120 are held, 51 painted"
+send = '''client0 bc-scroll-expect lines 51 held 120 window 51 atBottom true first scroll-probe-70 last scroll-probe-120'''
+expect = "matched"
+
+[[step]]
+name = "Keep 500: scroll to the top of what is painted"
+send = '''client0 bc-scroll-to top'''
+expect = "scrolled"
+
+[[step]]
+name = "Keep 500: older lines were painted and the view stayed on the same text"
+send = '''client0 bc-scroll-expect lines 120 held 120 window 120 atTop false first scroll-probe-1 last scroll-probe-120'''
+expect = "matched"
+
+[[step]]
+name = "Keep 500: new lines arrive while reading back"
+send = '''client0 bc-scroll-fill 30 121'''
+expect = "filled"
+
+[[step]]
+name = "Keep 500: nothing was lost from the top while reading, 150 held"
+send = '''client0 bc-scroll-expect lines 150 held 150 atBottom false first scroll-probe-1 last scroll-probe-150'''
+expect = "matched"
+
+[[step]]
+name = "Keep 500: back to the newest line"
+send = '''client0 bc-scroll-to bottom'''
+expect = "scrolled"
+
+[[step]]
+name = "Keep 500: the window was cut back and shows the newest line"
+send = '''client0 bc-scroll-expect lines 51 held 150 window 51 atBottom true last scroll-probe-150 first scroll-probe-100'''
+expect = "matched"
+
+[[step]]
+name = "Lower the setting to 100: held messages are cut"
+send = '''client0 bc-scroll-setkept 2'''
+expect = "matched"
+
+[[step]]
+name = "Raise it to 500: nothing already shown is lost"
+send = '''client0 bc-scroll-setkept 4'''
+expect = "matched"
+
+[[step]]
+name = "At both ends of the scroll bar: set up with 120 lines kept at 500"
+send = '''client0 bc-scroll-setup 4 2 0'''
+expect = "ready"
+
+[[step]]
+name = "At both ends of the scroll bar: 120 lines arrive"
+send = '''client0 bc-scroll-fill 120'''
+expect = "filled"
+
+[[step]]
+name = "At both ends of the scroll bar: buttons and scroll bar sit clear of the text, the composer row and each other"
+send = '''client0 bc-scroll-geometry ends track'''
+expect = "placed"
+
+[[step]]
+name = "At both ends of the scroll bar: capture"
+send = '''client0 bc-scroll-shot scroll-ends'''
+expect = "captured"
+
+[[step]]
+name = "At both ends of the scroll bar: a real click on the up button jumps to the oldest line"
+send = '''client0 bc-scroll-click up'''
+expect = "clicked"
+
+[[step]]
+name = "At both ends of the scroll bar: at the oldest line, all 120 painted"
+send = '''client0 bc-scroll-expect atTop true lines 120 held 120 first scroll-probe-1'''
+expect = "matched"
+
+[[step]]
+name = "At both ends of the scroll bar: a real click on the down button jumps to the newest line"
+send = '''client0 bc-scroll-click down'''
+expect = "clicked"
+
+[[step]]
+name = "At both ends of the scroll bar: at the newest line, window cut back"
+send = '''client0 bc-scroll-expect atBottom true lines 51 window 51 last scroll-probe-120'''
+expect = "matched"
+
+[[step]]
+name = "Bottom only: set up with 120 lines kept at 500"
+send = '''client0 bc-scroll-setup 4 3 0'''
+expect = "ready"
+
+[[step]]
+name = "Bottom only: 120 lines arrive"
+send = '''client0 bc-scroll-fill 120'''
+expect = "filled"
+
+[[step]]
+name = "Bottom only: buttons and scroll bar sit clear of the text, the composer row and each other"
+send = '''client0 bc-scroll-geometry bottom track'''
+expect = "placed"
+
+[[step]]
+name = "Bottom only: capture"
+send = '''client0 bc-scroll-shot scroll-bottom'''
+expect = "captured"
+
+[[step]]
+name = "Bottom only: a real click on the up button jumps to the oldest line"
+send = '''client0 bc-scroll-click up'''
+expect = "clicked"
+
+[[step]]
+name = "Bottom only: at the oldest line, all 120 painted"
+send = '''client0 bc-scroll-expect atTop true lines 120 held 120 first scroll-probe-1'''
+expect = "matched"
+
+[[step]]
+name = "Bottom only: a real click on the down button jumps to the newest line"
+send = '''client0 bc-scroll-click down'''
+expect = "clicked"
+
+[[step]]
+name = "Bottom only: at the newest line, window cut back"
+send = '''client0 bc-scroll-expect atBottom true lines 51 window 51 last scroll-probe-120'''
+expect = "matched"
+
+[[step]]
+name = "Top only: set up with 120 lines kept at 500"
+send = '''client0 bc-scroll-setup 4 4 0'''
+expect = "ready"
+
+[[step]]
+name = "Top only: 120 lines arrive"
+send = '''client0 bc-scroll-fill 120'''
+expect = "filled"
+
+[[step]]
+name = "Top only: buttons and scroll bar sit clear of the text, the composer row and each other"
+send = '''client0 bc-scroll-geometry top track'''
+expect = "placed"
+
+[[step]]
+name = "Top only: capture"
+send = '''client0 bc-scroll-shot scroll-top'''
+expect = "captured"
+
+[[step]]
+name = "Top only: a real click on the up button jumps to the oldest line"
+send = '''client0 bc-scroll-click up'''
+expect = "clicked"
+
+[[step]]
+name = "Top only: at the oldest line, all 120 painted"
+send = '''client0 bc-scroll-expect atTop true lines 120 held 120 first scroll-probe-1'''
+expect = "matched"
+
+[[step]]
+name = "Top only: a real click on the down button jumps to the newest line"
+send = '''client0 bc-scroll-click down'''
+expect = "clicked"
+
+[[step]]
+name = "Top only: at the newest line, window cut back"
+send = '''client0 bc-scroll-expect atBottom true lines 51 window 51 last scroll-probe-120'''
+expect = "matched"
+
+[[step]]
+name = "Scroll bar only: set up"
+send = '''client0 bc-scroll-setup 4 1 1'''
+expect = "ready"
+
+[[step]]
+name = "Scroll bar only: 120 lines arrive"
+send = '''client0 bc-scroll-fill 120'''
+expect = "filled"
+
+[[step]]
+name = "Scroll bar only: the bar is shown, no buttons"
+send = '''client0 bc-scroll-geometry bar track'''
+expect = "placed"
+
+[[step]]
+name = "Scroll bar only: capture"
+send = '''client0 bc-scroll-shot scroll-bar'''
+expect = "captured"
+
+[[step]]
+name = "Scroll bar only: drag the thumb half way up"
+send = '''client0 bc-scroll-bar drag 0.5'''
+expect = "bar"
+
+[[step]]
+name = "Scroll bar only: left the newest line"
+send = '''client0 bc-scroll-expect atBottom false'''
+expect = "matched"
+
+[[step]]
+name = "Scroll bar only: drag the thumb to the bottom"
+send = '''client0 bc-scroll-bar drag 1'''
+expect = "bar"
+
+[[step]]
+name = "Scroll bar only: at the newest line again"
+send = '''client0 bc-scroll-expect atBottom true lines 51'''
+expect = "matched"
+
+[[step]]
+name = "Scroll bar only: click the track above the thumb to page up"
+send = '''client0 bc-scroll-bar pageup'''
+expect = "bar"
+
+[[step]]
+name = "Scroll bar only: paged away from the newest line"
+send = '''client0 bc-scroll-expect atBottom false'''
+expect = "matched"
+
+[[step]]
+name = "Everything off: nothing shown and the text margin is vanilla's"
+send = '''client0 bc-scroll-setup 4 1 0'''
+expect = "ready"
+
+[[step]]
+name = "Everything off: hidden"
+send = '''client0 bc-scroll-geometry hidden'''
+expect = "hidden"
+
+[[step]]
+name = "Beside the tabs, single tab: set up"
+send = '''client0 bc-scroll-setup 4 5 0'''
+expect = "ready"
+
+[[step]]
+name = "Beside the tabs, single tab: 120 lines arrive"
+send = '''client0 bc-scroll-fill 120'''
+expect = "filled"
+
+[[step]]
+name = "Beside the tabs, single tab: no bar, so the top of the text, no scroll bar"
+send = '''client0 bc-scroll-geometry tabs'''
+expect = "placed"
+
+[[step]]
+name = "Beside the tabs, single tab: capture"
+send = '''client0 bc-scroll-shot scroll-tabs-single'''
+expect = "captured"
+
+[[step]]
+name = "Grant the disposable player admin access for a second tab"
+console = '''setaccesslevel "Lab [50%] Friend" admin'''
+
+[[step]]
+name = "Two tabs: the tab bar is shown"
+send = '''client0 bc-scroll-tabs 2'''
+expect = "bar true"
+
+[[step]]
+name = "Beside the tabs, two tabs: set up"
+send = '''client0 bc-scroll-setup 4 5 0'''
+expect = "ready"
+
+[[step]]
+name = "Beside the tabs, two tabs: 120 lines arrive"
+send = '''client0 bc-scroll-fill 120'''
+expect = "filled"
+
+[[step]]
+name = "Beside the tabs, two tabs: both buttons in the tab bar, clear of the tabs"
+send = '''client0 bc-scroll-geometry tabs'''
+expect = "placed"
+
+[[step]]
+name = "Beside the tabs, two tabs: capture"
+send = '''client0 bc-scroll-shot scroll-tabs'''
+expect = "captured"
+
+[[step]]
+name = "Beside the tabs: a real click on the up button jumps to the oldest line"
+send = '''client0 bc-scroll-click up'''
+expect = "clicked"
+
+[[step]]
+name = "Beside the tabs: at the oldest line"
+send = '''client0 bc-scroll-expect atTop true lines 120 first scroll-probe-1'''
+expect = "matched"
+
+[[step]]
+name = "Beside the tabs: a real click on the down button jumps to the newest line"
+send = '''client0 bc-scroll-click down'''
+expect = "clicked"
+
+[[step]]
+name = "Beside the tabs: at the newest line"
+send = '''client0 bc-scroll-expect atBottom true lines 51 last scroll-probe-120'''
+expect = "matched"
+
+[[step]]
+name = "Keys: set up with 120 lines kept at 500"
+send = '''client0 bc-scroll-setup 4 1 0'''
+expect = "ready"
+
+[[step]]
+name = "Keys: 120 lines arrive"
+send = '''client0 bc-scroll-fill 120'''
+expect = "filled"
+
+[[step]]
+name = "Keys: a draft is in the message box"
+send = '''client0 lua local c=ISChat.instance; c:focus(); c.textEntry:setText('draft kept'); c.textEntry:setCursorPos(5); return 'drafted''''
+expect = "drafted"
+
+[[step]]
+name = "Keys: a held Page Up shows older text, by the pages its hold implies"
+send = '''client0 bc-scroll-key Prior no up'''
+expect = "pressed"
+
+[[step]]
+name = "Keys: a held Page Down shows newer text, by the pages its hold implies"
+send = '''client0 bc-scroll-key Next no down'''
+expect = "pressed"
+
+[[step]]
+name = "Keys: Ctrl+Page Up jumps to the oldest line"
+send = '''client0 bc-scroll-key Prior ctrl top'''
+expect = "pressed"
+
+[[step]]
+name = "Keys: Ctrl+Page Down jumps to the newest line"
+send = '''client0 bc-scroll-key Next ctrl bottom'''
+expect = "pressed"
+
+[[step]]
+name = "Keys: the window was cut back again"
+send = '''client0 bc-scroll-expect atBottom true lines 51 window 51 last scroll-probe-120'''
+expect = "matched"
