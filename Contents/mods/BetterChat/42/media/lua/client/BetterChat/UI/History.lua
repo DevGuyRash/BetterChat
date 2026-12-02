@@ -782,15 +782,20 @@ local function prefixToggle(chat, rebuild, ...)
 						local h = heightOf(tab, { row })
 						if pos < acc + h or i == nDropped + common - 1 then
 							info.rowS = i - nDropped
-							local shownOld = i == a and ka or pieces(oldRows[i])
-							local shownNew = info.rowS == b and kb or pieces(cur[info.rowS])
-							-- The part of the row that shows before and after is its last `kept` pieces.
-							local stays = math.min(shownOld, shownNew)
-							local hidden = shownOld > stays and heightOf(tab, { firstPieces(row, shownOld - stays) })
-								or 0
-							info.portion = h - hidden
-							info.portionAt = math.max(0, pos - acc - hidden)
-							info.stays = stays
+							-- A row that has since aged out of retention (rowS < 1) has no row after;
+							-- the reader then goes to the top of the oldest row that is kept.
+							if info.rowS >= 1 and cur[info.rowS] then
+								local shownOld = i == a and ka or pieces(oldRows[i])
+								local shownNew = info.rowS == b and kb or pieces(cur[info.rowS])
+								-- The part of the row that shows before and after is its last `stays` pieces.
+								local stays = math.min(shownOld, shownNew)
+								local hidden = shownOld > stays
+										and heightOf(tab, { firstPieces(row, shownOld - stays) })
+									or 0
+								info.portion = h - hidden
+								info.portionAt = math.max(0, pos - acc - hidden)
+								info.stays = stays
+							end
 							break
 						end
 						acc = acc + h
@@ -816,10 +821,11 @@ local function prefixToggle(chat, rebuild, ...)
 				local newCommon = heightOf(tab, slice(rows, info.common, info.sN))
 				local pos = math.max(0, -info.y - top)
 				if info.rowS then
-					-- In a row above the first fully shown shared one: the same row, the same
-					-- distance from its end, which is the part that shows both before and after
-					-- (or the same share of it when the same pieces show).
-					if info.rowS < info.b then
+					-- In a row above the first fully shown shared one: the same row, and the same share of
+					-- the part of it that shows both before and after (its last pieces), whatever height
+					-- that part has now. A row that is gone goes to the top of the oldest one kept.
+					if info.rowS < info.b or info.rowS < 1 or not rows[info.rowS] or not info.stays then
+						-- The row is gone or no longer shown: the top of the oldest row that is.
 						y = 0
 					else
 						local acc = 0

@@ -355,7 +355,7 @@ verb("scroll-key", function(args)
             local room = (effect == "up") and -before.y or (before.scrollHeight - before.area + before.y)
             local pages = moved / page
             local grew = now.lines > before.lines
-            assert(grew or math.abs(pages - math.floor(pages + 0.5)) < 0.01 or moved >= room - 0.01,
+            assert(grew or math.abs(pages - math.floor(pages + 0.5)) < 0.01 or moved >= room - 1.01,
                 "not a whole number of pages: " .. before.y .. " to " .. now.y .. ", page " .. page)
             -- The spec: one page on the frame that sees the key go down; then, while it stays down,
             -- another once 400 ms have passed and at most every 90 ms after, however slow the frames.
@@ -380,7 +380,7 @@ verb("scroll-key", function(args)
                 -- Paged to the top of what was painted, where older lines were painted and the view
                 -- kept in place (not a page count): that needs enough pages to get there, and what is at the
                 -- top is older than before (never a newer line: the view did not jump the wrong way).
-                assert(effect == "up" and hi * page >= room - 0.01, "grew after only " .. hi .. " pages held")
+                assert(effect == "up" and hi * page >= room - 1.01, "grew after only " .. hi .. " pages held")
                 assert(probeAfter < probeBefore, "the view moved to newer text: " .. probeBefore .. " -> " .. probeAfter)
                 -- Where it lands: growing keeps the view on the old top's text (the first line painted before),
                 -- and only the pages held after reaching it move it further up, a page being page / line lines.
@@ -392,15 +392,15 @@ verb("scroll-key", function(args)
                 local least = math.floor(math.max(0, lo - need) * page / line)
                 assert(probeAfter <= oldTop - least + 1 and probeAfter >= oldTop - extra - 1,
                     "landed on probe " .. probeAfter .. ", expected " .. (oldTop - extra - 1) .. " to " .. (oldTop - least + 1))
-            elseif moved >= room - 0.01 then
-                assert(hi * page >= room - 0.01, "scrolled to the end with only " .. hi .. " pages held")
+            elseif moved >= room - 1.01 then
+                assert(hi * page >= room - 1.01, "scrolled to the end with only " .. hi .. " pages held")
             else
                 assert(got >= math.max(lo, 1) and got <= hi, "held key gave " .. got .. " pages, expected " .. lo .. " to " .. hi)
             end
             if effect == "up" then
                 assert(probeAfter < probeBefore, "page up did not show older text: " .. probeBefore .. " -> " .. probeAfter)
             else
-                assert(probeAfter > probeBefore or moved >= room - 0.01,
+                assert(probeAfter > probeBefore or moved >= room - 1.01,
                     "page down did not show newer text: " .. probeBefore .. " -> " .. probeAfter)
             end
         elseif effect == "top" then

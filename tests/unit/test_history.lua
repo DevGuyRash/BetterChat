@@ -578,3 +578,27 @@ chat:updateChatPrefixSettings()
 assert(ph.laidPieces[1] == "mid" and ph.laidPieces[2] == "last" and ph.laidPieces[3] == "first136")
 assert(math.abs(ph.y + 14.7) < 0.05 and viewTop(ph) == "last", "same share of the surviving part: " .. ph.y)
 chat.tabs[4] = nil
+
+-- The anchored row ages out: history 100, m1-m100, jump to the oldest, the reader 3 px into m1, m101 arrives
+-- held (m1 leaves retention), then a prefix toggle. It must not fail, and the reader goes to the top of the
+-- oldest row kept (m2).
+H.setKept(chat, 100)
+local ao = newTab(20)
+chat.tabs[4] = ao
+for i = 1, 100 do
+	deliver(ao, i)
+end
+chat.chatText = ao
+H.revealAll(ao)
+assert(#ao.chatTextLines == 100 and ao.chatTextLines[1] == "m1 <LINE> ")
+ao.y = -3
+H.tick(chat, 27000, false)
+assert(ao.bcHold == true and viewTop(ao) == "m1")
+deliver(ao, 101)
+assert(ao.chatMessages[1].getTextWithPrefix() == "m2" and #ao.bcDropped == 1)
+chat.updateChatPrefixSettings = ISChat.updateChatPrefixSettings
+chat:updateChatPrefixSettings()
+assert(#ao.chatTextLines == 100 and ao.chatTextLines[1] == "m2 <LINE> ")
+assert(ao.y == 0 and viewTop(ao) == "m2", "the top of the oldest row kept: " .. ao.y)
+chat.tabs[4] = nil
+H.setKept(chat, 500)
