@@ -265,13 +265,21 @@ pub fn run(suite: Option<&str>) -> Result<()> {
     let now = SystemTime::now().duration_since(UNIX_EPOCH)?.as_millis();
     let dir = Path::new(".lab").join(format!("{suite}-{now}-{}", std::process::id()));
     eprintln!("Evidence: {}", dir.display());
+    // By default a held lab slot fails at once (exit 75). LAB_WAIT_MAX=<seconds> queues for the
+    // slot instead, since the slot is shared with other sessions and polling for it can starve.
+    let wait: Vec<String> = match std::env::var("LAB_WAIT_MAX") {
+        Ok(seconds) if seconds.parse::<u32>().is_ok() => vec!["--wait-max".into(), seconds],
+        _ => vec!["--no-wait".into()],
+    };
     let mut child = Command::new("taskset")
         .args([
             "-c",
             "0,1",
             "stagehand",
             "scenario",
-            "--no-wait",
+        ])
+        .args(&wait)
+        .args([
             "--attempts",
             "1",
             "--software-gl",
