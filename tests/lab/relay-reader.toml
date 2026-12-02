@@ -5,7 +5,7 @@ send = '''client0 lua local inputPath="BetterChat/probe.txt"; local w=assert(get
 expect = "binary reader verified"
 
 [[step]]
-send = '''client0 lua local f=require("BetterChat/Bridge/GameFiles"); local w=assert(getFileWriter("BetterChat/inbound.log",true,false)); w:write("A\r\nB"); w:close(); assert(f.readBounded("inbound.log",4)=="A\r\nB"); assert(f.readBounded("inbound.log",3)==nil); assert(f.readBounded("other.log",4)==nil); w=assert(getFileWriter("BetterChat/inbound.log",true,false)); w:write(string.rep("Y",70000)); w:close(); assert(f.readBounded("inbound.log",64)==nil); return "bounded reader verified"'''
+send = '''client0 lua local f=require("BetterChat/Bridge/GameFiles"); local w=assert(getFileWriter("BetterChat/inbound.log",true,false)); w:write("A\r\nB\n"); w:close(); assert(f.readBounded("inbound.log",5)=="A\r\nB\n"); assert(f.readBounded("inbound.log",4)==nil); w=assert(getFileWriter("BetterChat/inbound.log",true,false)); w:write("A\r\nB"); w:close(); assert(f.readBounded("inbound.log",4)==nil); assert(f.readBounded("other.log",4)==nil); w=assert(getFileWriter("BetterChat/inbound.log",true,false)); w:write(string.rep("Y",70000)); w:close(); assert(f.readBounded("inbound.log",64)==nil); return "bounded reader verified"'''
 expect = "bounded reader verified"
 
 [[step]]

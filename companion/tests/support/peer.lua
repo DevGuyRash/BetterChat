@@ -25,16 +25,53 @@ local function path(name)
     local fixed = assert(name:match("^BetterChat/([%w%-]+%.log)$"))
     return directory .. fixed
 end
+-- Behaves like java.io.BufferedReader over a live file, including its skipLF
+-- state: readLine ends a line at LF, CR or CRLF but strips the delimiter, and a
+-- CR leaves the reader skipping one following LF until the next read, skip or
+-- readLine (mark and reset save and restore that state).
 getFileReader = function(name)
     local f = io.open(path(name), "rb")
     if not f then return nil end
-    local mark
+    local mark, markSkip, skipLF = 0, false, false
+    local function peek()
+        local c = f:read(1)
+        if c then assert(f:seek("cur", -1)) end
+        return c
+    end
+    local function dropLF()
+        if skipLF then
+            skipLF = false
+            if peek() == "\n" then f:read(1) end
+        end
+    end
     return {
-        mark = function() mark = assert(f:seek()) end,
-        reset = function() assert(f:seek("set", mark)) end,
-        skip = function(_, n) return #(f:read(n) or "") end,
-        read = function() local c = f:read(1); return c and c:byte() or -1 end,
-        readLine = function() return f:read("*l") end,
+        mark = function() mark, markSkip = assert(f:seek()), skipLF end,
+        reset = function() assert(f:seek("set", mark)); skipLF = markSkip end,
+        skip = function(_, n)
+            dropLF()
+            return #(f:read(n) or "")
+        end,
+        read = function()
+            dropLF()
+            local c = f:read(1)
+            return c and c:byte() or -1
+        end,
+        readLine = function()
+            dropLF()
+            local out = {}
+            while true do
+                local c = f:read(1)
+                if c == nil then
+                    return #out > 0 and table.concat(out) or nil
+                elseif c == "\n" then
+                    return table.concat(out)
+                elseif c == "\r" then
+                    skipLF = true
+                    return table.concat(out)
+                end
+                out[#out + 1] = c
+            end
+        end,
         close = function() assert(f:close()) end,
     }
 end

@@ -50,6 +50,7 @@ public final class RelayPollBench {
         var options = platform.newTable();
         options.rawset(1, args[2]);
         options.rawset(2, args.length > 3 ? args[3] : "1");
+        options.rawset(3, args.length > 5 ? args[5] : "");
         env.rawset("ARGS", options);
         vm.call(LuaCompiler.loadstring(Files.readString(Path.of(args[1])), args[1], env), new Object[0]);
     }
