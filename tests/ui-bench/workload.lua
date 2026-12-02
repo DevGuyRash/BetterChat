@@ -81,6 +81,29 @@ draft("whisper", "Player 001", string.rep("x", 165))
 measure("whisper-frame", 512, frame, function()
 	assert(field.visible and entry.text:len() == 165)
 end)
+-- The scroll bar and both jump buttons shown: the chat's tick, the history
+-- check, the key polling and the three widgets drawn.
+local Scroll = require("BetterChat/UI/Scroll")
+Scroll.configure("ends", true)
+local scrollWidgets = {}
+for _, child in pairs(CHAT.children) do
+	if child.Type == "BCJumpButton" or child.Type == "BCScrollTrack" then
+		scrollWidgets[#scrollWidgets + 1] = child
+	end
+end
+assert(#scrollWidgets == 3)
+local function frameWithScroll()
+	frame()
+	for i = 1, #scrollWidgets do
+		if scrollWidgets[i].visible then
+			scrollWidgets[i]:prerender()
+		end
+	end
+end
+measure("whisper-frame-scroll-widgets", 512, frameWithScroll, function()
+	assert(scrollWidgets[3].visible and scrollWidgets[1].visible, "scroll widgets shown")
+end)
+Scroll.configure("off", false)
 local toast = require("BetterChat/UI/Toast")
 local cards = {}
 for i = 1, 3 do

@@ -109,6 +109,10 @@ function Mentions.install()
 	ISChat.updateChatPrefixSettings = function(self, ...)
 		updatePrefixes(self, ...)
 		remark(self)
+		-- Whoever remembers rows (the chat history) takes them as marked.
+		if Mentions.afterRemark then
+			Mentions.afterRemark(self)
+		end
 	end
 end
 

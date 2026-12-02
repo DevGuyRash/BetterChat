@@ -64,6 +64,7 @@ local function attach()
 	-- History first: its wrappers sit inside Mentions', which re-marks lines
 	-- after the history has been cut to its window.
 	History.setDecorator(Mentions.decorate)
+	Mentions.afterRemark = History.recapture
 	History.install()
 	Mentions.install()
 	Scroll.attach(chat)

@@ -36,6 +36,7 @@ local state = {
 	key = { mode = "", bar = false, tx = 0, ty = 0, tw = 0, th = 0, used = -1, bx = 0, by = 0, bw = 0, bh = 0 },
 	pageUp = {},
 	pageDown = {},
+	dragging = false,
 }
 
 local function lineHeight(tab)
@@ -74,7 +75,7 @@ function Scroll.act(action)
 	if action == "pageUp" then
 		-- At the top of what is painted, paint older messages now so a held
 		-- key keeps going.
-		History.tick(chat)
+		History.tick(chat, getTimestampMs(), false)
 	end
 end
 
@@ -145,6 +146,10 @@ function Track:prerender()
 	if not tab or not ScrollNav.scrollable(tab:getScrollHeight(), tab:getScrollAreaHeight()) then
 		return
 	end
+	if self.dragging then
+		-- Keep the thumb under the pointer when the text under it grew.
+		self:drag()
+	end
 	local top, h = self:thumb()
 	local c = t.dim
 	if self.dragging then
@@ -163,6 +168,7 @@ function Track:onMouseDown(_x, y)
 	local top, h = self:thumb()
 	if y >= top and y < top + h then
 		self.dragging, self.grab = true, y - top
+		state.dragging = true
 		self:setCapture(true)
 	elseif y < top then
 		Scroll.act("pageUp")
@@ -197,6 +203,7 @@ end
 
 function Track:onMouseUp(_x, _y)
 	self.dragging = false
+	state.dragging = false
 	self:setCapture(false)
 	return true
 end
@@ -217,7 +224,7 @@ end
 -- The width kept clear at the right of the text, per tab. Vanilla's own
 -- margin stays when it is already wider.
 local function applyReserve(tab, reserve)
-	tab.bcBaseMargin = tab.bcBaseMargin or tab.marginRight
+	tab.bcBaseMargin = tab.bcBaseMargin or tab.marginRight or 0
 	local want = math.max(tab.bcBaseMargin, reserve)
 	if tab.marginRight ~= want then
 		tab.marginRight = want
@@ -306,7 +313,7 @@ local function tick(chat)
 		show(false, false)
 		return
 	end
-	History.tick(chat)
+	History.tick(chat, getTimestampMs(), state.dragging)
 	pollKeys(chat)
 	if state.mode == "off" and not state.bar then
 		show(false, false)
@@ -326,7 +333,7 @@ local function tick(chat)
 	local y, scrollH, area = tab:getYScroll(), tab:getScrollHeight(), tab:getScrollAreaHeight()
 	if hasButtons then
 		state.up.bcAlpha, state.down.bcAlpha = alpha, alpha
-		state.up.disabled = ScrollNav.atTop(y) and #tab.chatTextLines >= #tab.chatMessages
+		state.up.disabled = ScrollNav.atTop(y) and not History.hasOlder(tab)
 		state.down.disabled = ScrollNav.atBottom(y, scrollH, area)
 	end
 	if hasTrack then
