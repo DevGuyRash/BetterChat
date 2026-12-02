@@ -160,69 +160,97 @@ local function time(n, operation)
 	return cpu() - t, wall() - w, bytes() - b
 end
 
--- The mod's own history code on the same vanilla functions. `held` is the
--- kept size; the window is what the chat paints.
+-- The mod's own history code on the same vanilla functions.
 local History = require("BetterChat/UI/History")
-local function mod(kept)
-	ISChat.maxLine = History.BASE
-	local tab = newTab()
-	tab.tabID = 0
-	chat.tabs, chat.chatText = { tab }, tab
+ISChat.maxLine = 50
+local BOTTOM = -1e9
+
+local function fresh(kept, tabCount)
+	ISChat.maxLine = 50
+	chat.tabs = {}
+	for id = 0, tabCount - 1 do
+		local tab = newTab()
+		tab.tabID = id
+		tab.yScroll = BOTTOM
+		chat.tabs[#chat.tabs + 1] = tab
+	end
+	chat.chatText = chat.tabs[1]
 	History.setKept(chat, kept)
-	tab.yScroll = -1e9
-	return tab
+	return chat.tabs
 end
 
--- A message at the bottom with the window at its base: the cost the player
--- sees whatever the kept size (the held messages only sit in a table).
+local serial = 0
+-- One incoming message as the game and the mod handle it.
+local function deliver(tab)
+	serial = serial + 1
+	local m = message(serial)
+	vanillaAdd(m, tab.tabID)
+	History.onMessage(m, tab.tabID)
+end
+
+local function fill(tab, count)
+	for _ = 1, count do
+		deliver(tab)
+	end
+end
+
+-- At the newest line with the window at its base: the cost the player sees
+-- whatever the kept size (the held messages only sit in a table), and the
+-- once-a-frame check.
 for _, kept in ipairs({ 50, 100, 200, 500 }) do
-	local tab = mod(kept)
-	-- Vanilla never trims what it holds; the mod's listener does after each message.
-	local function deliver(i)
-		local m = message(i)
-		vanillaAdd(m, 0)
-		History.onMessage(m, 0)
-	end
-	for i = 1, kept + 20 do
-		deliver(i)
-	end
-	local spent, elapsed, allocated = time(100, function(i)
-		deliver(5000 + i)
+	local tabs = fresh(kept, 1)
+	fill(tabs[1], kept + 20)
+	local spent, elapsed, allocated = time(100, function()
+		deliver(tabs[1])
 	end)
-	result("bottom", kept, History.window(), 100, spent, elapsed, allocated)
-	local frame = function()
+	result("bottom", kept, 51, 100, spent, elapsed, allocated)
+	spent, elapsed, allocated = time(1000, function()
 		History.tick(chat)
-	end
-	spent, elapsed, allocated = time(1000, frame)
-	result("tick", kept, History.window(), 1000, spent, elapsed, allocated)
+	end)
+	result("tick", kept, 51, 1000, spent, elapsed, allocated)
 end
 
--- Reading back: the window is as wide as what is kept; layout waits.
+-- Reading back through a wide window: layout waits. `reveal` is the one-time
+-- cost of painting everything (a jump to the oldest line), `held` the cost of a
+-- message while it waits, and `return` the cost of getting back to the newest
+-- line (one layout of the short window).
 for _, kept in ipairs({ 100, 200, 500 }) do
-	local tab = mod(kept)
-	for i = 1, kept + 20 do
-		local m = message(i)
-		vanillaAdd(m, 0)
-		History.onMessage(m, 0)
-	end
+	local tabs = fresh(kept, 1)
+	local tab = tabs[1]
+	fill(tab, kept + 20)
+	local spent, elapsed, allocated
 	History.revealAll(tab)
-	-- Reading at the top of a wide window: the next frame holds layout.
+	local t0, w0, b0 = cpu(), wall(), bytes()
+	History.toBottom(tab)
+	result("return", kept, 51, 1, cpu() - t0, wall() - w0, bytes() - b0)
+	tab.yScroll = BOTTOM
+	t0, w0, b0 = cpu(), wall(), bytes()
+	History.revealAll(tab)
+	result("reveal", kept, #tab.chatTextLines, 1, cpu() - t0, wall() - w0, bytes() - b0)
 	tab.yScroll = 0
 	History.tick(chat)
 	assert(tab.bcHold == true, "layout is held while reading back")
-	local spent, elapsed, allocated = time(100, function(i)
-		local m = message(9000 + i)
-		vanillaAdd(m, 0)
-		History.onMessage(m, 0)
+	spent, elapsed, allocated = time(100, function()
+		deliver(tab)
 	end)
-	result("held", kept, History.window(), 100, spent, elapsed, allocated)
-	-- The one-time cost of painting the whole window.
-	tab.bcHold = false
-	spent, elapsed, allocated = time(5, function()
-		History.revealAll(tab)
-		tab.chatTextLines = {}
+	result("held", kept, #tab.chatTextLines, 100, spent, elapsed, allocated)
+end
+
+-- Two tabs, one of them read back through a wide window: the other tab keeps
+-- vanilla's cost.
+do
+	local tabs = fresh(500, 2)
+	fill(tabs[1], 520)
+	fill(tabs[2], 520)
+	History.revealAll(tabs[1])
+	tabs[1].yScroll = 0
+	History.tick(chat)
+	assert(tabs[1].bcHold == true, "the first tab is held")
+	local spent, elapsed, allocated = time(100, function()
+		deliver(tabs[2])
 	end)
-	result("reveal", kept, History.window(), 5, spent, elapsed, allocated)
+	result("other-tab", 500, #tabs[2].chatTextLines, 100, spent, elapsed, allocated)
+	assert(#tabs[2].chatTextLines == 51, "the other tab stays at vanilla's lines")
 end
 
 -- Every kept size painted whole (vanilla's panel limit is 500 lines), then

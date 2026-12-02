@@ -50,8 +50,10 @@ local full = { x = 0, y = 22, w = 480, h = 20, used = 450 }
 assert(N.layout("tabs", false, text, full) == nil, "tabs fill the bar")
 assert(N.layout("tabs", true, text, full).up == nil and N.layout("tabs", true, text, full).track, "bar only")
 assert(N.layout("tabs", false, text, { x = 0, y = 22, w = 480, h = 10, used = 100 }) == nil, "bar too short")
-local single = N.layout("tabs", true, text, nil)
+local single = N.layout("tabs", false, text, nil)
 assert(at(single.up) == at(top.up) and at(single.down) == at(top.down), "no tab bar: the top of the text")
+assert(single.track == nil and single.reserve == 19, "and no scroll bar unless asked for")
+assert(rect(N.layout("tabs", true, text, nil).track) == "465,80,12,110")
 
 -- The thumb in a 110 px track for 1000 px of text in a 200 px area: 110 * 200 / 1000 = 22 px tall,
 -- at 0 for the oldest line, 88 (the free 110 - 22) for the newest, half way for half way.

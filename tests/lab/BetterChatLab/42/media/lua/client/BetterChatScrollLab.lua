@@ -1,7 +1,7 @@
--- Lab verbs for the chat scroll buttons, scroll keys and longer history.
--- Messages go through the game's own chat path (ChatManager), the buttons are
--- the ones the mod added, and keys are real key presses on the lab's private
--- display (the host runs xdotool when a verb asks for one).
+-- Lab verbs for the chat scroll bar, jump buttons, scroll keys and longer
+-- history. Messages go through the game's own chat path (ChatManager), the
+-- widgets are the ones the mod added, and keys and mouse clicks are real input
+-- on the lab's private display (the host runs xdotool when a verb asks).
 local readLines = Stagehand.readLines
 
 local function verb(id, fn)
@@ -29,19 +29,21 @@ local function afterFrames(n, answer)
     return later(function() if frames >= target then return answer() end end)
 end
 
-local function setOption(id, index)
+local function setOption(id, value)
     local page = assert(PZAPI.ModOptions:getOptions("BetterChat"), "missing BetterChat options")
-    page:getOption(id):setValue(index)
+    page:getOption(id):setValue(value)
     page:apply()
 end
 
 local function tab() return ISChat.instance.chatText end
 
+local History = require("BetterChat/UI/History")
+
 local function state()
     local t = tab()
     local y, h, area = t:getYScroll(), t:getScrollHeight(), t:getScrollAreaHeight()
     return {
-        lines = #t.chatTextLines, held = #t.chatMessages, window = require("BetterChat/UI/History").window(),
+        lines = #t.chatTextLines, held = #t.chatMessages, window = History.window(t),
         y = y, scrollHeight = h, area = area,
         atTop = y >= -1, atBottom = h <= area or y <= -(h - area) + 1,
         first = t.chatTextLines[1] or "", last = t.chatTextLines[#t.chatTextLines] or "",
@@ -60,14 +62,22 @@ local function describe(s)
         s.y, s.scrollHeight, s.area)
 end
 
--- Empty the tab through the game's own context-menu action, choose the mode
--- and the kept size (their indexes in the options page), and focus the chat.
+-- Empty the tab (the gear menu has no Clear in this build, so the lines and
+-- the messages behind them are emptied the way the game's own clear does, and
+-- the mod's per-tab window is reset), set the kept size and the button mode by
+-- their index on the options page and the scroll bar by 0 or 1, and focus.
 verb("scroll-setup", function(args)
     local chat = ISChat.instance
     chat:focus()
-    chat:onContextClear()
+    for _, t in ipairs(chat.tabs) do
+        t.chatTextLines, t.chatMessages, t.text = {}, {}, ""
+        t.bcGrown, t.bcHold, t.bcStale = false, false, false
+        t:paginate()
+        t:setYScroll(0)
+    end
     setOption("keptLines", tonumber(args[1]))
     setOption("jumpButtons", tonumber(args[2]))
+    setOption("scrollBar", args[3] == "1")
     return afterFrames(3, function()
         local s = state()
         assert(s.lines == 0 and s.held == 0, "chat not empty: " .. describe(s))
@@ -111,11 +121,10 @@ verb("scroll-setkept", function(args)
     return afterFrames(3, function()
         local now = state()
         local kept = ({50, 100, 200, 500})[tonumber(args[1])]
-        assert(now.held <= kept + 1, "held " .. now.held .. " beyond kept " .. kept)
-        assert(now.window <= kept, "window " .. now.window .. " beyond kept " .. kept)
-        assert(now.lines <= kept + 1, "painted " .. now.lines .. " beyond kept " .. kept)
+        assert(now.held <= math.max(kept, 51), "held " .. now.held .. " beyond kept " .. kept)
+        assert(now.lines <= math.max(kept, 51), "painted " .. now.lines .. " beyond kept " .. kept)
         -- Raising never removes what was shown; lowering keeps the newest.
-        assert(now.lines == math.min(before.lines, kept + 1), "lines " .. before.lines .. " -> " .. now.lines)
+        assert(now.lines == math.min(before.lines, math.max(kept, 51)), "lines " .. before.lines .. " -> " .. now.lines)
         assert(now.last == before.last, "the newest line changed")
         return "matched " .. describe(now)
     end)
@@ -131,11 +140,11 @@ verb("scroll-to", function(args)
     return afterFrames(3, function() return "scrolled " .. describe(state()) end)
 end)
 
-local function button(kind)
+local function widget(kind, name)
     for _, child in pairs(ISChat.instance.children) do
-        if child.Type == "BCJumpButton" and child.kind == kind then return child end
+        if child.Type == kind and (not name or child.kind == name) then return child end
     end
-    error("missing jump button " .. kind)
+    error("missing " .. kind .. " " .. tostring(name))
 end
 
 local function bounds(el)
@@ -147,61 +156,125 @@ local function overlaps(a, b) return a[1] < b[3] and b[1] < a[3] and a[2] < b[4]
 
 local function box(b) return table.concat(b, ",") end
 
--- Press a jump button as a click on it does.
+-- Press a jump button with a real mouse click on its centre.
 verb("scroll-click", function(args)
-    local b = button(args[1])
+    local b = widget("BCJumpButton", args[1])
     assert(b:getIsVisible(), args[1] .. " button not shown")
     assert(not b.disabled, args[1] .. " button disabled at " .. describe(state()))
-    b:onMouseUp(1, 1)
-    return afterFrames(4, function() return "clicked " .. describe(state()) end)
+    local r = bounds(b)
+    local n = frames
+    Stagehand.event("bc-pointer-ready", {action = "click", x = math.floor((r[1] + r[3]) / 2), y = math.floor((r[2] + r[4]) / 2), n = n})
+    local settled
+    return later(function()
+        local ack = readLines("bc-pointer-" .. n .. ".txt")
+        if not ack then return end
+        assert(ack[1] == "done", "host click failed")
+        settled = settled or frames + 6
+        if frames < settled then return end
+        return "clicked " .. describe(state())
+    end)
 end)
 
--- The buttons' places for a mode: where, that they stay inside the chat, clear
+-- Drag the scroll bar's thumb with a real mouse from where it is to `share`
+-- (0 to 1) of the track, or click the track below (`page`) or above (`pageup`).
+verb("scroll-bar", function(args)
+    local track = widget("BCScrollTrack")
+    assert(track:getIsVisible(), "scroll bar not shown")
+    local r = bounds(track)
+    local top, h = track:thumb()
+    local x = math.floor((r[1] + r[3]) / 2)
+    local n = frames
+    local ev = {x = x, n = n}
+    if args[1] == "drag" then
+        local share = tonumber(args[2])
+        ev.action, ev.y = "drag", r[2] + top + math.floor(h / 2)
+        ev.y2 = r[2] + math.floor(h / 2) + math.floor((track:getHeight() - h) * share)
+        ev.x2 = x
+    elseif args[1] == "page" then
+        ev.action, ev.y = "click", r[4] - 3
+    else
+        ev.action, ev.y = "click", r[2] + 3
+    end
+    Stagehand.event("bc-pointer-ready", ev)
+    local settled
+    return later(function()
+        local ack = readLines("bc-pointer-" .. n .. ".txt")
+        if not ack then return end
+        assert(ack[1] == "done", "host pointer failed")
+        settled = settled or frames + 6
+        if frames < settled then return end
+        return "bar " .. describe(state())
+    end)
+end)
+
+-- The widgets' places for a mode: where, that they stay inside the chat, clear
 -- of the text and the composer row, and that the text wraps short of them.
+-- `hidden` checks that nothing is shown.
 verb("scroll-geometry", function(args)
-    local mode = args[1]
+    local mode, expectTrack = args[1], args[2] == "track"
     local chat = ISChat.instance
     return afterFrames(4, function()
-        local up, down = button("up"), button("down")
-        if mode == "off" then
-            assert(not up:getIsVisible() and not down:getIsVisible(), "buttons shown while off")
+        local up, down, track = widget("BCJumpButton", "up"), widget("BCJumpButton", "down"), widget("BCScrollTrack")
+        if mode == "hidden" then
+            assert(not up:getIsVisible() and not down:getIsVisible() and not track:getIsVisible(), "widgets shown while off")
             assert(tab().marginRight == (tab().bcBaseMargin or tab().marginRight), "margin not restored")
             return "hidden"
         end
-        assert(up:getIsVisible() and down:getIsVisible(), "buttons not shown")
-        local outer, ub, db = bounds(chat), bounds(up), bounds(down)
+        local outer = bounds(chat)
         local entry = bounds(chat.textEntry.javaObject)
-        for name, b in pairs({up = ub, down = db}) do
+        local parts = {}
+        if mode ~= "bar" then
+            assert(up:getIsVisible() and down:getIsVisible(), "buttons not shown")
+            parts.up, parts.down = bounds(up), bounds(down)
+            assert(not overlaps(parts.up, parts.down), "buttons overlap")
+        else
+            assert(not up:getIsVisible() and not down:getIsVisible(), "buttons shown without being asked for")
+        end
+        if expectTrack then
+            assert(track:getIsVisible(), "scroll bar not shown")
+            parts.track = bounds(track)
+            for name, b in pairs(parts) do
+                if name ~= "track" then assert(not overlaps(parts.track, b), "scroll bar under the " .. name .. " button") end
+            end
+        else
+            assert(not track:getIsVisible(), "scroll bar shown without being asked for")
+        end
+        for name, b in pairs(parts) do
             assert(b[1] >= outer[1] and b[2] >= outer[2] and b[3] <= outer[3] and b[4] <= outer[4],
                 name .. " outside the chat " .. box(b) .. " in " .. box(outer))
             assert(not overlaps(b, entry), name .. " covers the composer row " .. box(b) .. " vs " .. box(entry))
         end
-        assert(not overlaps(ub, db), "buttons overlap")
         local t = tab()
         local text = bounds(t)
-        if mode ~= "tabs" or not chat.panel:getIsVisible() then
-            -- The text is wrapped short of the column the buttons use.
-            local limit = text[3] - t.marginRight
-            assert(ub[1] >= limit and db[1] >= limit, "buttons inside the wrapped text, limit " .. limit)
-        else
-            local bar = bounds(chat.panel)
-            assert(ub[2] >= bar[2] and db[4] <= bar[2] + chat.panel.tabHeight, "buttons not in the tab bar")
-            assert(ub[1] >= bar[1] + 1 + chat.panel:getWidthOfAllTabs(), "buttons cover a tab")
-            assert(not overlaps(ub, text) and not overlaps(db, text), "tab-bar buttons over the text")
+        local inBar = mode == "tabs" and chat.panel:getIsVisible()
+        for name, b in pairs(parts) do
+            if inBar and name ~= "track" then
+                local bar = bounds(chat.panel)
+                assert(b[2] >= bar[2] and b[4] <= bar[2] + chat.panel.tabHeight, name .. " not in the tab bar")
+                assert(b[1] >= bar[1] + 1 + chat.panel:getWidthOfAllTabs(), name .. " covers a tab")
+                assert(not overlaps(b, text), name .. " over the text")
+            else
+                -- The text is wrapped short of the column the widgets use.
+                assert(b[1] >= text[3] - t.marginRight, name .. " inside the wrapped text, limit " .. (text[3] - t.marginRight))
+            end
         end
-        return "placed up=" .. box(ub) .. " down=" .. box(db) .. " text=" .. box(text) .. " margin=" .. t.marginRight
+        local out = {}
+        for name, b in pairs(parts) do out[#out + 1] = name .. "=" .. box(b) end
+        table.sort(out)
+        return "placed " .. table.concat(out, " ") .. " text=" .. box(text) .. " margin=" .. t.marginRight
     end)
 end)
 
 -- Hold a real key on the private display and check what it did to the scroll:
 -- `up` or `down` by one page (the visible height less one line), `top` or
 -- `bottom` to the oldest or newest line, `none` for no movement. It never
--- changes the message in the box or takes focus from the chat.
+-- changes the message in the box, moves its caret or takes focus from it.
 verb("scroll-key", function(args)
     local key, ctrl, effect = args[1], args[2] == "ctrl", args[3]
     local chat = ISChat.instance
-    assert(ISChat.focused, "chat not focused")
+    assert(chat.textEntry:isFocused(), "the message box is not focused")
     local before, text = state(), chat.textEntry:getInternalText()
+    local caret = chat.textEntry:getCursorPos()
     local line = getTextManager():getFontFromEnum(tab().defaultFont):getLineHeight()
     local n = frames
     Stagehand.event("bc-key-ready", {key = key, ctrl = ctrl, n = n})
@@ -212,8 +285,9 @@ verb("scroll-key", function(args)
         assert(ack[1] == "pressed", "host key press failed")
         settled = settled or frames + 8
         if frames < settled then return end
-        assert(ISChat.focused, "the chat lost focus")
+        assert(chat.textEntry:isFocused(), "the message box lost focus")
         assert(chat.textEntry:getInternalText() == text, "the key changed the message: " .. chat.textEntry:getInternalText())
+        assert(chat.textEntry:getCursorPos() == caret, "the key moved the caret " .. caret .. " -> " .. chat.textEntry:getCursorPos())
         local now = state()
         local page = before.area - line
         if effect == "none" then

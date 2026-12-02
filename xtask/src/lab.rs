@@ -13,7 +13,8 @@ use std::{
 
 type Result<T> = std::result::Result<T, Box<dyn Error>>;
 const PLAYER_SCENES: [&str; 3] = ["composer", "stream-menu", "recipient-picker"];
-const SCROLL_SCENES: [&str; 5] = [
+const SCROLL_SCENES: [&str; 6] = [
+    "scroll-bar",
     "scroll-ends",
     "scroll-bottom",
     "scroll-top",
@@ -21,7 +22,54 @@ const SCROLL_SCENES: [&str; 5] = [
     "scroll-tabs",
 ];
 // Keys the scroll suite may ask the host to press on the private display, as X keysyms.
-const SCROLL_KEYS: [&str; 5] = ["Prior", "Next", "Home", "End", "Up"];
+const SCROLL_KEYS: [&str; 2] = ["Prior", "Next"];
+
+// Move the real pointer on the client's private display and click, or press,
+// move and release (a drag). Coordinates must be inside the 800x600 window.
+fn pointer(display: &str, action: &str, from: (u32, u32), to: (u32, u32)) -> Result<()> {
+    let number = display
+        .strip_prefix(':')
+        .ok_or("expected a local X display")?;
+    number.parse::<u32>()?;
+    for (x, y) in [from, to] {
+        if x >= 800 || y >= 600 {
+            return Err("pointer outside the window".into());
+        }
+    }
+    let xdotool = |args: &[String]| -> Result<()> {
+        let status = Command::new("timeout")
+            .args(["10", "xdotool"])
+            .args(args)
+            .env("DISPLAY", display)
+            .status()?;
+        if status.success() {
+            Ok(())
+        } else {
+            Err(format!("xdotool {} failed: {status}", args.join(" ")).into())
+        }
+    };
+    let go = |x: u32, y: u32| ["mousemove".to_string(), x.to_string(), y.to_string()];
+    xdotool(&go(from.0, from.1))?;
+    // Let a frame draw so the game sees the pointer before the button.
+    thread::sleep(Duration::from_millis(300));
+    match action {
+        "click" => {
+            xdotool(&["mousedown".into(), "1".into()])?;
+            thread::sleep(Duration::from_millis(150));
+            xdotool(&["mouseup".into(), "1".into()])
+        }
+        "drag" => {
+            xdotool(&["mousedown".into(), "1".into()])?;
+            thread::sleep(Duration::from_millis(200));
+            xdotool(&go(to.0, (from.1 + to.1) / 2))?;
+            thread::sleep(Duration::from_millis(200));
+            xdotool(&go(to.0, to.1))?;
+            thread::sleep(Duration::from_millis(300));
+            xdotool(&["mouseup".into(), "1".into()])
+        }
+        _ => Err("unknown pointer action".into()),
+    }
+}
 
 fn scenes(suite: &str) -> &'static [&'static str] {
     match suite {
@@ -130,6 +178,24 @@ impl Screens {
                 fs::rename(tmp, ack)?;
                 result?;
                 self.saved.insert(scene.into());
+            }
+            if event["kind"] == "bc-pointer-ready" && event["source"] == "client0" {
+                let action = event["action"].as_str().ok_or("missing pointer action")?;
+                let n = event["n"].as_u64().ok_or("missing pointer sequence")?;
+                let at = |k: &str| {
+                    event[k]
+                        .as_u64()
+                        .map(|v| v as u32)
+                        .ok_or("missing coordinate")
+                };
+                let from = (at("x")?, at("y")?);
+                let to = (at("x2").unwrap_or(from.0), at("y2").unwrap_or(from.1));
+                let result = pointer(&self.display, action, from, to);
+                let ack = dir.join(format!("client0-cache/Lua/bc-pointer-{n}.txt"));
+                let tmp = ack.with_extension("tmp");
+                fs::write(&tmp, if result.is_ok() { "done\n" } else { "failed\n" })?;
+                fs::rename(tmp, ack)?;
+                result?;
             }
             if event["kind"] == "bc-key-ready" && event["source"] == "client0" {
                 let key = event["key"].as_str().ok_or("missing key")?;

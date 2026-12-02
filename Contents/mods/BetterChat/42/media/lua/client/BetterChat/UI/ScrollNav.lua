@@ -118,6 +118,7 @@ function ScrollNav.layout(mode, bar, text, tabBar)
 		end
 	end
 	local top, bottom = text.y, text.y + text.h
+	local fallback = false
 	if mode == "tabs" then
 		if tabBar then
 			local down = tabBar.x + tabBar.w - size - 1
@@ -137,8 +138,10 @@ function ScrollNav.layout(mode, bar, text, tabBar)
 			end
 			return out
 		end
-		-- A single tab has no bar to sit in: use the top of the text instead.
+		-- A single tab has no bar to sit in: use the top of the text instead
+		-- (the scroll bar only if asked for).
 		mode = "top"
+		fallback = true
 	end
 	if mode == "ends" then
 		out.up = { x = right, y = top }
@@ -147,7 +150,9 @@ function ScrollNav.layout(mode, bar, text, tabBar)
 	elseif mode == "top" then
 		out.up = { x = right, y = top }
 		out.down = { x = right, y = top + size + gap }
-		track(top + 2 * size + 2 * gap, bottom)
+		if bar or not fallback then
+			track(top + 2 * size + 2 * gap, bottom)
+		end
 	elseif mode == "bottom" then
 		local down = bottom - size
 		out.up = { x = right, y = down - size - gap }
