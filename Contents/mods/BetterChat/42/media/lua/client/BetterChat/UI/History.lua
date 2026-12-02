@@ -231,6 +231,18 @@ local function trimTop(row, keep)
 	return table.concat(parts, "\n", #parts - keep + 1)
 end
 
+-- The first `n` pieces of a row (the part above the last pieces that are kept).
+local function firstPieces(row, n)
+	local parts = {}
+	for part in string.gmatch(row .. "\n", "(.-)\n") do
+		parts[#parts + 1] = part
+		if #parts == n then
+			break
+		end
+	end
+	return table.concat(parts, "\n")
+end
+
 -- Rows from..to as painted: the first cut to the `keep` pieces that show.
 local function painted(rows, from, to, keep)
 	local out = {}
@@ -377,16 +389,12 @@ local function remember(tab)
 	end
 end
 
--- Whether someone emptied a tab's rows (vanilla's ISChat:onContextClear, which
--- the game never calls but another mod can): its row count fell since the mod
--- last looked, which nothing the mod does makes happen.
-local function cleared(tab)
-	return tab.bcN ~= nil and #tab.chatTextLines < tab.bcN
-end
-
--- Clear means cleared: forget what came before the rows that are left. The held
--- messages before them go too (so a toggle or a jump cannot bring them back),
--- and the oldest painted message is the first of those that remain.
+-- Clear means cleared: after ISChat:onContextClear (the game never calls it;
+-- a mod that clears a tab goes through it) forget what came before the rows that
+-- are left in that tab. The held messages before them go too (so a toggle or a
+-- jump cannot bring them back), the oldest painted message is the first of those
+-- that remain, and what is drawn is laid out now, held or not, so no old text
+-- stays on screen.
 local function forget(tab)
 	local messages = tab.chatMessages
 	local drop = #messages - #tab.chatTextLines
@@ -403,6 +411,8 @@ local function forget(tab)
 	tab.bcDropped, tab.bcLost, tab.bcAppended = nil, false, 0
 	tab.bcOldest = messages[1]
 	tab.bcReachKey = nil
+	layout(tab, join(tab.chatTextLines))
+	tab:setYScroll(0)
 	remember(tab)
 end
 
@@ -570,9 +580,6 @@ end
 -- Jump to the oldest line: paint everything the paginator can show, and lay
 -- out anything still waiting so the view is the real one.
 function History.revealAll(tab)
-	if cleared(tab) then
-		forget(tab)
-	end
 	local reach = math.min(#tab.chatMessages, reachOf(tab))
 	if paintedCount(tab) < reach then
 		grow(tab, reach)
@@ -596,9 +603,6 @@ function History.tick(chat, now, dragging)
 		return
 	end
 	installHold(tab)
-	if cleared(tab) then
-		forget(tab)
-	end
 	local y, scrollH, area = tab:getYScroll(), tab:getScrollHeight(), tab:getScrollAreaHeight()
 	local scrollable = ScrollNav.scrollable(scrollH, area)
 	local atBottom = ScrollNav.atBottom(y, scrollH, area)
@@ -630,9 +634,6 @@ function History.setKept(chat, n)
 	kept = clamp(n)
 	for _, tab in ipairs(chat and chat.tabs or {}) do
 		installHold(tab)
-		if cleared(tab) then
-			forget(tab)
-		end
 		ensureOldest(tab)
 		local limit = cap(tab)
 		local messages = tab.chatMessages
@@ -679,10 +680,6 @@ function History.onMessage(_, tabID)
 		return
 	end
 	for _, tab in ipairs(chat.tabs or {}) do
-		-- Every tab, whichever one the message is for: a Clear is noticed here.
-		if cleared(tab) then
-			forget(tab)
-		end
 		local messages = tab.chatMessages
 		local lines = tab.chatTextLines
 		local changed = false
@@ -785,8 +782,14 @@ local function prefixToggle(chat, rebuild, ...)
 						local h = heightOf(tab, { row })
 						if pos < acc + h or i == nDropped + common - 1 then
 							info.rowS = i - nDropped
-							info.rowShown = i == a and ka or pieces(oldRows[i])
-							info.rowOffset, info.rowHeight = pos - acc, h
+							local shownOld = i == a and ka or pieces(oldRows[i])
+							local shownNew = info.rowS == b and kb or pieces(cur[info.rowS])
+							-- The part of the row that shows before and after is its last `kept` pieces.
+							local kept = math.min(shownOld, shownNew)
+							local hidden = shownOld > kept and heightOf(tab, { firstPieces(row, shownOld - kept) }) or 0
+							info.portion = h - hidden
+							info.portionAt = math.max(0, pos - acc - hidden)
+							info.kept = kept
 							break
 						end
 						acc = acc + h
@@ -822,15 +825,14 @@ local function prefixToggle(chat, rebuild, ...)
 						for i = info.b, info.rowS - 1 do
 							acc = acc + heightOf(tab, { i == info.b and trimTop(rows[i], info.kb) or rows[i] })
 						end
-						local newShown = info.rowS == info.b and info.kb or pieces(rows[info.rowS])
+						local shownNew = info.rowS == info.b and info.kb or pieces(rows[info.rowS])
 						local row = info.rowS == info.b and trimTop(rows[info.rowS], info.kb) or rows[info.rowS]
 						local h = heightOf(tab, { row })
-						local into
-						if newShown == info.rowShown then
-							into = info.rowHeight > 0 and info.rowOffset * h / info.rowHeight or 0
-						else
-							into = math.max(0, h - (info.rowHeight - info.rowOffset))
-						end
+						local hidden = shownNew > info.kept
+								and heightOf(tab, { firstPieces(row, shownNew - info.kept) })
+							or 0
+						-- The same share of the part that stayed in view, whatever its height is now.
+						local into = hidden + (info.portion > 0 and info.portionAt / info.portion * (h - hidden) or 0)
 						y = -(top + acc + into)
 					end
 				elseif pos < info.oldAbove then
@@ -860,6 +862,17 @@ function History.install()
 	local updatePrefixes = ISChat.updateChatPrefixSettings
 	ISChat.updateChatPrefixSettings = function(self, ...)
 		prefixToggle(self, updatePrefixes, ...)
+	end
+	local clear = ISChat.onContextClear
+	if clear then
+		ISChat.onContextClear = function(self, ...)
+			clear(self, ...)
+			local tab = self.chatText
+			if tab and tab.chatMessages then
+				installHold(tab)
+				forget(tab)
+			end
+		end
 	end
 end
 

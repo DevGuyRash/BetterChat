@@ -90,12 +90,14 @@ end
 verb("scroll-setup", function(args)
     local chat = ISChat.instance
     chat:focus()
+    local shown = chat.chatText
     for _, t in ipairs(chat.tabs) do
-        t.chatTextLines, t.chatMessages, t.text = {}, {}, ""
-        t.bcGrown, t.bcHold, t.bcStale = false, false, false
-        t:paginate()
+        -- The game's own Clear, which the mod answers by forgetting what came before.
+        chat.chatText = t
+        chat:onContextClear()
         t:setYScroll(0)
     end
+    chat.chatText = shown
     setOption("keptLines", tonumber(args[1]))
     setOption("jumpButtons", tonumber(args[2]))
     setOption("scrollBar", args[3] == "1")
@@ -383,7 +385,8 @@ verb("scroll-key", function(args)
                 -- Where it lands: growing keeps the view on the old top's text (the first line painted before),
                 -- and only the pages held after reaching it move it further up, a page being page / line lines.
                 local oldTop = tonumber(tostring(before.first):match("scroll%-probe%-(%d+)"))
-                local need = math.ceil(room / page)
+                -- (the mod counts an offset of -1 as the top, as ScrollNav does)
+                local need = math.max(1, math.ceil(math.max(0, room - 1) / page))
                 local extra = math.ceil(math.max(0, hi - need) * page / line)
                 assert(oldTop, "no probe number on the first line painted before")
                 local least = math.floor(math.max(0, lo - need) * page / line)

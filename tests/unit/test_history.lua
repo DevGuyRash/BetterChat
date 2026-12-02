@@ -44,6 +44,13 @@ ISChat.updateChatPrefixSettings = function(self)
 	end
 end
 
+-- ISChat:onContextClear (ISChat.lua): the rows go, the messages stay, layout is the panel's.
+ISChat.onContextClear = function(self)
+	self.chatText.chatTextLines = {}
+	self.chatText.text = ""
+	self.chatText:paginate()
+end
+
 local function message(i, text)
 	return {
 		getTextWithPrefix = function()
@@ -69,22 +76,40 @@ local function newTab(id)
 		marginBottom = 0,
 		laidPieces = {},
 	}
-	-- One 14 px line per piece of text (a piece ends at a separator or a line
-	-- break); only the newest `maxLines` pieces are shown, as in the paginator.
+	-- One line per piece of text (a piece ends at a separator or a line break): 14 px, or 20 px
+	-- through the rest of a row after a piece with a <BIG> tag. Only the newest `maxLines` pieces
+	-- are laid out, as in the paginator, so a tag on a piece that is cut off does not count.
 	function tab:paginate()
 		self.laidOut = self.laidOut + 1
 		local all = {}
 		if self.text ~= "" then
-			for piece in string.gmatch(self.text:gsub("<LINE>", "\n") .. "\n", "(.-)\n") do
-				all[#all + 1] = (piece:gsub("^%s+", ""):gsub("%s+$", ""))
+			for row in string.gmatch(self.text:gsub("<LINE>", "\1") .. "\1", "(.-)\1") do
+				local start = true
+				for piece in string.gmatch(row .. "\n", "(.-)\n") do
+					all[#all + 1] = { text = (piece:gsub("^%s+", ""):gsub("%s+$", "")), start = start }
+					start = false
+				end
 			end
 		end
 		local shown = math.min(#all, self.maxLines or #all)
-		self.laidPieces = {}
+		self.laidPieces, self.laidHeights = {}, {}
+		local big, total = false, 0
 		for i = #all - shown + 1, #all do
-			self.laidPieces[#self.laidPieces + 1] = all[i]
+			local piece = all[i]
+			if piece.start then
+				big = false
+			end
+			local text = piece.text
+			if text:find("<BIG>", 1, true) then
+				big = true
+				text = text:gsub("<BIG>", "")
+			end
+			self.laidPieces[#self.laidPieces + 1] = text
+			local h = big and 20 or 14
+			self.laidHeights[#self.laidHeights + 1] = h
+			total = total + h
 		end
-		self.height = shown * 14
+		self.height = total
 		self.top = self.laidPieces[1]
 	end
 	function tab:getScrollHeight()
@@ -104,7 +129,14 @@ end
 
 -- The piece of text at the top of the picture, from what was laid out last.
 local function viewTop(tab)
-	return tab.laidPieces[math.floor(-tab.y / 14) + 1]
+	local at = 0
+	for i, h in ipairs(tab.laidHeights) do
+		if at + h > -tab.y then
+			return tab.laidPieces[i]
+		end
+		at = at + h
+	end
+	return nil
 end
 
 -- What ISChat.addLineInChat does (ISChat.lua), then the mod's listener.
@@ -423,63 +455,64 @@ end
 H.revealAll(c)
 assert(#c.chatTextLines == 10 and not c.bcGrown, "nothing older than the paginator shows is painted")
 
--- Clear means cleared. Vanilla's Clear empties the rows and keeps the messages; here everything before the
--- clear is forgotten for that tab: the messages go, nothing older is offered, and a jump right after
--- the Clear has nothing to show (and the button nothing to do). m1-m100, Clear, m101-m110.
-local function clear(tab)
-	tab.chatTextLines, tab.text = {}, ""
-	tab:paginate()
-end
+-- Clear means cleared, through the game's ISChat:onContextClear: the messages before the rows that are
+-- left are forgotten for that tab, what is drawn is laid out at once even while held, and nothing from
+-- before comes back by a jump, a toggle or a message in the same frame.
 local q = newTab(14)
 chat.tabs[4] = q
 for i = 1, 100 do
 	deliver(q, i)
 end
 chat.chatText = q
-clear(q)
 H.revealAll(q)
-assert(#q.chatMessages == 0 and #q.chatTextLines == 0, "a jump right after a Clear shows and keeps nothing")
-assert(not H.hasOlder(q), "and the button has nothing to do")
-for i = 101, 110 do
+q.y = -(3 * 14)
+H.tick(chat, 24000, false)
+assert(q.bcHold == true and viewTop(q) == "m4", "reading back, held")
+ISChat.onContextClear(chat)
+assert(#q.chatMessages == 0 and #q.chatTextLines == 0, "nothing is kept")
+assert(#q.laidPieces == 0 and q.y == 0 and not q.bcHold and not q.bcStale, "and nothing old is drawn")
+assert(not H.hasOlder(q))
+-- Jump to Newest, a toggle and a message on the same frame bring nothing back.
+H.toBottom(q)
+chat:updateChatPrefixSettings()
+deliver(q, 101)
+deliver(b, 999)
+for i = 102, 110 do
 	deliver(q, i)
 end
-assert(#q.chatMessages == 10 and q.bcOldest == q.chatMessages[1])
 H.revealAll(q)
-assert(#q.chatTextLines == 10 and q.chatTextLines[1] == "m101 <LINE> " and q.chatTextLines[10] == "m110 <LINE> ")
+assert(#q.chatMessages == 10 and #q.chatTextLines == 10 and q.chatTextLines[1] == "m101 <LINE> ")
 assert(not H.hasOlder(q), "no line from before the clear is offered")
+chat:updateChatPrefixSettings()
+assert(#q.chatTextLines == 10 and q.chatTextLines[1] == "m101 <LINE> ")
 chat.tabs[4] = nil
 
--- A message on another tab between the Clear and the first new row is noticed too.
+-- A Clear of a tab that was never grown, then one message on the same frame as the next.
 local q2 = newTab(16)
 chat.tabs[4] = q2
-for i = 1, 100 do
-	deliver(q2, i)
-end
-clear(q2)
-deliver(b, 999)
-for i = 101, 110 do
-	deliver(q2, i)
-end
+deliver(q2, 1)
 chat.chatText = q2
+ISChat.onContextClear(chat)
+deliver(q2, 2)
 H.revealAll(q2)
-assert(#q2.chatMessages == 10 and #q2.chatTextLines == 10 and q2.chatTextLines[1] == "m101 <LINE> ")
+assert(#q2.chatMessages == 1 and #q2.chatTextLines == 1 and q2.chatTextLines[1] == "m2 <LINE> ")
 chat.tabs[4] = nil
 
--- A Clear with a few rows left (say a mod kept the newest 5): those are what is kept.
+-- Another mod removing one row it had added is not a Clear: no message is discarded.
 local q3 = newTab(17)
 chat.tabs[4] = q3
 for i = 1, 100 do
 	deliver(q3, i)
 end
-do
-	local kept5 = {}
-	for i = 47, 51 do
-		kept5[#kept5 + 1] = q3.chatTextLines[i]
-	end
-	q3.chatTextLines = kept5
-end
-H.tick({ tabs = chat.tabs, chatText = q3 }, 24000, false)
-assert(#q3.chatMessages == 5 and q3.chatMessages[1].getTextWithPrefix() == "m96" and q3.bcOldest == q3.chatMessages[1])
+q3.chatTextLines[#q3.chatTextLines + 1] = "synthetic <LINE> "
+deliver(b, 998)
+table.remove(q3.chatTextLines)
+deliver(q3, 101)
+deliver(b, 997)
+assert(#q3.chatMessages == 101, "kept: " .. #q3.chatMessages)
+chat.chatText = q3
+H.revealAll(q3)
+assert(#q3.chatTextLines == 101 and q3.chatTextLines[1] == "m1 <LINE> ")
 chat.tabs[4] = nil
 
 -- A prefix toggle with the reader 3 px into a row the paginator shows in part: 300 messages of 3 pieces;
@@ -520,4 +553,28 @@ deliver(rr, 301, three(301))
 chat.updateChatPrefixSettings = ISChat.updateChatPrefixSettings
 chat:updateChatPrefixSettings()
 assert(rr.y == -3 and viewTop(rr) == "mid" and rr.laidPieces[3] == "first136", "kept 3 px into mid135: " .. rr.y)
+chat.tabs[4] = nil
+
+-- In a partly shown row whose surviving part changes height: 300 messages of 3 pieces, the first with a
+-- <BIG> tag that makes the row's pieces 20 px. After one held message the paginator's cutoff cuts the
+-- tag of message 135 off, so the part of it that stays in view (mid, last) goes from 40 px to 28 px. A
+-- reader 1 px into "last" (21 px into that part, of 40) is 21/40 of the way into it afterwards:
+-- 14.7 px of 28, still on "last".
+local ph = newTab(19)
+chat.tabs[4] = ph
+for i = 1, 300 do
+	deliver(ph, i, "<BIG>first" .. i .. "\nmid\nlast")
+end
+chat.chatText = ph
+H.revealAll(ph)
+-- message 134 shows mid, last at 14 px (its tag is cut off); 135 is first (20), mid (20), last (20).
+ph.y = -(28 + 20 + 20 + 1)
+assert(viewTop(ph) == "last" and ph.laidPieces[5] == "last" and ph.laidPieces[6] == "first136")
+H.tick(chat, 26000, false)
+assert(ph.bcHold == true)
+deliver(ph, 301, "<BIG>first301\nmid\nlast")
+chat.updateChatPrefixSettings = ISChat.updateChatPrefixSettings
+chat:updateChatPrefixSettings()
+assert(ph.laidPieces[1] == "mid" and ph.laidPieces[2] == "last" and ph.laidPieces[3] == "first136")
+assert(math.abs(ph.y + 14.7) < 0.05 and viewTop(ph) == "last", "same share of the surviving part: " .. ph.y)
 chat.tabs[4] = nil
