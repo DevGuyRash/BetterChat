@@ -12,10 +12,13 @@ local Port = require("BetterChat/UI/Port")
 local StreamChip = require("BetterChat/UI/StreamChip")
 local RecipientField = require("BetterChat/UI/RecipientField")
 local ListPopup = require("BetterChat/UI/ListPopup")
+local Draw = require("BetterChat/UI/Draw")
 
 local Composer = {}
 
 local GAP = 3
+-- Widest message preview in the whisper chooser, so it fits small screens.
+local PREVIEW_W = 260
 
 -- Placeholder text that says where the message will go.
 local PLACEHOLDERS = {
@@ -195,11 +198,13 @@ end
 local function splitRows(names, raw)
 	local rows = { { section = true, label = "Who is this whisper for? (Up/Down, then Enter)" } }
 	for _, name in ipairs(names) do
-		local body = string.sub(raw, #name + 2)
+		-- A long message is cut to a preview with an ellipsis; the first 80
+		-- bytes are plenty to measure and keep each keystroke cheap.
+		local body = string.sub(raw, #name + 2, #name + 81)
 		rows[#rows + 1] = {
 			key = name,
 			label = '"' .. name .. '"',
-			hint = body ~= "" and body or "(no message)",
+			hint = body ~= "" and Draw.fit(Theme.get().font, body, PREVIEW_W) or "(no message)",
 		}
 	end
 	return rows
