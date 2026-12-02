@@ -23,6 +23,15 @@ assert(#B.messages(199) == 2 and #B.messages(201) == 0)
 B.refreshRoster = function() end
 local recent = B.roster("", "recent")
 assert(#recent == 128 and recent[1].name == "author201")
+-- A server announcement, a server-authored line and a Discord-bridged author
+-- are messages, not players: they are kept as messages but never offered.
+B.observe({ author = "Server", at = 202, message = "restart soon", serverAlert = true })
+B.observe({ author = "Admin Bot", at = 203, message = "hi", serverAuthor = true })
+B.observe({ author = "discord_user", at = 204, message = "hey", fromDiscord = true })
+assert(B.messages()[#B.messages()].message == "hey")
+for _, row in ipairs(B.roster("", "recent")) do
+	assert(row.name ~= "Server" and row.name ~= "Admin Bot" and row.name ~= "discord_user", row.name)
+end
 
 assert(B.cycle("Fresh") == nil)
 B.snapshot("scoreboard", { FreshlyJoined = 205 })

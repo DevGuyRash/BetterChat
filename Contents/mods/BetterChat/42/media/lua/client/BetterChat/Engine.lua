@@ -233,8 +233,10 @@ function B.observe(record, username, character)
 	record.id = observationId
 	record.classification = confirmedTypes[record.rawType] or "unknown"
 	append(observed, record, 200)
+	-- Only players can be whispered: server announcements, server-authored
+	-- lines and Discord-bridged authors never enter the roster.
 	local name = record.author
-	if name and name ~= "" then
+	if name and name ~= "" and not record.serverAlert and not record.serverAuthor and not record.fromDiscord then
 		if not sources.author[name] then
 			if #authorOrder == 128 then
 				sources.author[table.remove(authorOrder, 1)] = nil
