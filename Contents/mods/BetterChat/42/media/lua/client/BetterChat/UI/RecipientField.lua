@@ -133,6 +133,25 @@ function RecipientField:textWidth()
 	return self.width - PAD - BUTTON_W - CLEAR_W - (self.inset or 2) * 2
 end
 
+-- The narrowest this box may be for the start of a name to show in the current
+-- font: three wide letters and an ellipsis, plus the box's own padding and buttons.
+-- (Layout.row never gives the box less.)
+function RecipientField:minWidth()
+	local font = self:font()
+	if self.minFont ~= font then
+		self.minFont = font
+		local text = getTextManager():MeasureStringX(font, "WWW...")
+		self.minW = math.max(MIN_W, PAD + BUTTON_W + CLEAR_W + (self.inset or 2) * 2 + text + 2)
+	end
+	return self.minW
+end
+
+-- The name as drawn when it is cut to the box (what the lab checks shows its start).
+function RecipientField:visibleName()
+	local name = self.entry:getInternalText() or ""
+	return self:fitted("nameFit", self:font(), name, self:textWidth())
+end
+
 function RecipientField:setWidth(w)
 	ISPanel.setWidth(self, w)
 	if self.entry then
@@ -234,7 +253,8 @@ end
 
 function RecipientField:cycle(backwards)
 	local prefix = self.fragment or self.entry:getInternalText() or ""
-	local pick = Port.complete(prefix, backwards and -1 or 1)
+	-- The first Tab takes the suggestion on show, not a fresh ranking's first.
+	local pick = Port.complete(prefix, backwards and -1 or 1, not self.ghostLoose and self.ghost or nil)
 	if pick then
 		-- Keep the completion session alive: our own setText must not look
 		-- like typing, or the next Tab would start a new session.

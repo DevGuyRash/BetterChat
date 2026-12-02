@@ -121,3 +121,31 @@ assert(R.confirmedOnline({ scoreboard = 1000 }, 1000 + R.SCOREBOARD_FRESH_MS))
 assert(not R.confirmedOnline({ scoreboard = 1000 }, 1000 + R.SCOREBOARD_FRESH_MS + 1))
 assert(R.confirmedOnline({ nearby = 1, scoreboard = 1 }, 10 ^ 9))
 assert(not R.confirmedOnline({ author = 1000 }, 1000) and not R.confirmedOnline(nil, 0))
+
+-- What Tab takes first is what the field shows. A known name's newer message
+-- changes the ranking but not the set of names: the remembered suggestion must
+-- follow the ranking, and a Tab on a suggestion already drawn takes that one.
+B.resetSession()
+B.snapshot("nearby", {})
+B.observe({ author = "Bob Baker", at = 100, rawType = "say" })
+B.observe({ author = "Bob Able", at = 50, rawType = "say" })
+assert(B.suggest("Bob") == "Bob Baker")
+B.observe({ author = "Bob Able", at = 200, rawType = "say" })
+assert(B.suggest("Bob") == "Bob Able", "a remembered suggestion outlived the ranking it came from")
+B.resetCycle()
+assert(B.cycle("Bob", 1) == "Bob Able")
+-- Drawn as Baker (before the ranking moved): the first Tab takes Baker, the next the other.
+B.resetCycle()
+assert(B.cycle("Bob", 1, "Bob Baker") == "Bob Baker")
+assert(B.cycle("Bob", 1, "Bob Baker") == "Bob Able")
+-- A seed that is not a candidate is ignored.
+B.resetCycle()
+assert(B.cycle("Bob", 1, "Nobody") == "Bob Able")
+
+-- Names confirmed online change with time alone: a picker can ask how many.
+B.resetSession()
+B.snapshot("scoreboard", { Wil = 1000 })
+assert(B.confirmedCount(1000 + R.SCOREBOARD_FRESH_MS) == 1)
+assert(B.confirmedCount(1000 + R.SCOREBOARD_FRESH_MS + 1) == 0)
+B.snapshot("nearby", { Wil = 1 })
+assert(B.confirmedCount(10 ^ 9) == 1)

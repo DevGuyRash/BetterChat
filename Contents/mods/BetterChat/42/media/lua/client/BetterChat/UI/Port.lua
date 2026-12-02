@@ -60,8 +60,11 @@ end
 
 -- Completion for a recipient fragment. `step` is 1 (Tab), -1 (Shift+Tab) or
 -- 0 (preview only). Returns the chosen username or nil.
-function Port.complete(fragment, step)
-	return call("complete", fragment, step)
+function Port.confirmedCount()
+	return call("confirmedCount") or 0
+end
+function Port.complete(fragment, step, seed)
+	return call("complete", fragment, step, seed)
 end
 -- The suggestion for a fragment: name, and true when it only starts a word.
 function Port.suggest(fragment)

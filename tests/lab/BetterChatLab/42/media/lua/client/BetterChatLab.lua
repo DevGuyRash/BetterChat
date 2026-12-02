@@ -475,7 +475,17 @@ verb("geom", function()
         assert(field:getWidth() == geomBase[c:getWidth()], "the name box changed width: " .. field:getWidth())
         nameW = field:getWidth()
         -- Never starved: at least the start of a name shows, however narrow the chat.
-        assert(nameW >= 90, "the name box is too narrow to read: " .. nameW)
+        assert(nameW >= field:minWidth(), "the name box is too narrow to read: " .. nameW)
+        -- and what it draws shows the start of the name, not only an ellipsis.
+        local typed = field.entry:getInternalText() or ""
+        if #typed >= 3 then
+            local shown = field:visibleName()
+            local letters = shown:gsub("%.%.%.$", "")
+            assert(#letters >= 2 and typed:sub(1, #letters) == letters,
+                "the name box draws [" .. shown .. "] for [" .. typed .. "]")
+        end
+        -- the message box ends inside the chat
+        assert(row[3] <= right + 1, "the message box runs past the chat")
     end
     return string.format("geometry ok stream=%s chip=%d name=%s message=%d..%d rowTop=%d textBottom=%d gap=%d",
         BetterChat.composition().stream, chip:getWidth(), tostring(nameW), row[1], row[3], row[2], textBottom, row[2] - textBottom)

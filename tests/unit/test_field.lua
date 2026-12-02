@@ -157,3 +157,25 @@ chosen = nil
 assert(not typing:acceptGhost() and chosen == nil, "took a suggestion that was never drawn")
 typing:prerender()
 assert(typing:acceptGhost() and chosen == "Letterbox Frank")
+
+-- The narrowest the box may be shows the start of a name: three wide letters and
+-- an ellipsis (at 7 px a letter that is 4 + 18 + 14 + 4 + 42 + 2 = 84, so the 90 floor
+-- holds); wide letters push it past the floor.
+local f = field(100)
+assert(f:minWidth() == 90)
+local wideMeasure = getTextManager()
+getTextManager = function()
+	return {
+		MeasureStringX = function(_, _, text)
+			return #text * 18
+		end,
+		getFontHeight = wideMeasure.getFontHeight,
+	}
+end
+local big = field(100)
+assert(big:minWidth() == 4 + 18 + 14 + 4 + 6 * 18 + 2, big:minWidth())
+-- Even there, the start of a long name is drawn rather than only an ellipsis.
+big:setWidth(big:minWidth())
+big.entry:setText("WWWWHISPER")
+local shown = big:visibleName()
+assert(#shown > 3 and shown:sub(1, 2) == "WW", shown)

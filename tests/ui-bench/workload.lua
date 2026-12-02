@@ -67,6 +67,28 @@ for _, child in ipairs(CHAT.children) do
 end
 local entry = CHAT.textEntry
 assert(chip and field and field.entry and BetterChatUI.attachedTo == CHAT)
+-- Nothing may keep the keyboard in a chat nobody can see: Close and the lock release the
+-- game's own message box when they act, and the tick guard does it for a hidden chat on
+-- the ticks a paused game still runs. The draft stays.
+do
+	local function reset()
+		CHAT.visible, ISChat.focused, entry.focusedFlag = true, true, true
+	end
+	entry.text = "draft kept"
+	CHAT.closeButton.onclick(CHAT)
+	assert(not entry.focusedFlag and entry.text == "draft kept", "Close left the message box focused")
+	reset()
+	CHAT.lockButton.onclick(CHAT)
+	assert(not entry.focusedFlag and entry.text == "draft kept", "the lock left the message box focused")
+	reset()
+	CHAT.visible = false
+	Events.OnTickEvenPaused.fire()
+	assert(not entry.focusedFlag and entry.text == "draft kept", "a paused tick left the hidden chat's box focused")
+	reset()
+	Events.OnTickEvenPaused.fire()
+	assert(entry.focusedFlag, "the guard took the keyboard from a visible, focused chat")
+	entry.text = ""
+end
 local function draft(stream, recipient, message)
 	assert(B.setComposition({ stream = stream, recipient = recipient, message = message }))
 end

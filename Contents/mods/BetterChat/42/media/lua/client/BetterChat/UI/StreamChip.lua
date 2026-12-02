@@ -149,20 +149,22 @@ function StreamChip:currentStream()
 	return streamById(comp.stream)
 end
 
--- The label shown: the stream's name, or its first three letters when the row is
--- too narrow for the whole word (see Layout.row).
-local SHORT_LETTERS = 3
+-- The label shown: the stream's name, or its first few letters when the row is
+-- too narrow for the whole word (see Layout.row): LETTERS[level] letters.
+local LETTERS = { 3, 1 }
 function StreamChip:label()
 	local s = self:currentStream()
 	local label = s and s.label or "..."
-	if self.short then
-		return string.sub(label, 1, SHORT_LETTERS)
+	local letters = self.level and LETTERS[self.level]
+	if letters then
+		return string.sub(label, 1, letters)
 	end
 	return label
 end
 
-function StreamChip:setShort(short)
-	self.short = short
+-- level: nil for the whole label, 1 for three letters, 2 for one.
+function StreamChip:setLevel(level)
+	self.level = level
 end
 
 -- The font of the chat's own font-size setting, not the theme's.
@@ -170,9 +172,8 @@ function StreamChip:font()
 	return Draw.rowFont(Theme.get().font)
 end
 
--- Width the chip needs for its longest stream label, so it does not change
--- width while Tab cycles streams. Recomputed only when the font or a label
--- changes; the check itself builds nothing.
+-- The box's width with the widest whole label, with the widest three letters
+-- and with the widest first letter. Cached until the labels or the font change.
 function StreamChip:widths()
 	local font = self:font()
 	local list = Port.streams()
@@ -188,18 +189,20 @@ function StreamChip:widths()
 	end
 	if not same then
 		labels = {}
-		local widest, widestShort = 0, 0
+		local widest, mid, small = 0, 0, 0
 		local tm = getTextManager()
 		for i = 1, #list do
-			labels[i] = list[i].label
-			widest = math.max(widest, tm:MeasureStringX(font, list[i].label))
-			widestShort = math.max(widestShort, tm:MeasureStringX(font, string.sub(list[i].label, 1, SHORT_LETTERS)))
+			local label = list[i].label
+			labels[i] = label
+			widest = math.max(widest, tm:MeasureStringX(font, label))
+			mid = math.max(mid, tm:MeasureStringX(font, string.sub(label, 1, LETTERS[1])))
+			small = math.max(small, tm:MeasureStringX(font, string.sub(label, 1, LETTERS[2])))
 		end
 		self.widthLabels, self.widthFont = labels, font
-		self.widthFull = widest + PAD * 2 + CARET * 2 + 4
-		self.widthShort = widestShort + PAD * 2 + CARET * 2 + 4
+		local extra = PAD * 2 + CARET * 2 + 4
+		self.widthFull, self.widthMid, self.widthSmall = widest + extra, mid + extra, small + extra
 	end
-	return self.widthFull or 40, self.widthShort or 40
+	return self.widthFull or 40, self.widthMid or 40, self.widthSmall or 30
 end
 
 function StreamChip:prerender()

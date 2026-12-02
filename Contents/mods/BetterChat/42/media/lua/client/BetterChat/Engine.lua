@@ -14,6 +14,9 @@ local streams = {}
 -- Bumped whenever the set of known names changes, so widgets showing names
 -- can tell stale from current without comparing lists every frame.
 local rosterVersion = 0
+-- Moves on any change to what ranks names (a roster, a time stamp, a whisper sent),
+-- so a remembered suggestion never outlives the order it came from.
+local rankVersion = 0
 -- The game's clock, bound with the send gate; the pre-fill needs it to tell a
 -- fresh scoreboard reply from a stale one.
 local clock = nil
@@ -125,6 +128,7 @@ function B.snapshot(source, names)
 	if not sources[source] or not sameNames(sources[source], names) then
 		rosterVersion = rosterVersion + 1
 	end
+	rankVersion = rankVersion + 1
 	sources[source] = names
 end
 
@@ -177,6 +181,22 @@ function B.selectStream(name)
 	return B.setComposition(d)
 end
 
+-- How many names are confirmed online at `now` (nearby, or a fresh scoreboard
+-- reply). It changes as time passes without any new roster, which is how an open
+-- picker learns that a name stopped being confirmed.
+function B.confirmedCount(now)
+	local count = 0
+	for _ in pairs(sources.nearby) do
+		count = count + 1
+	end
+	for name, at in pairs(sources.scoreboard) do
+		if not sources.nearby[name] and now - at <= BetterChatRoster.SCOREBOARD_FRESH_MS then
+			count = count + 1
+		end
+	end
+	return count
+end
+
 function B.roster(prefix, order)
 	B.refreshRoster()
 	return BetterChatRoster.search(sources, prefix, order)
@@ -190,6 +210,7 @@ function B.resetSession()
 	sources = { nearby = {}, scoreboard = {}, author = {} }
 	histories, observed, authorOrder = {}, {}, {}
 	rosterVersion = rosterVersion + 1
+	rankVersion = rankVersion + 1
 	B.resetCycle()
 	setDraft({ stream = "say", recipient = "", message = "" })
 end
@@ -259,8 +280,8 @@ function B.suggest(fragment)
 	end
 	-- Remembered per fragment (a few, until the names change), so retyping or
 	-- deleting a letter does not rescan the roster.
-	if suggestionVersion ~= rosterVersion or suggestionCount >= 16 then
-		suggestions, suggestionCount, suggestionVersion = {}, 0, rosterVersion
+	if suggestionVersion ~= rankVersion or suggestionCount >= 16 then
+		suggestions, suggestionCount, suggestionVersion = {}, 0, rankVersion
 	end
 	local cached = suggestions[fragment]
 	if cached == nil then
@@ -286,18 +307,30 @@ function B.suggest(fragment)
 	return nil, false
 end
 
-function B.cycle(prefix, step)
+-- `seed` is the name the player is looking at as a suggestion: the first Tab
+-- of a session takes exactly that name, whatever the ranking has done since.
+function B.cycle(prefix, step, seed)
 	local rows = matches(prefix or "")
 	if #rows == 0 then
 		return nil
 	end
 	local index
-	if cursor == 0 and (step ~= -1 or rows[1].folded == (prefix or ""):lower()) then
-		index = 1
-	elseif step == -1 then
-		index = cursor <= 1 and #rows or cursor - 1
-	else
-		index = cursor % #rows + 1
+	if cursor == 0 and step == 1 and seed then
+		for i, row in ipairs(rows) do
+			if row.name == seed then
+				index = i
+				break
+			end
+		end
+	end
+	if not index then
+		if cursor == 0 and (step ~= -1 or rows[1].folded == (prefix or ""):lower()) then
+			index = 1
+		elseif step == -1 then
+			index = cursor <= 1 and #rows or cursor - 1
+		else
+			index = cursor % #rows + 1
+		end
 	end
 	if step ~= 0 then
 		cursor = index
@@ -369,12 +402,14 @@ function B.observe(record, username, character)
 	if name and name ~= "" and not record.serverAlert and not record.serverAuthor and not record.fromDiscord then
 		if not sources.author[name] then
 			rosterVersion = rosterVersion + 1
+			rankVersion = rankVersion + 1
 			if #authorOrder == 128 then
 				sources.author[table.remove(authorOrder, 1)] = nil
 			end
 			authorOrder[#authorOrder + 1] = name
 		end
 		sources.author[name] = record.at
+		rankVersion = rankVersion + 1
 	end
 end
 
@@ -466,6 +501,7 @@ function B.bindSend(chatStreams, policyFor, dispatch, now, onLocalSend)
 			if d.stream == "whisper" then
 				-- A new partner changes how names rank, so cached suggestions are stale.
 				rosterVersion = rosterVersion + 1
+				rankVersion = rankVersion + 1
 			end
 			B.setComposition({ stream = d.stream, recipient = d.recipient, message = "" })
 			return true, d.outcome, id

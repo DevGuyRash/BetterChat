@@ -15,6 +15,7 @@ local SECTIONS = {
 	{ id = "online", title = "ONLINE" },
 	{ id = "nearby", title = "NEARBY" },
 	{ id = "seen", title = "SEEN IN CHAT" },
+	{ id = "listed", title = "LISTED EARLIER" },
 }
 
 local function sectionOf(entry)
@@ -29,6 +30,9 @@ local function sectionOf(entry)
 	end
 	if entry.source == "nearby" then
 		return "nearby"
+	end
+	if entry.source == "listed" then
+		return "listed"
 	end
 	return "seen"
 end

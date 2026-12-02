@@ -226,25 +226,22 @@ function Composer.freshEnter()
 	return true
 end
 
--- Called every frame: once Enter is up and has been quiet for a moment, the next
--- Enter is a new press. The pause matters because a held key's repeats can read
--- as brief releases on some systems; the repeats arrive far closer together.
--- (A lab step that sends two Enters in one instant passes `released`.)
+-- Called every frame: once Enter has been seen up in two frames in a row, or up
+-- and quiet for a moment, the next Enter is a new press. One frame up is not
+-- enough alone, because a held key's repeats can read as a brief release on some
+-- systems; two in a row is a real release, so a quick second press right after
+-- it still counts. (A lab step that sends two Enters in one instant passes
+-- `released`.)
 function Composer.sampleEnter(released)
 	local s = state
-	if
-		s
-		and s.enterHeld
-		and (
-			released
-			or (
-				getTimestampMs() - (s.enterAt or 0) > ENTER_QUIET_MS
-				and not Keyboard.isKeyDown(Keyboard.KEY_RETURN)
-				and not Keyboard.isKeyDown(Keyboard.KEY_NUMPADENTER)
-			)
-		)
-	then
+	if not s or not s.enterHeld then
+		return
+	end
+	local up = not Keyboard.isKeyDown(Keyboard.KEY_RETURN) and not Keyboard.isKeyDown(Keyboard.KEY_NUMPADENTER)
+	s.enterUpFrames = up and (s.enterUpFrames or 0) + 1 or 0
+	if released or (up and (s.enterUpFrames >= 2 or getTimestampMs() - (s.enterAt or 0) > ENTER_QUIET_MS)) then
 		s.enterHeld = false
+		s.enterUpFrames = 0
 	end
 end
 
@@ -299,15 +296,39 @@ local function followRoster(s, now)
 	end
 	s.rosterAt = now
 	local version = Port.rosterTick()
-	if version == s.rosterSeen then
+	-- An open picker also follows time: a name stops being confirmed online when
+	-- its scoreboard reply gets old, with no new roster to say so.
+	local confirmed = s.recipient:isPickerOpen() and Port.confirmedCount() or nil
+	if version == s.rosterSeen and (confirmed == nil or confirmed == s.confirmedSeen) then
+		s.confirmedSeen = confirmed
 		return
 	end
 	s.rosterSeen = version
+	s.confirmedSeen = confirmed
 	if s.recipient:isFocused() then
 		s.recipient:updateGhost()
 	end
 	if s.recipient:isPickerOpen() then
 		s.recipient.picker:refresh()
+	end
+end
+
+-- When the chat is locked (vanilla flips ISChat.focused without unfocusing) or
+-- hidden (Close hides the window and leaves the game's own box focused), no box
+-- may keep the keyboard: the game's keys would go to a box nobody can see, and
+-- Enter would send the draft from a chat nobody can see. Unfocusing keeps the
+-- draft text.
+function Composer.guard()
+	local s = state
+	if not s or (ISChat.focused and s.chat:getIsVisible()) then
+		return
+	end
+	local native = s.chat.textEntry
+	if s.chip:isFocused() or s.recipient:isFocused() or s.recipient:isPickerOpen() or native:isFocused() then
+		releaseBoxes()
+		if native:isFocused() then
+			native:unfocus()
+		end
 	end
 end
 
@@ -332,14 +353,15 @@ function Composer.reflow()
 	-- How the row's width is shared (Layout.row): the stream box shrinks to a
 	-- short label before the name box is squeezed, so the start of the name is
 	-- always readable.
-	local fullW, shortW = 0, 0
+	local w1, w2, w3 = 0, 0, 0
 	if showChip then
-		fullW, shortW = s.chip:widths()
+		w1, w2, w3 = s.chip:widths()
 	end
-	local plan = Layout.row(right - inset, math.floor(fullW), math.floor(shortW), showRecipient)
+	local minName = showRecipient and s.recipient:minWidth() or 0
+	local plan = Layout.row(right - inset, { math.floor(w1), math.floor(w2), math.floor(w3) }, minName, showRecipient)
 	s.chip:setVisible(showChip)
 	if showChip then
-		s.chip:setShort(plan.short)
+		s.chip:setLevel(plan.level)
 		if s.chip:getY() ~= y then
 			s.chip:setY(y)
 		end
@@ -360,7 +382,9 @@ function Composer.reflow()
 		setIfChanged(s.recipient, x, plan.name)
 		x = x + plan.name + GAP
 	end
-	local entryW = math.max(20, right - x)
+	-- Whatever is left, never past the chat's edge (a row too narrow for all three
+	-- boxes gives the message box nothing rather than overflowing).
+	local entryW = math.max(1, right - x)
 	if entry:getWidth() ~= entryW then
 		-- UITextBox2 draws its frame as a separate UINineGrid child sized when
 		-- the box was created; it does not follow setWidth, so size it too.
@@ -673,6 +697,20 @@ function Composer.attach(chat, mode)
 			Composer.closePopups()
 		end
 	end
+	-- The close and lock buttons release the keyboard at the moment they act, so
+	-- nothing depends on a tick coming (a paused game runs different ones). The
+	-- buttons hold the game's functions, so wrap what the buttons call.
+	for _, button in ipairs({ chat.closeButton, chat.lockButton }) do
+		local onclick = button and button.onclick
+		if onclick then
+			button.onclick = function(...)
+				onclick(...)
+				if state and state.chat == chat then
+					Composer.guard()
+				end
+			end
+		end
+	end
 	local chip = StreamChip:new(0, entry:getY(), h, function()
 		Composer.focusNext()
 	end, function(action)
@@ -796,29 +834,13 @@ function Composer.attach(chat, mode)
 
 	if not listening then
 		listening = true
-		-- When the chat is locked (vanilla flips ISChat.focused without unfocusing)
-		-- or hidden, no BetterChat box may keep the keyboard, or the game's keys
-		-- (movement) would go to a box nobody can see.
-		Events.OnTick.Add(function()
-			local s2 = state
-			if s2 and (not ISChat.focused or not s2.chat:getIsVisible()) then
-				-- The game's own message box too: vanilla leaves it focused when the
-				-- window is closed or locked, and Enter would then send the draft from
-				-- a chat nobody can see. Unfocusing keeps the text (the draft).
-				local native = s2.chat.textEntry
-				if
-					s2.chip:isFocused()
-					or s2.recipient:isFocused()
-					or s2.recipient:isPickerOpen()
-					or native:isFocused()
-				then
-					releaseBoxes()
-					if native:isFocused() then
-						native:unfocus()
-					end
-				end
-			end
-		end)
+		-- No box may keep the keyboard while the chat is hidden or locked. Besides the
+		-- moment of closing or locking (below), check on every tick, including the
+		-- ones a server-save pause still runs.
+		Events.OnTick.Add(Composer.guard)
+		if Events.OnTickEvenPaused then
+			Events.OnTickEvenPaused.Add(Composer.guard)
+		end
 		Port.onChange(function(what)
 			if not state then
 				return

@@ -65,10 +65,10 @@ local function sourceOf(row, now)
 	if best == "author" then
 		return "seen"
 	end
-	-- A name seen only in a scoreboard reply that has gone stale is not known
-	-- to be online: it is listed as seen, like a name from chat.
+	-- A name seen only in a scoreboard reply that has gone stale is not known to
+	-- be online, and was never seen in chat either: it is listed as listed earlier.
 	if not BetterChatRoster.confirmedOnline(row.sources, now) then
-		return "seen"
+		return "listed"
 	end
 	return best
 end
@@ -177,13 +177,13 @@ function api.setText(text)
 	compose({ message = text or "" })
 end
 
-function api.complete(fragment, step)
+function api.complete(fragment, step, seed)
 	if not fragment or fragment == "" then
 		return nil
 	end
 	-- The engine ranks candidates once; step 0 previews exactly what the next
 	-- Tab will pick without moving the cycle.
-	return BetterChat.cycle(fragment, step)
+	return BetterChat.cycle(fragment, step, seed)
 end
 
 -- The name to show as a suggestion for what was typed, and whether it only
@@ -204,6 +204,10 @@ function api.rosterTick()
 		BetterChat.refreshRoster()
 	end
 	return BetterChat.rosterVersion()
+end
+
+function api.confirmedCount()
+	return BetterChat.confirmedCount(getTimestampMs())
 end
 
 function api.resetCompletion()

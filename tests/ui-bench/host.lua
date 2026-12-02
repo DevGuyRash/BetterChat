@@ -37,6 +37,7 @@ for _, name in ipairs({
 	"OnChatWindowInit",
 	"OnTabAdded",
 	"OnTick",
+	"OnTickEvenPaused",
 }) do
 	Events[name] = event()
 end
@@ -228,6 +229,16 @@ CHAT = ISPanel:new(10, 300, 480, 240)
 CHAT.textEntry = ISTextEntryBox:new("", 2, 212, 476, 24)
 -- The chat's own entry has the keyboard (the scroll keys are polled only while it or the name box does).
 CHAT.textEntry.focusedFlag = true
+-- The vanilla buttons: Close hides the window and leaves the entry focused (ISChat:close),
+-- the lock flips ISChat.focused without unfocusing (ISChat:pin). They hold the functions.
+CHAT.closeButton = ISPanel:new(0, 0, 20, 20)
+CHAT.closeButton.onclick = function(target)
+	target.visible = false
+end
+CHAT.lockButton = ISPanel:new(0, 0, 20, 20)
+CHAT.lockButton.onclick = function()
+	ISChat.focused = false
+end
 CHAT.backgroundColor = {}
 CHAT.currentTabID = 1
 CHAT.isMuted = no
