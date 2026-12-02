@@ -12,24 +12,36 @@ local Mentions = {}
 
 local installed = false
 -- Messages marked as mentions, so a vanilla rebuild of the lines (timestamp,
--- tag or font toggles) can mark them again. Weak keys: nothing is retained.
-local marked = setmetatable({}, { __mode = "k" })
+-- tag or font toggles) can mark them again. The game's Lua ignores weak
+-- tables, so the set is capped by hand: the oldest marks are forgotten once
+-- more are kept than any chat tab can show.
+local MAX_MARKS = 256
+-- A ring of the marked messages in arrival order: slots head..tail are live.
+local marked, ring, head, tail = {}, {}, 1, 0
+
+local function remember(message)
+	if marked[message] then
+		return
+	end
+	marked[message] = true
+	tail = tail + 1
+	ring[tail] = message
+	if tail - head + 1 > MAX_MARKS then
+		marked[ring[head]] = nil
+		ring[head] = nil
+		head = head + 1
+	end
+end
 
 local function marker()
 	return Theme.rgbTag(Theme.get().warn) .. "@ "
 end
 
+-- Same result as vanilla's rebuild loop (ISChat), but joined once: appending
+-- line by line copies the growing text for every line.
 local function rebuild(chatText)
-	local text = ""
-	local lines = chatText.chatTextLines
-	for i = 1, #lines do
-		local line = lines[i]
-		if i == #lines then
-			line = string.gsub(line, " <LINE> $", "")
-		end
-		text = text .. line
-	end
-	chatText.text = text
+	local text = table.concat(chatText.chatTextLines)
+	chatText.text = string.gsub(text, " <LINE> $", "")
 	chatText:paginate()
 end
 
@@ -60,7 +72,7 @@ local function onMessage(message, tabID)
 				local vscroll = tab.vscroll
 				local atBottom = tab:getScrollHeight() <= tab:getHeight() or (vscroll and vscroll.pos == 1)
 				lines[#lines] = marker() .. last
-				marked[message] = true
+				remember(message)
 				rebuild(tab)
 				if atBottom then
 					tab:setYScroll(-10000)
