@@ -85,11 +85,28 @@ verb("scroll-setup", function(args)
     end)
 end)
 
--- Deliver n lines as the game shows a server announcement.
+-- A chat message as the game hands one to its listeners (the ChatMessage
+-- class is not constructible from Lua here), fired through the game's own
+-- OnAddMessage event so vanilla's addLineInChat and the mod's listeners run.
+local function message(text)
+    local m = {}
+    function m:getText() return text end
+    function m:getTextWithPrefix() return "[00:00] " .. text end
+    function m:setText(t) text = t end
+    function m:getAuthor() return "labplayer1" end
+    function m:getChat() return nil end
+    function m:isServerAlert() return false end
+    function m:isLocal() return false end
+    function m:isServerAuthor() return false end
+    function m:isFromDiscord() return false end
+    return m
+end
+
+-- Deliver n lines to the main chat tab.
 verb("scroll-fill", function(args)
     local n, first = tonumber(args[1]), tonumber(args[2] or 1)
     for i = first, first + n - 1 do
-        ChatManager.getInstance():showServerChatMessage("scroll-probe-" .. i)
+        triggerEvent("OnAddMessage", message("scroll-probe-" .. i), 0)
     end
     return afterFrames(3, function() return "filled " .. describe(state()) end)
 end)

@@ -71,6 +71,21 @@ fn pointer(display: &str, action: &str, from: (u32, u32), to: (u32, u32)) -> Res
     }
 }
 
+// The lab's events carry numbers as floats and booleans as text.
+fn number(v: &Value) -> Option<u64> {
+    v.as_u64()
+        .or_else(|| v.as_f64().map(|f| f as u64))
+        .or_else(|| {
+            v.as_str()
+                .and_then(|t| t.parse::<f64>().ok())
+                .map(|f| f as u64)
+        })
+}
+
+fn flag(v: &Value) -> bool {
+    v.as_bool().unwrap_or_else(|| v.as_str() == Some("true"))
+}
+
 fn scenes(suite: &str) -> &'static [&'static str] {
     match suite {
         "player" => &PLAYER_SCENES,
@@ -181,10 +196,9 @@ impl Screens {
             }
             if event["kind"] == "bc-pointer-ready" && event["source"] == "client0" {
                 let action = event["action"].as_str().ok_or("missing pointer action")?;
-                let n = event["n"].as_u64().ok_or("missing pointer sequence")?;
+                let n = number(&event["n"]).ok_or("missing pointer sequence")?;
                 let at = |k: &str| {
-                    event[k]
-                        .as_u64()
+                    number(&event[k])
                         .map(|v| v as u32)
                         .ok_or("missing coordinate")
                 };
@@ -199,8 +213,8 @@ impl Screens {
             }
             if event["kind"] == "bc-key-ready" && event["source"] == "client0" {
                 let key = event["key"].as_str().ok_or("missing key")?;
-                let ctrl = event["ctrl"].as_bool().unwrap_or(false);
-                let n = event["n"].as_u64().ok_or("missing key sequence")?;
+                let ctrl = flag(&event["ctrl"]);
+                let n = number(&event["n"]).ok_or("missing key sequence")?;
                 let result = press(&self.display, key, ctrl);
                 let ack = dir.join(format!("client0-cache/Lua/bc-key-{n}.txt"));
                 let tmp = ack.with_extension("tmp");
@@ -272,12 +286,7 @@ pub fn run(suite: Option<&str>) -> Result<()> {
         _ => vec!["--no-wait".into()],
     };
     let mut child = Command::new("taskset")
-        .args([
-            "-c",
-            "0,1",
-            "stagehand",
-            "scenario",
-        ])
+        .args(["-c", "0,1", "stagehand", "scenario"])
         .args(&wait)
         .args([
             "--attempts",

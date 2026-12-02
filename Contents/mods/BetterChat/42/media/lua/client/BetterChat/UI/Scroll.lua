@@ -237,6 +237,15 @@ local function layoutWidgets(chat, tab)
 	local ax, ay = chat:getAbsoluteX(), chat:getAbsoluteY()
 	local tx, ty = tab:getAbsoluteX() - ax, tab:getAbsoluteY() - ay
 	local tw, th = tab:getWidth(), tab:getHeight()
+	-- The message box can sit a little over the foot of the text area; the
+	-- widgets stop at its top so they never cover it.
+	local entry = chat.textEntry
+	if entry then
+		local room = entry:getY() - ty
+		if room > 0 and room < th then
+			th = room
+		end
+	end
 	local panel = chat.panel
 	local hasBar = chat.tabCnt > 1 and panel and panel:getIsVisible()
 	local bx, by, bw, bh, used = 0, 0, 0, 0, -1
