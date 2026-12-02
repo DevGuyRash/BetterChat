@@ -16,6 +16,8 @@ BetterChat is client-side Lua only. On stock multiplayer clients, the server mus
 - **Themes.** Vanilla, Midnight, Terminal, Campfire and High contrast. Every theme keeps a dark panel, because message text arrives in the server's colours.
 - **Mentions.** Lines that mention you are marked, with an optional pop-up and sound while the chat is faded, and extra words of your own. A **whisper conversations** window lives in the chat's gear menu.
 
+- **Scrolling (written, not yet seen in the game).** Optional jump-to-oldest and jump-to-newest buttons (at both ends of the text, bottom, top or beside the tabs), Page Up, Page Down and Ctrl+Home/Ctrl+End while typing, and a setting to keep 50, 100, 200 or 500 lines per tab.
+
 Settings are under **Options > Mods > BetterChat**: theme, input layout (segmented, stream chip only, or classic), pop-ups, sounds and extra mention words.
 
 ## The relay companion (optional)

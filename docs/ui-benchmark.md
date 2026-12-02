@@ -67,3 +67,18 @@ For the paired comparison against the original engine, use the same harness for 
 ```
 
 Each `RESULT` row gives the fixture, operation, number of operations, CPU µs/op, wall µs/op and allocated bytes/op. Use `REPEATS=1` for a smoke run.
+
+## Chat history size
+
+On the same installed Kahlua, `tests/ui-bench/history-workload.lua` runs the game's own `ISChat.addLineInChat` and `ISRichTextPanel:paginate`, read from the installed game's Lua at run time, with a fixed 7 px per character standing in for native text measuring. Messages are 20 to 140 characters in a 480 px chat. Vanilla lays out every kept line again for each message, and that work grows faster than the line count. One run (`REPEATS=1`, two fixtures that agreed within noise), CPU ms per message:
+
+| Lines kept (vanilla, all painted) | ms per message |
+|---:|---:|
+| 50 | 5.8 |
+| 100 | 12.5 |
+| 200 | 29 |
+| 500 | 99 to 110 |
+
+BetterChat paints only the newest 50 lines and holds the older messages aside (`UI/History.lua`). Per message at the bottom it costs about 6 ms at every kept size (5.9 to 6.9 ms from 50 to 500), and the per-frame check costs about 3.6 us. Reading back through a wide window, new messages are laid out only on return to the bottom: 0.2 to 0.3 ms per message at 100 lines, 0.5 to 0.7 ms at 200 and 2.6 to 4.2 ms at 500 (vanilla's own join of the kept lines remains). Painting the whole window once, as a jump to the oldest line does, costs 13 to 27 ms at 100, 28 to 30 ms at 200 and 95 to 135 ms at 500. The cap is 500, the chat text panel's own display limit. Native text measuring and a real frame are not priced; a game session would be needed for that.
+
+Run it with `WORKLOAD=history-workload.lua tests/ui-bench/run.sh`.

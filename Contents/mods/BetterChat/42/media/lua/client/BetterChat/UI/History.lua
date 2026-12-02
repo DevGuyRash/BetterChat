@@ -248,7 +248,7 @@ function History.setKept(chat, n)
 	end
 end
 
-local function onMessage(message, tabID)
+function History.onMessage(message, tabID)
 	local chat = ISChat.instance
 	if not chat then
 		return
@@ -269,7 +269,7 @@ function History.install()
 		return
 	end
 	installed = true
-	Events.OnAddMessage.Add(onMessage)
+	Events.OnAddMessage.Add(History.onMessage)
 	local updatePrefixes = ISChat.updateChatPrefixSettings
 	ISChat.updateChatPrefixSettings = function(self, ...)
 		updatePrefixes(self, ...)

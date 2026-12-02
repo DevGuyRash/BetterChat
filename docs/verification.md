@@ -27,6 +27,10 @@ A further two-player run whispered `Lab [50%] Friend` from the other player thro
 
 Not yet exercised in the game: a whisper delivered between two players (including a name with a space), completion among several online players, the recipient chooser, the themes after their last changes, and the settings page.
 
+## Chat scroll buttons, keys and history
+
+Written and covered by unit tests in the game's Kahlua (`tests/unit/test_scroll.lua`, `test_history.lua`) and by the history benchmark in [ui-benchmark.md](ui-benchmark.md). The in-game suite for them (`cargo xtask lab scroll`: filling a tab past 50 lines, the kept count at a larger setting, each button placement with a screenshot, the buttons and real Page Up, Page Down and Ctrl+Home/End key presses) is written but has not run, because the shared lab slot was held by other work. Nothing about the buttons' look, their click handling or the keys reaching the mod has been seen in the game.
+
 ## Lua, outside the game
 
 - **The game's own interpreter.** `stagehand unit` runs the composer, row, bridge state and relay suites in the installed game's Kahlua. A benchmark harness loads every BetterChat Lua file in that same interpreter and measures frame, keystroke and message costs (see [ui-benchmark.md](ui-benchmark.md)); the relay poll and reader costs are measured the same way (see [bridge-engine.md](bridge-engine.md)).
