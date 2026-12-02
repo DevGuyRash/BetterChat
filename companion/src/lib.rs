@@ -10,3 +10,7 @@ pub mod wire;
 pub use relay::{Capabilities, ControllerBinding, Status};
 mod core;
 pub use core::Core;
+
+#[cfg(test)]
+#[path = "../tests/support/blocked_commit.rs"]
+mod blocked_commit;

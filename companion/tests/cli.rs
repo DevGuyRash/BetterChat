@@ -96,6 +96,15 @@ fn first_run_lock_restart_and_missing_ledger() {
         .unwrap()
         .path();
     let db = rusqlite::Connection::open(ledger_dir.join("relay.sqlite")).unwrap();
+    let original: String = db
+        .query_row("SELECT data FROM grants WHERE id='w'", [], |r| r.get(0))
+        .unwrap();
+    db.execute("UPDATE grants SET data='{' WHERE id='w'", [])
+        .unwrap();
+    writeln!(input, "confirm {grant}").unwrap();
+    wait_status(&mut input, &["grants_generation: 1"]);
+    db.execute("UPDATE grants SET data=?1 WHERE id='w'", [&original])
+        .unwrap();
     // A reader in DELETE journal mode lets the delete execute but blocks its commit.
     db.execute_batch("BEGIN; SELECT id FROM grants").unwrap();
     writeln!(input, "revoke missing\nrevoke w").unwrap();
@@ -107,7 +116,7 @@ fn first_run_lock_restart_and_missing_ledger() {
     assert!(result.status.success());
     assert_eq!(
         std::str::from_utf8(&result.stderr).unwrap(),
-        "identity_unverified\nidentity_unverified\ngrant_absent\nledger\n"
+        "identity_unverified\nidentity_unverified\nledger\ngrant_absent\nledger\n"
     );
     std::fs::remove_file(control).unwrap();
     std::fs::remove_file(inbound).unwrap();

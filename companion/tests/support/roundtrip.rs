@@ -179,16 +179,24 @@ fn whisper_notification_and_phone_reply_through_lua_and_file_exchange() {
     let mut wrong_audience = grant.clone();
     wrong_audience.audience = crate::state::Audience::Shared;
     assert_eq!(
-        relay.confirm_route(&wrong_audience, false),
+        relay.confirm_batch(
+            std::slice::from_ref(&wrong_audience),
+            GrantLifetime::Remembered
+        ),
         Err("shared_destination_required")
     );
     let mut conflict = grant.clone();
     conflict.id = "conflict".into();
-    assert_eq!(relay.confirm_route(&conflict, false), Err("grant_overlap"));
+    assert_eq!(
+        relay.confirm_batch(std::slice::from_ref(&conflict), GrantLifetime::Remembered),
+        Err("grant_overlap")
+    );
     assert_eq!(relay.revoke_grant("missing"), Err("grant_absent"));
     assert_eq!(relay.challenge, epoch);
     assert!(relay.active.as_ref().unwrap().confirmed);
-    relay.confirm_route(&grant, false).unwrap();
+    relay
+        .confirm_batch(std::slice::from_ref(&grant), GrantLifetime::Remembered)
+        .unwrap();
     relay.resume().unwrap();
     assert_eq!(
         relay.challenge, epoch,
@@ -235,20 +243,64 @@ fn whisper_notification_and_phone_reply_through_lua_and_file_exchange() {
     temporary.audience = crate::state::Audience::Personal;
     temporary.conversation = "99".into();
     assert_eq!(
-        relay.confirm_route(&temporary, true),
+        relay.confirm_batch(std::slice::from_ref(&temporary), GrantLifetime::Session),
         Err("personal_destination_requires_pairing")
     );
     temporary.conversation = "8".into();
+    let mut additional = temporary.clone();
+    additional.id = "session-say".into();
+    additional.stream = "say".into();
+    let epoch = relay.epoch;
+    let generation = relay.status.grants_generation;
+    let bad_batch = [
+        temporary.clone(),
+        Grant {
+            id: "overlap".into(),
+            ..temporary.clone()
+        },
+    ];
+    assert_eq!(
+        relay.confirm_batch(&bad_batch, GrantLifetime::Session),
+        Err("grant_overlap")
+    );
+    assert_eq!(
+        relay.db.grants(&grant.session).unwrap().as_slice(),
+        std::slice::from_ref(&grant)
+    );
+    assert_eq!(relay.epoch, epoch);
+    assert_eq!(relay.status.grants_generation, generation);
+    let mut batch = [temporary.clone(), additional];
     let inbound = dir.join("inbound.log");
     std::fs::remove_file(&inbound).unwrap();
     std::fs::create_dir(&inbound).unwrap();
     assert_eq!(
-        relay.confirm_route(&temporary, true),
+        relay.confirm_batch(&batch, GrantLifetime::Session),
         Err("grant_saved_stop_failed")
     );
     std::fs::remove_dir(inbound).unwrap();
     relay.tick().unwrap();
-    assert_eq!(relay.db.grants(&grant.session).unwrap().len(), 2);
+    let saved = relay.db.grants(&grant.session).unwrap();
+    assert_eq!(saved.len(), 3);
+    assert!(batch.iter().all(|row| saved.contains(row)));
+    assert_eq!(relay.epoch, epoch + 1);
+    assert_eq!(relay.status.grants_generation, generation + 1);
+    for _ in 0..8 {
+        step("tick");
+        relay.tick().unwrap();
+    }
+    assert_eq!(relay.status.phase, "active");
+    relay.confirm_batch(&batch, GrantLifetime::Session).unwrap();
+    assert_eq!(relay.status.phase, "active");
+    assert_eq!(relay.status.grants_generation, generation + 1);
+    let epoch_before_edit = relay.epoch;
+    for row in &mut batch {
+        row.speak = false;
+    }
+    relay.confirm_batch(&batch, GrantLifetime::Session).unwrap();
+    assert_eq!(relay.epoch, epoch_before_edit + 1);
+    assert_eq!(relay.status.grants_generation, generation + 2);
+    let saved = relay.db.grants(&grant.session).unwrap();
+    assert!(batch.iter().all(|row| saved.contains(row)));
     for _ in 0..8 {
         step("tick");
         relay.tick().unwrap();
@@ -265,6 +317,8 @@ fn whisper_notification_and_phone_reply_through_lua_and_file_exchange() {
     assert_eq!(step("tick"), 1);
     relay.tick().unwrap();
     assert_eq!(relay.status.phase, "game_sending_stopped");
+    relay.pause_requests.store(1, Ordering::Release);
+    assert_eq!(relay.test_post(&grant), Err("paused"));
     *injected.lock().unwrap() = Some(
         json!({"update_id":53,"message":{"message_id":12,"from":{"id":9,"is_bot":false},"date":now(),"chat":{"id":8},"reply_to_message":{"message_id":101,"chat":{"id":8}},"text":"paused reply"}}),
     );
@@ -276,6 +330,7 @@ fn whisper_notification_and_phone_reply_through_lua_and_file_exchange() {
         thread::sleep(Duration::from_millis(10));
     }
     assert!(posts.lock().unwrap()[4].ends_with("paused"));
+    relay.pause_requests.store(0, Ordering::Release);
     // Force a real replacement error by making the target a directory.
     relay.resume().unwrap();
     assert!(!relay.status.stop_acknowledged);
@@ -390,26 +445,34 @@ fn approval_ends_with_the_game_incarnation_or_companion_process() {
         })
         .unwrap()
     };
-    assert_eq!(relay.confirm_route(&grant, true), Err("session_changed"));
+    assert_eq!(
+        relay.confirm_batch(std::slice::from_ref(&grant), GrantLifetime::Session),
+        Err("session_changed")
+    );
     relay.observe(hello("first", 1, "")).unwrap();
     assert_eq!(
-        relay.confirm_route(&grant, false),
+        relay.confirm_batch(std::slice::from_ref(&grant), GrantLifetime::Remembered),
         Err("identity_unverified")
     );
     relay.observe(hello("first", 2, &relay.challenge)).unwrap();
     assert!(relay.status.identity_fresh);
 
-    relay.confirm_route(&grant, true).unwrap();
+    relay
+        .confirm_batch(std::slice::from_ref(&grant), GrantLifetime::Session)
+        .unwrap();
     assert_eq!(
         relay.db.grants(&grant.session).unwrap(),
         vec![grant.clone()]
     );
     let generation = relay.status.grants_generation;
-    assert_eq!(relay.confirm_route(&grant, false), Err("grant_id_conflict"));
+    assert_eq!(
+        relay.confirm_batch(std::slice::from_ref(&grant), GrantLifetime::Remembered),
+        Err("grant_id_conflict")
+    );
     let mut remembered = grant.clone();
     remembered.id = "remember".into();
     assert_eq!(
-        relay.confirm_route(&remembered, false),
+        relay.confirm_batch(std::slice::from_ref(&remembered), GrantLifetime::Remembered),
         Err("grant_overlap")
     );
     assert_eq!(
@@ -418,20 +481,22 @@ fn approval_ends_with_the_game_incarnation_or_companion_process() {
     );
     remembered.conversation = "independent-room".into();
     assert_eq!(
-        relay.confirm_route(&remembered, false),
+        relay.confirm_batch(std::slice::from_ref(&remembered), GrantLifetime::Remembered),
         Err("grant_capacity")
     );
     let old_challenge = relay.challenge.clone();
     relay.observe(hello("second", 1, &old_challenge)).unwrap();
     assert!(!relay.status.identity_fresh);
     assert_eq!(
-        relay.confirm_route(&grant, true),
+        relay.confirm_batch(std::slice::from_ref(&grant), GrantLifetime::Session),
         Err("identity_unverified")
     );
     assert_ne!(relay.status.grants_generation, generation);
     relay.observe(hello("second", 2, &relay.challenge)).unwrap();
     assert!(relay.db.grants(&grant.session).unwrap().is_empty());
-    relay.confirm_route(&grant, true).unwrap();
+    relay
+        .confirm_batch(std::slice::from_ref(&grant), GrantLifetime::Session)
+        .unwrap();
     drop(relay);
     assert!(
         PrivateState::open(&path, Limits::default())
@@ -507,7 +572,7 @@ fn game_reports_apply_only_to_the_command_in_the_published_snapshot() {
         .db
         .record_post(&grant.id, &attachment, "post", None, now())
         .unwrap();
-    for message in ["first", "second"] {
+    for message in ["first", "second", "third"] {
         let reply = crate::providers::IncomingReply {
             service: grant.service,
             installation: grant.installation.clone(),
@@ -530,7 +595,7 @@ fn game_reports_apply_only_to_the_command_in_the_published_snapshot() {
             .unwrap();
     }
     let queue = relay.db.pending(&attachment, now()).unwrap();
-    assert_eq!(queue.len(), 2);
+    assert_eq!(queue.len(), 3);
     let published_bodies = |relay: &Relay| {
         relay
             .exchange
@@ -564,6 +629,25 @@ fn game_reports_apply_only_to_the_command_in_the_published_snapshot() {
     );
     relay.tick().unwrap();
     assert_eq!(published_bodies(&relay), ["second"]);
+    control(
+        &mut relay,
+        5,
+        &attachment,
+        vec![fields(&["result", &queue[1].id, "handed_to_game"])],
+    );
+    let gate = relay.pause_requests.clone();
+    // pending() is reading the third command after tick's initial pause check.
+    crate::blocked_commit::while_commit_is_blocked(
+        &tmp.path().join("ledger"),
+        || relay.tick().unwrap(),
+        || gate.store(1, Ordering::Release),
+    );
+    assert_eq!(published_bodies(&relay), ["second"]);
+    relay.pause().unwrap();
+    assert_eq!(
+        relay.db.status(&queue[2].id).unwrap(),
+        Some(CommandStatus::Cancelled)
+    );
 }
 
 #[test]

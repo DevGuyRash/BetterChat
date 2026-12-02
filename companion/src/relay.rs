@@ -3,14 +3,16 @@ use crate::{
     policy::{self, Hello, Selection},
     providers::{OutgoingMessage, Service},
     service::{OutgoingJob, ProviderWorker, SendOutcome, ServiceStatus, WorkerEvent},
-    state::{AcceptDecision, Attachment, CommandStatus, Grant, PrivateState, SessionKey},
+    state::{
+        AcceptDecision, Attachment, CommandStatus, Grant, GrantLifetime, PrivateState, SessionKey,
+    },
     wire::{Frame, Record},
 };
 use std::{
     collections::HashMap,
     sync::{
         Arc,
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicU64, Ordering},
     },
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
@@ -83,6 +85,13 @@ struct Active {
     effective: Selection,
     confirmed: bool,
 }
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum PostKind {
+    Chat,
+    Feedback,
+    Test,
+}
+
 struct Posting {
     target: Option<String>,
     grant: Grant,
@@ -91,7 +100,7 @@ struct Posting {
 
 pub(crate) struct Relay {
     pub db: PrivateState,
-    pub pause_requested: Arc<AtomicBool>,
+    pub pause_requests: Arc<AtomicU64>,
     exchange: Exchange,
     pub workers: HashMap<Service, ProviderWorker>,
     pub status: Status,
@@ -116,7 +125,7 @@ impl Relay {
     pub fn new(db: PrivateState, exchange: Exchange, evidence: Capabilities) -> Self {
         Self {
             db,
-            pause_requested: Arc::default(),
+            pause_requests: Arc::default(),
             exchange,
             workers: HashMap::new(),
             status: Status {
@@ -227,7 +236,33 @@ impl Relay {
         self.pairing.remove(&service);
         self.bindings.remove(&service);
     }
-    pub fn confirm_route(&mut self, g: &Grant, session_only: bool) -> Result<()> {
+    pub fn confirm_batch(&mut self, grants: &[Grant], lifetime: GrantLifetime) -> Result<()> {
+        if grants.is_empty() {
+            return Err("invalid_grant");
+        }
+        if grants.len() > 16 {
+            return Err("grant_capacity");
+        }
+        for grant in grants {
+            self.validate_approval(grant)?;
+        }
+        if self
+            .db
+            .save_grants(grants, now(), lifetime)
+            .map_err(|error| match error {
+                crate::state::StateError::OverlappingGrant => "grant_overlap",
+                crate::state::StateError::Capacity => "grant_capacity",
+                crate::state::StateError::GrantIdConflict => "grant_id_conflict",
+                crate::state::StateError::Invalid => "grant_rejected",
+                _ => "ledger",
+            })?
+        {
+            self.grant_changed()
+                .map_err(|_| "grant_saved_stop_failed")?;
+        }
+        Ok(())
+    }
+    fn validate_approval(&self, g: &Grant) -> Result<()> {
         if !crate::policy::scope(&g.stream, g.target.as_deref().unwrap_or("")) {
             return Err("invalid_grant");
         }
@@ -256,24 +291,9 @@ impl Relay {
         {
             return Err("identity_unverified");
         }
-        if self
-            .db
-            .save_grant(g, now(), session_only)
-            .map_err(|error| match error {
-                crate::state::StateError::OverlappingGrant => "grant_overlap",
-                crate::state::StateError::Capacity => "grant_capacity",
-                crate::state::StateError::GrantIdConflict => "grant_id_conflict",
-                crate::state::StateError::Storage | crate::state::StateError::ClockRollback => {
-                    "ledger"
-                }
-                _ => "grant_rejected",
-            })?
-        {
-            self.grant_changed()
-                .map_err(|_| "grant_saved_stop_failed")?;
-        }
         Ok(())
     }
+
     pub fn revoke_grant(&mut self, id: &str) -> Result<()> {
         self.db
             .revoke_grant(id, now())
@@ -376,6 +396,9 @@ impl Relay {
         if !was_paused {
             self.events()?;
         }
+        if self.pause_requests.load(Ordering::Acquire) != 0 {
+            return Ok(());
+        }
         let mut records = Vec::new();
         let mut publishing = None;
         if self.active.as_ref().is_some_and(|a| a.confirmed) {
@@ -402,6 +425,9 @@ impl Relay {
                         &cmd.text,
                         &cmd.expires_at.to_string(),
                     ]));
+                    if self.pause_requests.load(Ordering::Acquire) != 0 {
+                        return Ok(());
+                    }
                     self.db
                         .mark_published(std::slice::from_ref(&cmd.id))
                         .map_err(|_| "ledger")?;
@@ -413,7 +439,8 @@ impl Relay {
                 }
             }
         }
-        if self.pause_requested.load(Ordering::Acquire) {
+        // After marking exposure, the write is in flight. Only skip an unclaimed snapshot.
+        if publishing.is_none() && self.pause_requests.load(Ordering::Acquire) != 0 {
             return Ok(());
         }
         self.publish(records)?;
@@ -667,7 +694,7 @@ impl Relay {
         }
         for (g, attachment, target, text, expires) in jobs {
             let id = nonce();
-            if self.send(&g, &id, text, expires, false) {
+            if self.send(&g, &id, text, expires, PostKind::Chat) {
                 self.posted.insert(
                     id,
                     Posting {
@@ -682,14 +709,7 @@ impl Relay {
         }
         Ok(())
     }
-    fn send(
-        &self,
-        g: &Grant,
-        id: &str,
-        text: String,
-        expires_unix: i64,
-        while_paused: bool,
-    ) -> bool {
+    fn send(&self, g: &Grant, id: &str, text: String, expires_unix: i64, kind: PostKind) -> bool {
         let Some(w) = self.workers.get(&g.service) else {
             return false;
         };
@@ -708,8 +728,12 @@ impl Relay {
             expires_unix,
             message,
         };
-        w.submit(job, while_paused, Some(self.pause_requested.clone()))
-            .is_ok()
+        w.submit(
+            job,
+            kind != PostKind::Chat,
+            (kind != PostKind::Feedback).then(|| self.pause_requests.clone()),
+        )
+        .is_ok()
     }
     fn feedback(&self, g: &Grant, id: &str, outcome: &str) {
         self.send(
@@ -717,11 +741,11 @@ impl Relay {
             &nonce(),
             format!("BetterChat request {id}: {outcome}"),
             now() + 120,
-            true,
+            PostKind::Feedback,
         );
     }
     pub fn test_post(&mut self, g: &Grant) -> Result<String> {
-        if self.status.paused || self.pause_requested.load(Ordering::Acquire) {
+        if self.status.paused || self.pause_requests.load(Ordering::Acquire) != 0 {
             return Err("paused");
         }
         if !self.workers.contains_key(&g.service) {
@@ -733,7 +757,7 @@ impl Relay {
             &id,
             "BetterChat connection test".into(),
             now() + 120,
-            true,
+            PostKind::Test,
         ) {
             Ok(id)
         } else {
@@ -829,7 +853,7 @@ impl Relay {
                     AcceptDecision::Rejected(
                         "message content unavailable; mention the bot or use a confirmed DM",
                     )
-                } else if paused || self.pause_requested.load(Ordering::Acquire) {
+                } else if paused || self.pause_requests.load(Ordering::Acquire) != 0 {
                     AcceptDecision::Rejected("paused")
                 } else {
                     self.db.accept_action(&reply, now()).map_err(|_| "ledger")?

@@ -2,7 +2,7 @@ use std::{
     fmt,
     sync::{
         Arc,
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicU64, Ordering},
     },
     thread,
     time::{Duration, SystemTime, UNIX_EPOCH},
@@ -137,7 +137,7 @@ struct Control {
 }
 
 struct AcceptedJob {
-    pause_requested: Option<Arc<AtomicBool>>,
+    pause_requests: Option<Arc<AtomicU64>>,
     while_paused: bool,
     job: OutgoingJob,
     permit: OwnedSemaphorePermit,
@@ -267,7 +267,7 @@ impl ProviderWorker {
         &self,
         job: OutgoingJob,
         while_paused: bool,
-        pause_requested: Option<Arc<AtomicBool>>,
+        pause_requests: Option<Arc<AtomicU64>>,
     ) -> Result<(), WorkerError> {
         if job.id.is_empty()
             || job.id.len() > MAX_ID_BYTES
@@ -288,9 +288,9 @@ impl ProviderWorker {
             return Err(WorkerError::Stopped);
         }
         if (state.paused && !while_paused)
-            || pause_requested
+            || pause_requests
                 .as_ref()
-                .is_some_and(|p| p.load(Ordering::Acquire))
+                .is_some_and(|p| p.load(Ordering::Acquire) != 0)
         {
             return Err(WorkerError::Paused);
         }
@@ -301,7 +301,7 @@ impl ProviderWorker {
             .map_err(|_| WorkerError::Full)?;
         self.jobs
             .try_send(AcceptedJob {
-                pause_requested,
+                pause_requests,
                 while_paused,
                 job,
                 permit,
@@ -437,9 +437,9 @@ async fn run_worker(
                 let current = *control.borrow();
                 let outcome = if (current.paused && !accepted.while_paused)
                     || accepted
-                        .pause_requested
+                        .pause_requests
                         .as_ref()
-                        .is_some_and(|p| p.load(Ordering::Acquire))
+                        .is_some_and(|p| p.load(Ordering::Acquire) != 0)
                     || current.stopped
                     || accepted.pause_epoch != current.pause_epoch
                 {
