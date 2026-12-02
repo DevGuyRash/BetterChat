@@ -150,6 +150,11 @@ verb("bounds", function(args)
     inside("recipient", recipientBox, outer)
     inside("UITextBox2", entry, outer)
     assert(chipBox[3] <= recipientBox[1] and recipientBox[3] <= entry[1], "overlapping segments")
+    -- The game's text box draws its text `inset` below its top; the field
+    -- draws the quotes at textY, so the two must be the same line.
+    local name = recipient.entry
+    assert(name:getY() + name.javaObject:getInset() == recipient.textY, "recipient quotes and name on different lines")
+    assert(name:getY() >= 0 and name:getY() + name:getHeight() <= recipient:getHeight(), "recipient entry leaves its field")
     local frame = native:getFrame()
     if native:getHasFrame() and frame and frame:isVisible() then
         inside("UINineGrid", bounds(frame), entry)
