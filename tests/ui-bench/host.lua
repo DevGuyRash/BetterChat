@@ -88,6 +88,14 @@ function panel:instantiate()
 		self:createChildren()
 	end
 end
+function panel:removeChild(child)
+	for i, c in ipairs(self.children) do
+		if c == child then
+			table.remove(self.children, i)
+			return
+		end
+	end
+end
 function panel:addChild(child)
 	self.children[#self.children + 1] = child
 end

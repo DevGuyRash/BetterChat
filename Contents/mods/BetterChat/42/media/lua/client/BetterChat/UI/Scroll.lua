@@ -386,10 +386,14 @@ function Scroll.attach(chat)
 	end
 	-- Widgets added to the chat before a tab's text panel sit under it, and the
 	-- panel then takes the mouse; keep ours on top as tabs are added.
+	-- (Re-adding puts them last among the chat's children, which is the order the
+	-- game draws and picks in; bringToTop would make them top-level windows.)
 	local function raise()
 		for _, widget in ipairs({ state.up, state.down, state.track }) do
-			widget:bringToTop()
+			chat:removeChild(widget)
+			chat:addChild(widget)
 		end
+		state.shownButtons, state.shownTrack = nil, nil
 	end
 	raise()
 	Events.OnTabAdded.Add(raise)
