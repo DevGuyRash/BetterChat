@@ -302,6 +302,10 @@ impl Core {
         }
     }
     pub fn resume(&self) -> Result<()> {
+        // An exited worker never drains the Pause counter; report that rather than a pending Pause.
+        if self.thread.as_ref().is_none_or(|t| t.is_finished()) {
+            return Err("worker_failed");
+        }
         if self.shared.pause_requests.load(Ordering::Acquire) != 0 {
             return Err("pause_pending");
         }
@@ -383,6 +387,34 @@ mod tests {
             .query_row("SELECT count(*) FROM applied", [], |r| r.get(0))
             .unwrap();
         assert_eq!(count, 2);
+    }
+
+    #[test]
+    fn resume_reports_a_failed_worker_instead_of_a_pause_that_never_drains() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = PrivateState::initialize(&dir.path().join("ledger"), Limits::default()).unwrap();
+        let relay = Relay::new(
+            db,
+            Exchange::open(dir.path()).unwrap(),
+            crate::relay::BUILD_EVIDENCE,
+        );
+        let core = Core::start_worker(relay, tempfile::tempfile().unwrap()).unwrap();
+        // A panic while the relay lock is held makes the worker's next poll fail and stop.
+        let _ = thread::scope(|s| {
+            s.spawn(|| {
+                let _held = core.shared.relay.lock().unwrap();
+                panic!("poison the relay lock");
+            })
+            .join()
+        });
+        let _ = core.pause();
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while !core.thread.as_ref().unwrap().is_finished() {
+            assert!(Instant::now() < deadline, "the worker did not stop");
+            thread::sleep(Duration::from_millis(2));
+        }
+        assert_ne!(core.shared.pause_requests.load(Ordering::Acquire), 0);
+        assert_eq!(core.resume(), Err("worker_failed"));
     }
 
     #[test]
