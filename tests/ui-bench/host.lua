@@ -106,6 +106,7 @@ for _, name in ipairs({
 	"setAnchorBottom",
 	"bringToTop",
 	"setPlaceholderText",
+	"setUIName",
 	"setTextRGBA",
 	"drawRect",
 	"drawRectBorder",
