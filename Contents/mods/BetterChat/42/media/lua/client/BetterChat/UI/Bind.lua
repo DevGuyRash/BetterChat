@@ -29,6 +29,7 @@ local REASONS = {
 	["parser-rejected"] = "The game couldn't read that name",
 	["invalid-intent"] = "Couldn't send that",
 	["invalid-command"] = "Commands must be one line",
+	["ambiguous-recipient"] = "Choose who the whisper is for",
 	["outcome-unknown"] = "Not sure it was sent; check before sending again",
 	["permission-revoked"] = "Relaying that was switched off",
 }
@@ -129,6 +130,9 @@ function api.composition()
 			stream = d.stream,
 			recipient = d.recipient ~= "" and d.recipient or nil,
 			text = d.message,
+			-- Set while a pasted or recalled /w line could name more than
+			-- one account; the player has to choose.
+			splits = d.recipientSplits,
 		}
 	end
 	return compCache
@@ -140,6 +144,10 @@ end
 function api.setRecipient(name)
 	compose({ recipient = name or "" })
 end
+function api.chooseRecipient(raw, name)
+	return BetterChat.chooseRecipient(raw, name)
+end
+
 function api.setText(text)
 	compose({ message = text or "" })
 end

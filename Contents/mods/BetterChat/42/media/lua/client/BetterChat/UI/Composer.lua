@@ -11,6 +11,7 @@ local Theme = require("BetterChat/UI/Theme")
 local Port = require("BetterChat/UI/Port")
 local StreamChip = require("BetterChat/UI/StreamChip")
 local RecipientField = require("BetterChat/UI/RecipientField")
+local ListPopup = require("BetterChat/UI/ListPopup")
 
 local Composer = {}
 
@@ -181,9 +182,76 @@ function Composer.renderStatus()
 end
 
 -- Keys arriving at the message entry go to an open popup first.
+-- The chooser for an ambiguous /w line ("Bob" or "Bob meet"?). It follows
+-- the engine: open while the composition lists splits, closed otherwise.
+local function closeSplits()
+	local popup = state and state.splits
+	if popup then
+		state.splits = nil
+		popup:close()
+	end
+end
+
+local function syncSplits()
+	local s = state
+	local comp = Port.composition()
+	local names = comp.splits
+	if not names or #names == 0 then
+		closeSplits()
+		return
+	end
+	local raw = comp.text or ""
+	if s.splits and s.splitsFor == raw then
+		return
+	end
+	closeSplits()
+	local rows = { { section = true, label = "Who is this whisper for?" } }
+	for _, name in ipairs(names) do
+		local body = string.sub(raw, #name + 2)
+		rows[#rows + 1] = {
+			key = name,
+			label = '"' .. name .. '"',
+			hint = body ~= "" and body or "(no message)",
+		}
+	end
+	local popup = ListPopup:new({
+		rows = rows,
+		minWidth = 220,
+		onPick = function(row)
+			Port.chooseRecipient(raw, row.key)
+		end,
+		onClose = function()
+			if state and state.splits == popup then
+				state.splits = nil
+			end
+		end,
+	})
+	popup:initialise()
+	popup:instantiate()
+	local entry = s.chat.textEntry
+	popup:openAt(entry:getAbsoluteX(), entry:getAbsoluteY(), entry:getWidth(), entry:getHeight(), true)
+	s.splits, s.splitsFor = popup, raw
+end
+
 local function routeKey(action)
 	local s = state
 	if s.chip:menuKey(action) then
+		return true
+	end
+	local popup = s.splits
+	if popup and popup:isOpen() then
+		if action == "up" then
+			popup:move(-1)
+		elseif action == "down" then
+			popup:move(1)
+		elseif action == "enter" then
+			popup:activate()
+		elseif action == "escape" then
+			-- Leave the line as typed; it still can't be sent until chosen.
+			popup:close()
+		else
+			return false
+		end
 		return true
 	end
 	return false
@@ -306,6 +374,7 @@ function Composer.attach(chat, mode)
 			end
 			if what == "composition" or what == "stream" then
 				state.recipient:syncFromComposition()
+				syncSplits()
 			elseif what == "wants-recipient" then
 				-- Lay out first: the recipient box only shows for whispers.
 				Composer.reflow()
@@ -341,6 +410,7 @@ function Composer.closePopups()
 	if state.recipient:isPickerOpen() then
 		state.recipient.picker:close()
 	end
+	closeSplits()
 end
 
 return Composer

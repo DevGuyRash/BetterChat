@@ -39,6 +39,10 @@ end
 function Port.setRecipient(username)
 	return call("setRecipient", username)
 end
+-- Resolve an ambiguous /w line: raw is the text the choices were shown for.
+function Port.chooseRecipient(raw, name)
+	return call("chooseRecipient", raw, name)
+end
 function Port.setText(text)
 	return call("setText", text)
 end
