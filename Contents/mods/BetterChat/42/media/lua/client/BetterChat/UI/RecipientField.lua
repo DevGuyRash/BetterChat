@@ -54,7 +54,9 @@ function RecipientField:createChildren()
 		field:commitText()
 	end
 	entry.onCommandEntered = function()
-		field:acceptGhost()
+		-- Enter keeps exactly what was typed: the ghost is only a suggestion,
+		-- and the account it names may not be the one meant. Tab takes it.
+		field.ghost = nil
 		if field.hooks.onSubmit then
 			field.hooks.onSubmit()
 		end
