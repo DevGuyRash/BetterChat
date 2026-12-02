@@ -74,7 +74,7 @@ Replies wait for the server's slow mode. A reply also expires instead of going o
 - **"Already running for this folder"**: a companion window for this folder is already open somewhere. Use that one.
 - **"Credential store locked or access denied"**: unlock your keyring or Keychain, then save again.
 - **"Disconnected" on a service card**: the reason is shown without the token. Check the token, then choose **Reconnect**.
-- **"Relaying from the game switched off"**: some builds keep relaying from the game off until it has been verified in a real game. Setup, pairing and test messages still work.
+- **"Relaying from the game switched off"**: some builds keep relaying from the game off until it has been verified in a real game. Setting up services and pairing still work. Approving a route and sending a test message need the game connected, so they wait for relaying to be switched on.
 
 ## For developers
 
