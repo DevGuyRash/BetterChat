@@ -1,3 +1,4 @@
+local Utf8 = require("BetterChat/Bridge/Utf8")
 local Wire = {}
 
 Wire.MAX_FRAME_BYTES = 69632
@@ -7,62 +8,7 @@ Wire.MAX_FIELDS = 24
 Wire.MAX_FIELD_BYTES = 8192
 Wire.MAX_COUNTER = 2147483647
 
-local lowerHex = "0123456789abcdef"
-
-local function validUtf8(value)
-	if type(value) ~= "string" then
-		return false
-	end
-	if not string.find(value, "[^%z\1-\127]") then
-		return true
-	end
-	local index = 1
-	while index <= #value do
-		local first = string.byte(value, index)
-		local count, minimum, maximum = 0, 128, 191
-		if first < 128 then
-			count = 0
-		elseif first >= 194 and first <= 223 then
-			count = 1
-		elseif first >= 224 and first <= 239 then
-			count = 2
-			if first == 224 then
-				minimum = 160
-			end
-			if first == 237 then
-				maximum = 159
-			end
-		elseif first >= 240 and first <= 244 then
-			count = 3
-			if first == 240 then
-				minimum = 144
-			end
-			if first == 244 then
-				maximum = 143
-			end
-		else
-			return false
-		end
-		if index + count > #value then
-			return false
-		end
-		if count > 0 then
-			local second = string.byte(value, index + 1)
-			if second < minimum or second > maximum then
-				return false
-			end
-			for offset = 2, count do
-				local byte = string.byte(value, index + offset)
-				if byte < 128 or byte > 191 then
-					return false
-				end
-			end
-		end
-		index = index + count + 1
-	end
-	return true
-end
-
+local validUtf8 = Utf8.valid
 Wire.validUtf8 = validUtf8
 
 local function split(value, separator)
@@ -98,10 +44,6 @@ local function parseCounter(value)
 	return parsed
 end
 
-local function decimal(value)
-	return string.format("%.0f", value)
-end
-
 local function validAttachment(value)
 	return type(value) == "string" and #value >= 1 and #value <= 64 and not string.find(value, "[^A-Za-z0-9_-]")
 end
@@ -126,73 +68,79 @@ function Wire.lastSequence(frame)
 	return sequenceEnd(frame.firstSequence, #frame.records)
 end
 
-local function checksum(value)
-	local a, b = 1, 0
+local function updateChecksum(value, a, b)
 	local byte = string.byte
-	for index = 1, #value do
+	-- Read four bytes per VM call. Each contributes to a once and to b
+	-- once for every remaining position in the block (Adler-32).
+	local tail = #value - #value % 4
+	for index = 1, tail, 4 do
+		local w, x, y, z = byte(value, index, index + 3)
+		b = b + 4 * a + 4 * w + 3 * x + 2 * y + z
+		a = a + w + x + y + z
+	end
+	for index = tail + 1, #value do
 		a = a + byte(value, index)
 		b = b + a
 	end
-	a, b = a % 65521, b % 65521
-	local number, output = b * 65536 + a, {}
-	for index = 8, 1, -1 do
-		local digit = number % 16
-		output[index] = string.sub(lowerHex, digit + 1, digit + 1)
-		number = math.floor(number / 16)
-	end
-	return table.concat(output)
+	return a, b
+end
+
+local function checksumHex(a, b)
+	return string.format("%04x%04x", b % 65521, a % 65521)
 end
 
 local function mustEscape(byte)
 	return byte < 32 or byte >= 127 or byte == 37
 end
 
-local escapes, decodedEscapes = {}, {}
+local escapes, decodedEscapes, sums, weights = {}, {}, {}, {}
 for byte = 0, 255 do
 	if mustEscape(byte) then
 		local encoded = string.format("%%%02X", byte)
-		escapes[string.char(byte)] = encoded
+		local x, y = string.byte(encoded, 2, 3)
+		sums[byte], weights[byte] = 37 + x + y, 3 * 37 + 2 * x + y
+		escapes[byte] = encoded
 		decodedEscapes[encoded] = string.char(byte)
+	else
+		sums[byte], weights[byte] = byte, byte
+		escapes[byte] = string.char(byte)
 	end
 end
 
-local function escape(value)
-	return (string.gsub(value, "[^ -$&-~]", function(c)
-		return escapes[c]
-	end))
+-- For an n-byte symbol, Adler b gains n*a plus its weighted byte sum.
+local function escape(value, a, b)
+	local pieces, state = {}, Utf8.start
+	for i = 1, #value do
+		local byte = string.byte(value, i)
+		state = state[byte]
+		if not state then
+			return nil
+		end
+		local symbol = escapes[byte]
+		pieces[i] = symbol
+		b = b + #symbol * a + weights[byte]
+		a = a + sums[byte]
+	end
+	if state == Utf8.start then
+		return table.concat(pieces), a, b
+	end
 end
 
 local function unescape(value)
-	local escapeAt = string.find(value, "%", 1, true)
-	if escapeAt then
-		local pieces, start = {}, 1
-		repeat
-			if start < escapeAt then
-				local plain = string.sub(value, start, escapeAt - 1)
-				if string.find(plain, "[^ -~]") then
-					return nil, "invalid_escape"
-				end
-				pieces[#pieces + 1] = plain
-			end
-			local decoded = decodedEscapes[string.sub(value, escapeAt, escapeAt + 2)]
-			if not decoded then
-				return nil, "invalid_escape"
-			end
-			pieces[#pieces + 1] = decoded
-			start = escapeAt + 3
-			escapeAt = string.find(value, "%", start, true)
-		until not escapeAt
-		local tail = string.sub(value, start)
-		if string.find(tail, "[^ -~]") then
+	if not string.find(value, "^[ -~]*$") then
+		return nil, "invalid_escape"
+	end
+	if string.find(value, "%", 1, true) then
+		local decoded, count = string.gsub(value, "%%.?.?", decodedEscapes)
+		-- A canonical escape shrinks by two. Unknown or short matches
+		-- survive table substitution unchanged, so any one rejects the field.
+		if #value - #decoded ~= 2 * count then
 			return nil, "invalid_escape"
 		end
-		pieces[#pieces + 1] = tail
-		value = table.concat(pieces)
+		value = decoded
 		if not validUtf8(value) then
 			return nil, "invalid_utf8"
 		end
-	elseif string.find(value, "[^ -~]") then
-		return nil, "invalid_escape"
 	end
 	if #value > Wire.MAX_FIELD_BYTES then
 		return nil, "invalid_record"
@@ -200,7 +148,61 @@ local function unescape(value)
 	return value
 end
 
-function Wire.encode(frame)
+local function sameRecords(records, previous)
+	if not previous or #previous ~= #records then
+		return false
+	end
+	for i = 1, #records do
+		local row = records[i]
+		if type(row) ~= "table" or #row ~= #previous[i] then
+			return false
+		end
+		for j = 1, #row do
+			if row[j] ~= previous[i][j] then
+				return false
+			end
+		end
+	end
+	return true
+end
+
+local function encodePayload(records)
+	local lines, bytes = {}, 0
+	local a, b = 1, 0
+	for recordIndex = 1, #records do
+		local record = records[recordIndex]
+		if type(record) ~= "table" or #record == 0 or #record > Wire.MAX_FIELDS then
+			return nil, "invalid_record"
+		end
+		local fields = {}
+		for fieldIndex = 1, #record do
+			local field = record[fieldIndex]
+			if type(field) ~= "string" or #field > Wire.MAX_FIELD_BYTES then
+				return nil, "invalid_record"
+			end
+			if string.find(field, "^[ -$&-~]*$") then
+				a, b = updateChecksum(field, a, b)
+			else
+				field, a, b = escape(field, a, b)
+				if not field then
+					return nil, "invalid_utf8"
+				end
+			end
+			a = a + (fieldIndex == #record and 10 or 9)
+			b = b + a
+			fields[#fields + 1] = field
+		end
+		local line = table.concat(fields, "\t") .. "\n"
+		bytes = bytes + #line
+		if bytes > Wire.MAX_PAYLOAD_BYTES then
+			return nil, "frame_too_large"
+		end
+		lines[#lines + 1] = line
+	end
+	return table.concat(lines), checksumHex(a, b)
+end
+
+function Wire.encode(frame, cache)
 	if type(frame) ~= "table" or not validAttachment(frame.attachment) then
 		return nil, "invalid_attachment"
 	end
@@ -214,40 +216,35 @@ function Wire.encode(frame)
 	if not last then
 		return nil, err
 	end
-	local lines, bytes = {}, 0
-	for recordIndex = 1, #frame.records do
-		local record = frame.records[recordIndex]
-		if type(record) ~= "table" or #record == 0 or #record > Wire.MAX_FIELDS then
-			return nil, "invalid_record"
+	local payload, sum
+	if cache and sameRecords(frame.records, cache.records) then
+		payload, sum = cache.payload, cache.sum
+	else
+		payload, sum = encodePayload(frame.records)
+		if not payload then
+			return nil, sum
 		end
-		local fields = {}
-		for fieldIndex = 1, #record do
-			local field = record[fieldIndex]
-			if type(field) ~= "string" or #field > Wire.MAX_FIELD_BYTES then
-				return nil, "invalid_record"
+		if cache then
+			local copy = {}
+			for i, record in ipairs(frame.records) do
+				local row = {}
+				for j = 1, #record do
+					row[j] = record[j]
+				end
+				copy[i] = row
 			end
-			if not validUtf8(field) then
-				return nil, "invalid_utf8"
-			end
-			fields[#fields + 1] = escape(field)
+			cache.records, cache.payload, cache.sum = copy, payload, sum
 		end
-		local line = table.concat(fields, "\t") .. "\n"
-		bytes = bytes + #line
-		if bytes > Wire.MAX_PAYLOAD_BYTES then
-			return nil, "frame_too_large"
-		end
-		lines[#lines + 1] = line
 	end
-	local payload = table.concat(lines)
 	local metadata = table.concat({
 		"1",
 		frame.attachment,
-		decimal(frame.generation),
-		decimal(frame.firstSequence),
-		decimal(last),
-		decimal(#frame.records),
-		decimal(#payload),
-		checksum(payload),
+		frame.generation,
+		frame.firstSequence,
+		last,
+		#frame.records,
+		#payload,
+		sum,
 	}, "\t") .. "\n"
 	local output = "BCP\t" .. metadata .. payload .. "END\t" .. metadata
 	if #output > Wire.MAX_FRAME_BYTES then
@@ -308,7 +305,7 @@ local function decode(input, cache)
 	if cache and cache.payload == payload and cache.checksum == fields[9] and #cache.records == count then
 		return { attachment = fields[3], generation = generation, firstSequence = first, records = cache.records }
 	end
-	if checksum(payload) ~= fields[9] then
+	if checksumHex(updateChecksum(payload, 1, 0)) ~= fields[9] then
 		return nil, "checksum_mismatch"
 	end
 	local records = {}

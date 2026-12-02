@@ -1,4 +1,5 @@
 local Wire = require("BetterChat/Bridge/Wire")
+local Utf8 = require("BetterChat/Bridge/Utf8")
 local Text = {}
 
 local probeOk, probe = pcall(string.char, 256)
@@ -56,31 +57,9 @@ function Text.toUnits(bytes, maximum)
 	if type(bytes) ~= "string" or #bytes > (maximum or Wire.MAX_FIELD_BYTES) then
 		return nil, "text_limit"
 	end
-	if not Wire.validUtf8(bytes) then
+	local units = Utf8.decode(bytes, false)
+	if not units then
 		return nil, "invalid_unicode"
-	end
-	local units, index = {}, 1
-	while index <= #bytes do
-		local first = string.byte(bytes, index)
-		local code, count = first, 0
-		if first >= 240 then
-			code, count = first - 240, 3
-		elseif first >= 224 then
-			code, count = first - 224, 2
-		elseif first >= 192 then
-			code, count = first - 192, 1
-		end
-		for offset = 1, count do
-			code = code * 64 + string.byte(bytes, index + offset) - 128
-		end
-		if code >= 65536 then
-			code = code - 65536
-			units[#units + 1] = 55296 + math.floor(code / 1024)
-			units[#units + 1] = 56320 + code % 1024
-		else
-			units[#units + 1] = code
-		end
-		index = index + count + 1
 	end
 	return units
 end
@@ -89,6 +68,9 @@ function Text.fromGame(value, maximum)
 	maximum = maximum or Wire.MAX_FIELD_BYTES
 	if type(value) ~= "string" or #value > maximum then
 		return nil, "text_limit"
+	end
+	if not string.find(value, "[^%z\1-\127]") then
+		return value
 	end
 	if not utf16 then
 		if not Wire.validUtf8(value) then
@@ -104,16 +86,21 @@ function Text.fromGame(value, maximum)
 end
 
 function Text.toGame(bytes, maximum)
-	local units, reason = Text.toUnits(bytes, maximum)
-	if not units then
-		return nil, reason
+	if type(bytes) ~= "string" or #bytes > (maximum or Wire.MAX_FIELD_BYTES) then
+		return nil, "text_limit"
 	end
-	if not utf16 then
+	if string.find(bytes, "^[\1-\127%z]*$") then
 		return bytes
 	end
-	local characters = {}
-	for index = 1, #units do
-		characters[index] = string.char(units[index])
+	if not utf16 then
+		if Utf8.valid(bytes) then
+			return bytes
+		end
+		return nil, "invalid_unicode"
+	end
+	local characters = Utf8.decode(bytes, true)
+	if not characters then
+		return nil, "invalid_unicode"
 	end
 	return table.concat(characters)
 end

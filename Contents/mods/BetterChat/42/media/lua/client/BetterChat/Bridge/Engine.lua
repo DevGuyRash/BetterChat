@@ -102,6 +102,7 @@ function Engine.new(config, evidence)
 		state = state,
 		lastPoll = nil,
 		wireCache = {},
+		controlCache = {},
 		snapshotCache = {},
 		stopped = false,
 		ioStatus = "ready",
@@ -243,7 +244,7 @@ function Engine:_sameIdentity()
 end
 
 function Engine:_write(name, frame)
-	local bytes = Wire.encode(frame)
+	local bytes = Wire.encode(frame, self.controlCache)
 	if not bytes then
 		self.ioStatus = "encode_failed"
 		return nil

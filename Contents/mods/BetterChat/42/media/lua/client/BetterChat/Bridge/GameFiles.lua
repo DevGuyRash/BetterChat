@@ -10,19 +10,76 @@ local names = {
 
 local readable = { ["inbound.log"] = true, ["outbox-0.log"] = true, ["outbox-1.log"] = true }
 
--- All protocol frames are ASCII. Each accepted character is exactly one byte on disk.
-local function readAscii(reader, limit)
-	local bytes = {}
-	for i = 1, limit + 1 do
+local function scalar(reader, pieces, count)
+	for _ = 1, count do
 		local c = reader:read()
 		if c == -1 then
-			return table.concat(bytes)
+			return false
+		elseif c < 0 or c > 127 then
+			return nil
 		end
-		if i > limit or c < 0 or c > 127 then
+		pieces[#pieces + 1] = string.char(c)
+	end
+	return true
+end
+
+-- Read only from a marked window whose last captured character is LF.
+-- The file may grow after EOF, so EOF alone cannot bound readLine.
+local function lines(reader, pieces, size)
+	local remaining = size
+	for _ = 1, Wire.MAX_RECORDS + 2 do
+		reader:mark(remaining + 1)
+		local line = reader:readLine()
+		if not string.find(line, "^[\1-\127%z]*$") then
+			return false
+		end
+		-- Replay the exact delimiter. Java strips CR and LF from the line.
+		reader:reset()
+		reader:skip(#line)
+		pieces[#pieces + 1] = line
+		pieces[#pieces + 1] = string.char(reader:read())
+		remaining = remaining - #line - 1
+		if remaining == 0 then
+			return true
+		end
+	end
+	return scalar(reader, pieces, remaining)
+end
+
+local function readAscii(reader, limit)
+	local pieces, remaining = {}, limit
+	while remaining >= 4 do
+		-- An unchecked UTF-16 unit can require up to four source bytes.
+		-- Only validated ASCII counts one for one against the byte budget.
+		local probe = math.min(8191, math.floor(remaining / 4))
+		reader:mark(probe + 1)
+		local size = reader:skip(probe)
+		reader:reset()
+		if size == 0 then
+			return table.concat(pieces)
+		end
+		reader:skip(size - 1)
+		local terminated = reader:read() == 10
+		reader:reset()
+		local ok
+		if terminated then
+			ok = lines(reader, pieces, size)
+		else
+			ok = scalar(reader, pieces, size)
+		end
+		if not ok then
 			return nil, "invalid_frame"
 		end
-		bytes[i] = string.char(c)
+		if size < probe then
+			return table.concat(pieces)
+		end
+		remaining = remaining - size
 	end
+	local full = scalar(reader, pieces, remaining)
+	if full == nil or (full and reader:read() ~= -1) then
+		return nil, "invalid_frame"
+	end
+	return table.concat(pieces)
 end
 
 function GameFiles.readBounded(name, limit)

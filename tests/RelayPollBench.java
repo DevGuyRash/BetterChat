@@ -44,6 +44,7 @@ public final class RelayPollBench {
         }
         var bean = ManagementFactory.getPlatformMXBean(ThreadMXBean.class);
         bean.setThreadAllocatedMemoryEnabled(true);
+        env.rawset("threadCpu", (JavaFunction) (frame, count) -> frame.push(bean.getCurrentThreadCpuTime() / 1e9));
         env.rawset("allocated", (JavaFunction) (frame, count) -> frame.push((double) bean.getCurrentThreadAllocatedBytes()));
         env.rawset("clock", (JavaFunction) (frame, count) -> frame.push(System.nanoTime() / 1e9));
         var options = platform.newTable();

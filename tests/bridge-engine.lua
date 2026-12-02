@@ -412,6 +412,26 @@ local function suite()
     boundary.engine:poll()
     equal(boundary.engine:status().io, "unsupported_version", "new protocol distinguished from corruption")
 
+    -- U+0800 occupies three bytes on disk. Count decoded units advanced
+    -- independently of Java's fixed decoder/buffer read-ahead.
+    local previousReader, cursor, mark, furthest, closedReader = getFileReader, 0, 0, 0, false
+    local function advance(n)
+        cursor = cursor + n
+        furthest = math.max(furthest, cursor)
+        return n
+    end
+    getFileReader = function()
+        return {mark = function() mark = cursor end, reset = function() cursor = mark end,
+            skip = function(_, n) return advance(n) end, read = function() advance(1); return 2048 end,
+            close = function() closedReader = true end}
+    end
+    local nonAscii, readError = GameFiles.readBounded("inbound.log", 64)
+    getFileReader = previousReader
+    equal(nonAscii, nil, "non-ASCII rejected")
+    equal(readError, "invalid_frame", "non-ASCII category")
+    equal(furthest * 3 <= 65, true, "byte budget holds before ASCII validation")
+    equal(closedReader, true, "closed hostile input")
+
     local previousWriter, opened, closed, written = getFileWriter, nil, 0, nil
     getFileWriter = function(name, create, append)
         opened = { name, create, append }
