@@ -96,8 +96,8 @@ end)
 local frames = 0
 Events.OnPostUIDraw.Add(function() frames = frames + 1 end)
 local pending
-local function later(verbName, probe)
-    pending = {seq = Stagehand.current, verb = verbName, probe = probe, untilMs = getTimestampMs() + 30000}
+local function later(probe)
+    pending = {seq = Stagehand.current, probe = probe, untilMs = getTimestampMs() + 30000}
     return Stagehand.LATER
 end
 Events.OnTick.Add(function()
@@ -106,7 +106,7 @@ Events.OnTick.Add(function()
     local ok, result = pcall(p.probe)
     if ok and not result and getTimestampMs() < p.untilMs then return end
     pending = nil
-    Stagehand.answer(p.seq, ok and result ~= nil and result ~= false, p.verb, result or "timed out")
+    Stagehand.answer(p.seq, ok and result ~= nil and result ~= false, Stagehand.pending[p.seq], result or "timed out")
 end)
 
 verb("place", function(args)
@@ -119,7 +119,7 @@ verb("place", function(args)
     chat:setWidth(tonumber(args[3]))
     chat:setHeight(tonumber(args[4]))
     local after = frames + 2
-    return later("bc-place", function() if frames >= after then return "drawn" end end)
+    return later(function() if frames >= after then return "drawn" end end)
 end)
 
 local function bounds(el)
@@ -128,8 +128,8 @@ local function bounds(el)
 end
 
 local function inside(label, box, outer)
-    assert(box[1] >= outer[1] - 1 and box[2] >= outer[2] - 1 and box[3] <= outer[3] + 1
-        and box[4] <= outer[4] + 1 and box[3] > box[1] and box[4] > box[2],
+    assert(box[1] >= outer[1] and box[2] >= outer[2] and box[3] <= outer[3]
+        and box[4] <= outer[4] and box[3] > box[1] and box[4] > box[2],
         label .. " [" .. table.concat(box, ",") .. "] outside [" .. table.concat(outer, ",") .. "]")
 end
 
@@ -142,6 +142,7 @@ verb("bounds", function(args)
     assert(chip:getIsVisible() and recipient:getIsVisible(), "whisper row is incomplete")
     local chipBox, recipientBox = bounds(chip), bounds(recipient)
     local native = c.textEntry.javaObject
+    assert(native:isVisible(), "message entry is hidden")
     local entry = bounds(native)
     inside("chip", chipBox, outer)
     inside("recipient", recipientBox, outer)
@@ -164,7 +165,7 @@ verb("shot", function(args)
     elseif scene == "recipient-picker" then field:onMouseDown(field:getWidth() - 1, 2)
     else assert(scene == "composer") end
     local after, signalled = frames + 3, false
-    return later("bc-shot", function()
+    return later(function()
         if frames < after then return end
         assert(ISChat.instance:getIsVisible() and chip:getIsVisible() and field:getIsVisible(), "composer hidden")
         assert(chip:isMenuOpen() == (scene == "stream-menu") and field:isPickerOpen() == (scene == "recipient-picker"),
@@ -184,7 +185,7 @@ end)
 verb("streams", function(args)
     local admin = args[1] == "admin"
     local chat = ISChat.instance
-    return later("bc-streams", function()
+    return later(function()
         local role = getPlayer():getRole()
         if role:hasCapability(Capability.AdminChat) ~= admin or role:hasCapability(Capability.IgnoreChatSlowMode) ~= admin then return end
         if admin and not chat.tabs[2] then return end
@@ -213,7 +214,7 @@ local function statusAfterRender(predicate)
         return original(self, text, ...)
     end
     local after = frames + 5
-    return later("bc-feedback", function()
+    return later(function()
         if not found and frames < after and getTimestampMs() < pending.untilMs then return end
         chat.drawTextRight = original
         assert(found, "expected composer status was not drawn")
@@ -249,7 +250,7 @@ verb("complete", function()
     assert(not getPlayer():getRole():hasCapability(Capability.AdminChat), "expected ordinary sender")
     layout(3)
     c:focus()
-    return later("bc-complete", function()
+    return later(function()
         local nearby = false
         for _, row in ipairs(BetterChat.roster("Lab [50%")) do
             if row.name == name and (row.sources.nearby or row.sources.scoreboard) then nearby = true end
@@ -265,7 +266,7 @@ verb("complete", function()
 end)
 
 verb("marked", function()
-    return later("bc-marked", function()
+    return later(function()
         for _, tab in ipairs(ISChat.instance.tabs) do
             for _, line in ipairs(tab.chatTextLines) do
                 if line:find("Lookout! peer probe", 1, true) then
