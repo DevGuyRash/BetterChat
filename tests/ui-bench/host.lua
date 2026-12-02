@@ -36,9 +36,13 @@ for _, name in ipairs({
 	"SwitchChatStream",
 	"OnChatWindowInit",
 	"OnTabAdded",
+	"OnTick",
 }) do
 	Events[name] = event()
 end
+
+Keyboard = { KEY_LEFT = 203, KEY_RIGHT = 205, KEY_LSHIFT = 42, KEY_RSHIFT = 54, KEY_TAB = 15, KEY_ESCAPE = 1, KEY_RETURN = 28, KEY_NUMPADENTER = 156 }
+Keyboard.isKeyDown = no
 
 NOW = 100000
 getTimestampMs = function()
@@ -88,6 +92,9 @@ function panel:instantiate()
 		self:createChildren()
 	end
 end
+function panel:addChild(child)
+	self.children[#self.children + 1] = child
+end
 function panel:removeChild(child)
 	for i, c in ipairs(self.children) do
 		if c == child then
@@ -95,9 +102,6 @@ function panel:removeChild(child)
 			return
 		end
 	end
-end
-function panel:addChild(child)
-	self.children[#self.children + 1] = child
 end
 for _, property in ipairs({ "X", "Y", "Width", "Height", "Visible" }) do
 	local key = property:lower()
@@ -128,14 +132,21 @@ for _, name in ipairs({
 	"setCursorPos",
 	"prerender",
 	"render",
-	"focus",
-	"unfocus",
 	"onOtherKey",
 }) do
 	panel[name] = noop
 end
 panel.isMouseOver = no
-panel.isFocused = no
+-- A box reports focus when it was focused (or the workload set focusedFlag on it).
+panel.focus = function(self)
+	self.focusedFlag = true
+end
+panel.unfocus = function(self)
+	self.focusedFlag = false
+end
+panel.isFocused = function(self)
+	return self.focusedFlag == true
+end
 ISPanel = panel:derive()
 ISCollapsableWindow = panel:derive()
 ISTextEntryBox = panel:derive()
@@ -144,11 +155,11 @@ function ISTextEntryBox:new(text, x, y, w, h)
 	box.text = text
 	return box
 end
-function ISTextEntryBox:isFocused()
-	return true
-end
 function ISTextEntryBox:getInternalText()
 	return self.text
+end
+function ISTextEntryBox:getCursorPos()
+	return #self.text
 end
 function ISTextEntryBox:setText(text)
 	self.text = text
@@ -215,6 +226,8 @@ ISChat = {
 }
 CHAT = ISPanel:new(10, 300, 480, 240)
 CHAT.textEntry = ISTextEntryBox:new("", 2, 212, 476, 24)
+-- The chat's own entry has the keyboard (the scroll keys are polled only while it or the name box does).
+CHAT.textEntry.focusedFlag = true
 CHAT.backgroundColor = {}
 CHAT.currentTabID = 1
 CHAT.isMuted = no
@@ -272,6 +285,6 @@ CHAT.getAbsoluteY = function()
 end
 CHAT.tabCnt = 1
 ISChat.minControlOpaque, ISChat.maxGeneralOpaque = 0.5, 1
-Keyboard = { KEY_PRIOR = 201, KEY_NEXT = 209, KEY_LCONTROL = 29, KEY_RCONTROL = 157, isKeyDown = no }
+Keyboard.KEY_PRIOR, Keyboard.KEY_NEXT, Keyboard.KEY_LCONTROL, Keyboard.KEY_RCONTROL = 201, 209, 29, 157
 CHAT.chatText.paginate = noop
 Events.OnAddMessage.Add(ISChat.addLineInChat)

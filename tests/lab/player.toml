@@ -100,6 +100,957 @@ name = "Capture recipient-picker"
 send = '''client0 bc-shot recipient-picker'''
 expect = "captured"
 
+
+[[step]]
+name = "Row: control the roster and start from Say in the segmented layout"
+send = '''client0 bc-roster'''
+expect = "roster set"
+
+[[step]]
+name = "Row: draw the chat rectangle"
+send = '''client0 bc-place 20 40 500 200'''
+expect = "drawn"
+
+[[step]]
+name = "Row: Say, message box focused, one caret"
+send = '''client0 bc-reset say'''
+expect = "ready"
+
+[[step]]
+name = "Row stays inside and off the chat text (Say)"
+send = '''client0 bc-geom'''
+expect = "stream=say"
+
+[[step]]
+name = "Capture the row on Say"
+send = '''client0 bc-snap tab-say'''
+expect = "captured"
+
+[[step]]
+name = "Tab to yell"
+send = '''client0 bc-keys Tab'''
+expect = "sent"
+
+[[step]]
+name = "Row after Tab: yell"
+send = '''client0 bc-geom'''
+expect = "stream=yell"
+
+[[step]]
+name = "Tab to whisper"
+send = '''client0 bc-keys Tab'''
+expect = "sent"
+
+[[step]]
+name = "Row after Tab: whisper"
+send = '''client0 bc-geom'''
+expect = "stream=whisper"
+
+[[step]]
+name = "Capture tab-whisper-empty"
+send = '''client0 bc-snap tab-whisper-empty'''
+expect = "captured"
+
+[[step]]
+name = "Tab to general"
+send = '''client0 bc-keys Tab'''
+expect = "sent"
+
+[[step]]
+name = "Row after Tab: general"
+send = '''client0 bc-geom'''
+expect = "stream=general"
+
+[[step]]
+name = "Tab to say"
+send = '''client0 bc-keys Tab'''
+expect = "sent"
+
+[[step]]
+name = "Row after Tab: say"
+send = '''client0 bc-geom'''
+expect = "stream=say"
+
+[[step]]
+name = "Shift+Tab goes back to All"
+send = '''client0 bc-keys shift+Tab'''
+expect = "sent"
+
+[[step]]
+name = "Back is All"
+send = '''client0 bc-state stream=general recipient= message= box=message focused=1'''
+expect = "state ok"
+
+[[step]]
+name = "Shift+Tab goes back to Whisper"
+send = '''client0 bc-keys shift+Tab'''
+expect = "sent"
+
+[[step]]
+name = "Back is Whisper"
+send = '''client0 bc-state stream=whisper recipient= message= box=message focused=1'''
+expect = "state ok"
+
+[[step]]
+name = "Classic layout: Shift+Tab goes back to Shout"
+send = '''client0 bc-layoutmid 3'''
+expect = "drawn"
+
+[[step]]
+name = "Classic: focus the line"
+send = '''client0 bc-reset whisper 3'''
+expect = "ready"
+
+[[step]]
+name = "Classic: Shift+Tab"
+send = '''client0 bc-keys shift+Tab'''
+expect = "sent"
+
+[[step]]
+name = "Classic: Whisper then back is Shout"
+send = '''client0 bc-state stream=yell'''
+expect = "state ok"
+
+[[step]]
+name = "Classic: Tab goes forward again"
+send = '''client0 bc-keys Tab'''
+expect = "sent"
+
+[[step]]
+name = "Classic: Tab forward is Whisper"
+send = '''client0 bc-state stream=whisper'''
+expect = "state ok"
+
+[[step]]
+name = "Back to the segmented layout"
+send = '''client0 bc-layoutmid 1'''
+expect = "drawn"
+
+[[step]]
+name = "Segmented whisper again"
+send = '''client0 bc-reset whisper'''
+expect = "ready"
+
+[[step]]
+name = "Left from the start of the message moves to the name box (keys: Left)"
+send = '''client0 bc-keys Left'''
+expect = "sent"
+
+[[step]]
+name = "Left from the start of the message moves to the name box"
+send = '''client0 bc-state box=name focused=1'''
+expect = "state ok"
+
+[[step]]
+name = "Typing starts a suggestion that does not replace the letters (type: zat)"
+send = '''client0 bc-type zat'''
+expect = "typed"
+
+[[step]]
+name = "Typing starts a suggestion that does not replace the letters"
+send = '''client0 bc-state name=zat ghost=Luca_Zat'''
+expect = "state ok"
+
+[[step]]
+name = "Capture the word-start suggestion"
+send = '''client0 bc-snap name-suggest'''
+expect = "captured"
+
+[[step]]
+name = "Tab accepts the suggestion (keys: Tab)"
+send = '''client0 bc-keys Tab'''
+expect = "sent"
+
+[[step]]
+name = "Tab accepts the suggestion"
+send = '''client0 bc-state recipient=Luca_Zat message= box=name'''
+expect = "state ok"
+
+[[step]]
+name = "Tab again: complete and the only match, on to the message (keys: Tab)"
+send = '''client0 bc-keys Tab'''
+expect = "sent"
+
+[[step]]
+name = "Tab again: complete and the only match, on to the message"
+send = '''client0 bc-state recipient=Luca_Zat message= box=message focused=1'''
+expect = "state ok"
+
+[[step]]
+name = "Capture the filled name"
+send = '''client0 bc-snap name-filled'''
+expect = "captured"
+
+[[step]]
+name = "Left enters the name box from the keyboard with the whole name selected: the caret is at its end, not one back (keys: Left)"
+send = '''client0 bc-keys Left'''
+expect = "sent"
+
+[[step]]
+name = "Left enters the name box from the keyboard with the whole name selected: the caret is at its end, not one back"
+send = '''client0 bc-state box=name focused=1 caret=8 len=8'''
+expect = "state ok"
+
+[[step]]
+name = "Capture the selected name"
+send = '''client0 bc-snap name-selected'''
+expect = "captured"
+
+[[step]]
+name = "BackSpace (a real key) deletes the selected name: the selection is intact (keys: BackSpace)"
+send = '''client0 bc-keys BackSpace'''
+expect = "sent"
+
+[[step]]
+name = "BackSpace (a real key) deletes the selected name: the selection is intact"
+send = '''client0 bc-state name= recipient= box=name'''
+expect = "state ok"
+
+[[step]]
+name = "Type the start of another name (type: bl)"
+send = '''client0 bc-type bl'''
+expect = "typed"
+
+[[step]]
+name = "Type the start of another name"
+send = '''client0 bc-state name=bl ghost=Blueberry'''
+expect = "state ok"
+
+[[step]]
+name = "Escape keeps what is typed and only returns to the message (keys: Escape)"
+send = '''client0 bc-keys Escape'''
+expect = "sent"
+
+[[step]]
+name = "Escape keeps what is typed and only returns to the message"
+send = '''client0 bc-state recipient=bl message= box=message focused=1 chatfocus=true'''
+expect = "state ok"
+
+[[step]]
+name = "Left enters the name box again, the name selected (keys: Left)"
+send = '''client0 bc-keys Left'''
+expect = "sent"
+
+[[step]]
+name = "Left enters the name box again, the name selected"
+send = '''client0 bc-state box=name caret=2 len=2'''
+expect = "state ok"
+
+[[step]]
+name = "Enter moves to the message (keys: Return)"
+send = '''client0 bc-keys Return'''
+expect = "sent"
+
+[[step]]
+name = "Enter moves to the message"
+send = '''client0 bc-state box=message focused=1 chatfocus=true'''
+expect = "state ok"
+
+[[step]]
+name = "Left into the name box once more (keys: Left)"
+send = '''client0 bc-keys Left'''
+expect = "sent"
+
+[[step]]
+name = "Left into the name box once more"
+send = '''client0 bc-state box=name caret=2 len=2'''
+expect = "state ok"
+
+[[step]]
+name = "BackSpace deletes it again (keys: BackSpace)"
+send = '''client0 bc-keys BackSpace'''
+expect = "sent"
+
+[[step]]
+name = "BackSpace deletes it again"
+send = '''client0 bc-state name= recipient='''
+expect = "state ok"
+
+[[step]]
+name = "Type another name (type: bob)"
+send = '''client0 bc-type bob'''
+expect = "typed"
+
+[[step]]
+name = "Type another name"
+send = '''client0 bc-state name=bob ghost=Bob_Smith'''
+expect = "state ok"
+
+[[step]]
+name = "Right at the end takes a drawn suggestion (keys: Right)"
+send = '''client0 bc-keys Right'''
+expect = "sent"
+
+[[step]]
+name = "Right at the end takes a drawn suggestion"
+send = '''client0 bc-state recipient=Bob_Smith box=name caret=9 len=9'''
+expect = "state ok"
+
+[[step]]
+name = "Right again moves to the start of the message (keys: Right)"
+send = '''client0 bc-keys Right'''
+expect = "sent"
+
+[[step]]
+name = "Right again moves to the start of the message"
+send = '''client0 bc-state recipient=Bob_Smith message= box=message'''
+expect = "state ok"
+
+[[step]]
+name = "A message with text, the stream box focused"
+send = '''client0 bc-setdraft whisper Bob_Smith hello'''
+expect = "drawn"
+
+[[step]]
+name = "Focus the stream box"
+send = '''client0 bc-focus stream'''
+expect = "drawn"
+
+[[step]]
+name = "Right from the stream box enters the name box with the name selected (keys: Right)"
+send = '''client0 bc-keys Right'''
+expect = "sent"
+
+[[step]]
+name = "Right from the stream box enters the name box with the name selected"
+send = '''client0 bc-state box=name caret=9 len=9'''
+expect = "state ok"
+
+[[step]]
+name = "Right at the end of the name moves to the start of the message, not one in (keys: Right)"
+send = '''client0 bc-keys Right'''
+expect = "sent"
+
+[[step]]
+name = "Right at the end of the name moves to the start of the message, not one in"
+send = '''client0 bc-state box=message caret=0 len=5'''
+expect = "state ok"
+
+[[step]]
+name = "Back to an empty draft"
+send = '''client0 bc-reset whisper'''
+expect = "ready"
+
+[[step]]
+name = "Left, Home, then Left reaches the stream box (keys: Left)"
+send = '''client0 bc-keys Left'''
+expect = "sent"
+
+[[step]]
+name = "Left, Home, then Left reaches the stream box"
+send = '''client0 bc-state box=name'''
+expect = "state ok"
+
+[[step]]
+name = "Home (keys: Home)"
+send = '''client0 bc-keys Home'''
+expect = "sent"
+
+[[step]]
+name = "Home"
+send = '''client0 bc-state box=name'''
+expect = "state ok"
+
+[[step]]
+name = "Left from the start of the name reaches the stream box (keys: Left)"
+send = '''client0 bc-keys Left'''
+expect = "sent"
+
+[[step]]
+name = "Left from the start of the name reaches the stream box"
+send = '''client0 bc-state box=stream focused=1'''
+expect = "state ok"
+
+[[step]]
+name = "Capture the focused stream box"
+send = '''client0 bc-snap stream-focused'''
+expect = "captured"
+
+[[step]]
+name = "Y selects Shout (the command word is yell) (type: y)"
+send = '''client0 bc-type y yell'''
+expect = "typed"
+
+[[step]]
+name = "Y selects Shout (the command word is yell)"
+send = '''client0 bc-state stream=yell box=stream'''
+expect = "state ok"
+
+[[step]]
+name = "A selects All (type: a)"
+send = '''client0 bc-type a general'''
+expect = "typed"
+
+[[step]]
+name = "A selects All"
+send = '''client0 bc-state stream=general box=stream'''
+expect = "state ok"
+
+[[step]]
+name = "F skips the unavailable Faction (type: f)"
+send = '''client0 bc-type f general'''
+expect = "typed"
+
+[[step]]
+name = "F skips the unavailable Faction"
+send = '''client0 bc-state stream=general box=stream'''
+expect = "state ok"
+
+[[step]]
+name = "Up moves to Whisper (keys: Up)"
+send = '''client0 bc-keys Up'''
+expect = "sent"
+
+[[step]]
+name = "Up moves to Whisper"
+send = '''client0 bc-state stream=whisper box=stream'''
+expect = "state ok"
+
+[[step]]
+name = "Down moves to All (keys: Down)"
+send = '''client0 bc-keys Down'''
+expect = "sent"
+
+[[step]]
+name = "Down moves to All"
+send = '''client0 bc-state stream=general box=stream'''
+expect = "state ok"
+
+[[step]]
+name = "Down again stays at the end (keys: Down)"
+send = '''client0 bc-keys Down'''
+expect = "sent"
+
+[[step]]
+name = "Down again stays at the end"
+send = '''client0 bc-state stream=general box=stream'''
+expect = "state ok"
+
+[[step]]
+name = "Right moves to the message (keys: Right)"
+send = '''client0 bc-keys Right'''
+expect = "sent"
+
+[[step]]
+name = "Right moves to the message"
+send = '''client0 bc-state stream=general box=message focused=1'''
+expect = "state ok"
+
+[[step]]
+name = "Left reaches the stream box (keys: Left)"
+send = '''client0 bc-keys Left'''
+expect = "sent"
+
+[[step]]
+name = "Left reaches the stream box"
+send = '''client0 bc-state box=stream'''
+expect = "state ok"
+
+[[step]]
+name = "Escape returns to the message and the chat stays open (keys: Escape)"
+send = '''client0 bc-keys Escape'''
+expect = "sent"
+
+[[step]]
+name = "Escape returns to the message and the chat stays open"
+send = '''client0 bc-state box=message focused=1 chatfocus=true'''
+expect = "state ok"
+
+[[step]]
+name = "Left to the stream box (keys: Left)"
+send = '''client0 bc-keys Left'''
+expect = "sent"
+
+[[step]]
+name = "Left to the stream box"
+send = '''client0 bc-state box=stream'''
+expect = "state ok"
+
+[[step]]
+name = "Enter moves on to the message without sending (keys: Return)"
+send = '''client0 bc-keys Return'''
+expect = "sent"
+
+[[step]]
+name = "Enter moves on to the message without sending"
+send = '''client0 bc-state box=message focused=1 chatfocus=true'''
+expect = "state ok"
+
+[[step]]
+name = "Nothing was sent by Enter in the stream box (the one earlier say is the slow-mode probe)"
+send = '''client0 bc-sent say'''
+expect = "count=1"
+
+[[step]]
+name = "Row after the keyboard work"
+send = '''client0 bc-geom'''
+expect = "geometry ok"
+
+[[step]]
+name = "Whisper with an empty name"
+send = '''client0 bc-reset whisper'''
+expect = "ready"
+
+[[step]]
+name = "Click the picker button"
+send = '''client0 bc-click picker'''
+expect = "clicked"
+
+[[step]]
+name = "Picker open: one caret, in its search box"
+send = '''client0 bc-state box=nil focused=1'''
+expect = "state ok"
+
+[[step]]
+name = "Type in the picker's search (type: bl)"
+send = '''client0 bc-type bl'''
+expect = "typed"
+
+[[step]]
+name = "Pick with Enter"
+send = '''client0 bc-keys Return'''
+expect = "sent"
+
+[[step]]
+name = "Picked name is in and the message has the keyboard"
+send = '''client0 bc-state recipient=Blueberry message= box=message focused=1'''
+expect = "state ok"
+
+[[step]]
+name = "Capture after picking"
+send = '''client0 bc-snap picker-after-pick'''
+expect = "captured"
+
+[[step]]
+name = "Open the picker again"
+send = '''client0 bc-click picker'''
+expect = "clicked"
+
+[[step]]
+name = "Click a name in the picker"
+send = '''client0 bc-clickrow Bob_Smith'''
+expect = "sent"
+
+[[step]]
+name = "Clicked name is in and the message has the keyboard"
+send = '''client0 bc-state recipient=Bob_Smith message= box=message focused=1'''
+expect = "state ok"
+
+[[step]]
+name = "Click the clear button"
+send = '''client0 bc-click clear'''
+expect = "clicked"
+
+[[step]]
+name = "Cleared and focused"
+send = '''client0 bc-state recipient= box=name focused=1'''
+expect = "state ok"
+
+[[step]]
+name = "Escape keeps the cleared name and returns to the message (keys: Escape)"
+send = '''client0 bc-keys Escape'''
+expect = "sent"
+
+[[step]]
+name = "Escape keeps the cleared name and returns to the message"
+send = '''client0 bc-state recipient= box=message'''
+expect = "state ok"
+
+[[step]]
+name = "A name to click into"
+send = '''client0 bc-setdraft whisper Luca_Zat'''
+expect = "drawn"
+
+[[step]]
+name = "Focus the message box"
+send = '''client0 bc-focus message'''
+expect = "drawn"
+
+[[step]]
+name = "Click into the name's text"
+send = '''client0 bc-click nametext'''
+expect = "clicked"
+
+[[step]]
+name = "The click placed the caret where it landed: the name box has it and the name is not all selected"
+send = '''client0 bc-state box=name focused=1 caret!=8'''
+expect = "state ok"
+
+[[step]]
+name = "A name the faded x must not clear"
+send = '''client0 bc-setdraft whisper Bob_Smith'''
+expect = "drawn"
+
+[[step]]
+name = "Fade the chat"
+send = '''client0 bc-unfocus'''
+expect = "drawn"
+
+[[step]]
+name = "Click where the x would be, on the faded row"
+send = '''client0 bc-click clear'''
+expect = "clicked"
+
+[[step]]
+name = "The name stayed; the click opened the chat with the name box"
+send = '''client0 bc-state recipient=Bob_Smith box=name focused=1 chatfocus=true'''
+expect = "state ok"
+
+[[step]]
+name = "A draft in All"
+send = '''client0 bc-setdraft general - held_draft'''
+expect = "drawn"
+
+[[step]]
+name = "Focus the stream box"
+send = '''client0 bc-focus stream'''
+expect = "drawn"
+
+[[step]]
+name = "Hold Enter with key repeat on"
+send = '''client0 bc-hold Return 1.8'''
+expect = "sent"
+
+[[step]]
+name = "It moved to the message once and sent nothing"
+send = '''client0 bc-state stream=general message=held_draft box=message chatfocus=true'''
+expect = "state ok"
+
+[[step]]
+name = "No All message was sent"
+send = '''client0 bc-sent general'''
+expect = "count=0"
+
+[[step]]
+name = "A whisper draft"
+send = '''client0 bc-setdraft whisper Bob_Smith held_whisper'''
+expect = "drawn"
+
+[[step]]
+name = "Focus the name box"
+send = '''client0 bc-focus name end'''
+expect = "drawn"
+
+[[step]]
+name = "Hold Enter in the name box with key repeat on"
+send = '''client0 bc-hold Return 1.8'''
+expect = "sent"
+
+[[step]]
+name = "It moved to the message once and sent nothing"
+send = '''client0 bc-state recipient=Bob_Smith message=held_whisper box=message chatfocus=true'''
+expect = "state ok"
+
+[[step]]
+name = "No whisper was sent"
+send = '''client0 bc-sent whisper'''
+expect = "count=0"
+
+[[step]]
+name = "An empty message box"
+send = '''client0 bc-reset say'''
+expect = "ready"
+
+[[step]]
+name = "Letters that move the character (w a s d) (type: wasd)"
+send = '''client0 bc-type wasd'''
+expect = "typed"
+
+[[step]]
+name = "Letters that move the character (w a s d)"
+send = '''client0 bc-state message=wasd'''
+expect = "state ok"
+
+[[step]]
+name = "Say, nothing typed"
+send = '''client0 bc-reset say'''
+expect = "ready"
+
+[[step]]
+name = "Click the stream box (opens its menu)"
+send = '''client0 bc-click stream'''
+expect = "clicked"
+
+[[step]]
+name = "Down twice, to Whisper (keys)"
+send = '''client0 bc-keys Down Down'''
+expect = "sent"
+
+[[step]]
+name = "Enter picks it (keys: Return)"
+send = '''client0 bc-keys Return'''
+expect = "sent"
+
+[[step]]
+name = "Whisper with no partner: the name box has the keyboard"
+send = '''client0 bc-state stream=whisper recipient= box=name focused=1'''
+expect = "state ok"
+
+[[step]]
+name = "A long name"
+send = '''client0 bc-longname'''
+expect = "name cut, entry hidden=true"
+
+[[step]]
+name = "Row with a long name"
+send = '''client0 bc-geom'''
+expect = "geometry ok"
+
+[[step]]
+name = "Capture the long name"
+send = '''client0 bc-snap name-long'''
+expect = "captured"
+
+[[step]]
+name = "Narrow chat with a long name"
+send = '''client0 bc-place 115 130 360 245'''
+expect = "drawn"
+
+[[step]]
+name = "Narrow row"
+send = '''client0 bc-geom'''
+expect = "geometry ok"
+
+[[step]]
+name = "Back to the first rectangle"
+send = '''client0 bc-place 20 40 500 200'''
+expect = "drawn"
+
+[[step]]
+name = "Whisper to Bob again"
+send = '''client0 bc-setdraft whisper Bob_Smith'''
+expect = "drawn"
+
+[[step]]
+name = "Name box with a suggestion"
+send = '''client0 bc-reset whisper'''
+expect = "ready"
+
+[[step]]
+name = "Enter the name box (keys: Left)"
+send = '''client0 bc-keys Left'''
+expect = "sent"
+
+[[step]]
+name = "Enter the name box"
+send = '''client0 bc-state box=name'''
+expect = "state ok"
+
+[[step]]
+name = "Type zat (type: zat)"
+send = '''client0 bc-type zat'''
+expect = "typed"
+
+[[step]]
+name = "Type zat"
+send = '''client0 bc-state ghost=Luca_Zat'''
+expect = "state ok"
+
+[[step]]
+name = "Luca Zat leaves; the suggestion follows"
+send = '''client0 bc-leave Luca_Zat'''
+expect = "suggestion follows Luca Zat leaving"
+
+[[step]]
+name = "Luca Zat joins again"
+send = '''client0 bc-join'''
+expect = "drawn"
+
+[[step]]
+name = "Open the picker"
+send = '''client0 bc-click picker'''
+expect = "clicked"
+
+[[step]]
+name = "Picker lists Bob Smith"
+send = '''client0 bc-picker rows'''
+expect = "Bob Smith"
+
+[[step]]
+name = "The chat is focused with the picker open"
+send = '''client0 bc-state chatfocus=true box=nil focused=1'''
+expect = "state ok"
+
+[[step]]
+name = "Bob Smith leaves while the picker is open"
+send = '''client0 bc-leave Bob_Smith picker'''
+expect = "picker follows Bob Smith leaving"
+
+[[step]]
+name = "Bob Smith joins"
+send = '''client0 bc-join'''
+expect = "drawn"
+
+[[step]]
+name = "Escape closes the picker (keys: Escape)"
+send = '''client0 bc-keys Escape'''
+expect = "sent"
+
+[[step]]
+name = "Escape closes the picker"
+send = '''client0 bc-state chatfocus=true'''
+expect = "state ok"
+
+[[step]]
+name = "Boxes follow the chat's opacity and font"
+send = '''client0 bc-follow'''
+expect = "follows opacity"
+
+[[step]]
+name = "Name box focused, then switch to the stream chip layout"
+send = '''client0 bc-reset whisper'''
+expect = "ready"
+
+[[step]]
+name = "Into the name box (keys: Left)"
+send = '''client0 bc-keys Left'''
+expect = "sent"
+
+[[step]]
+name = "Into the name box"
+send = '''client0 bc-state box=name'''
+expect = "state ok"
+
+[[step]]
+name = "The layout change hands the keyboard to the message"
+send = '''client0 bc-layoutmid 2'''
+expect = "drawn"
+
+[[step]]
+name = "Layout changed mid-draft"
+send = '''client0 bc-state box=message focused=1'''
+expect = "state ok"
+
+[[step]]
+name = "Back to segmented"
+send = '''client0 bc-layoutmid 1'''
+expect = "drawn"
+
+[[step]]
+name = "Name box focused, then the chat loses focus"
+send = '''client0 bc-reset whisper'''
+expect = "ready"
+
+[[step]]
+name = "Into the name box again (keys: Left)"
+send = '''client0 bc-keys Left'''
+expect = "sent"
+
+[[step]]
+name = "Into the name box again"
+send = '''client0 bc-state box=name'''
+expect = "state ok"
+
+[[step]]
+name = "Unfocus the chat"
+send = '''client0 bc-unfocus'''
+expect = "drawn"
+
+[[step]]
+name = "Every box released"
+send = '''client0 bc-state box=nil focused=0 chatfocus=false'''
+expect = "state ok"
+
+[[step]]
+name = "Where the pointer is when over the message box of the faded chat"
+send = '''client0 bc-hover message'''
+expect = "pointer at"
+
+[[step]]
+name = "Click the message box of the faded chat"
+send = '''client0 bc-click message'''
+expect = "clicked"
+
+[[step]]
+name = "The chat opened with the message box focused"
+send = '''client0 bc-state box=message focused=1 chatfocus=true'''
+expect = "state ok"
+
+[[step]]
+name = "Fade again"
+send = '''client0 bc-unfocus'''
+expect = "drawn"
+
+[[step]]
+name = "Where the pointer is when over the name box of the faded chat"
+send = '''client0 bc-hover name'''
+expect = "pointer at"
+
+[[step]]
+name = "Click the name box of the faded chat"
+send = '''client0 bc-click name'''
+expect = "clicked"
+
+[[step]]
+name = "The chat opened with the name box focused"
+send = '''client0 bc-state box=name focused=1 chatfocus=true'''
+expect = "state ok"
+
+[[step]]
+name = "Fade again for the stream box"
+send = '''client0 bc-unfocus'''
+expect = "drawn"
+
+[[step]]
+name = "Where the pointer is when over the stream box of the faded chat"
+send = '''client0 bc-hover stream'''
+expect = "pointer at"
+
+[[step]]
+name = "Click the stream box of the faded chat"
+send = '''client0 bc-click stream'''
+expect = "clicked"
+
+[[step]]
+name = "The chat opened with the stream box focused"
+send = '''client0 bc-state box=stream focused=1 chatfocus=true'''
+expect = "state ok"
+
+[[step]]
+name = "Close the stream menu the click opened"
+send = '''client0 bc-keys Escape'''
+expect = "sent"
+
+[[step]]
+name = "Say, the stream box focused"
+send = '''client0 bc-setdraft say'''
+expect = "drawn"
+
+[[step]]
+name = "Focus the stream box"
+send = '''client0 bc-focus stream'''
+expect = "drawn"
+
+[[step]]
+name = "Click the chat lock"
+send = '''client0 bc-click lock'''
+expect = "clicked"
+
+[[step]]
+name = "Locked: no BetterChat box has the keyboard"
+send = '''client0 bc-state box=nil focused=0'''
+expect = "state ok"
+
+[[step]]
+name = "Press w (keys: w)"
+send = '''client0 bc-keys w'''
+expect = "sent"
+
+[[step]]
+name = "The stream box did not take it"
+send = '''client0 bc-state stream=say'''
+expect = "state ok"
+
+[[step]]
+name = "Unlock"
+send = '''client0 bc-click lock'''
+expect = "clicked"
+
+[[step]]
+name = "Unfocus again"
+send = '''client0 bc-unfocus'''
+expect = "drawn"
+
 [[step]]
 name = "Grant the disposable player admin access"
 console = '''setaccesslevel "Lab [50%] Friend" admin'''
@@ -108,3 +1059,193 @@ console = '''setaccesslevel "Lab [50%] Friend" admin'''
 name = "Switch to the real admin tab and verify stream availability"
 send = '''client0 bc-streams admin'''
 expect = "role matched"
+
+[[step]]
+name = "Back to the main chat tab for sending"
+send = '''client0 bc-tabpage 1'''
+expect = "drawn"
+
+[[step]]
+name = "After sending: close the chat (the default)"
+send = '''client0 bc-aftersend close'''
+expect = "keep=false"
+
+[[step]]
+name = "Say draft"
+send = '''client0 bc-reset say'''
+expect = "ready"
+
+[[step]]
+name = "Type a message (type: hi)"
+send = '''client0 bc-type hi'''
+expect = "typed"
+
+[[step]]
+name = "Type a message"
+send = '''client0 bc-state message=hi'''
+expect = "state ok"
+
+[[step]]
+name = "Enter sends (keys: Return)"
+send = '''client0 bc-keys Return'''
+expect = "sent"
+
+[[step]]
+name = "Sent once and the chat closed"
+send = '''client0 bc-state chatfocus=false'''
+expect = "state ok"
+
+[[step]]
+name = "Two say messages in all (the lab's slow-mode probe sent the first)"
+send = '''client0 bc-sent say'''
+expect = "count=2 last=handed-to-game"
+
+[[step]]
+name = "Shift+Enter keeps the chat open"
+send = '''client0 bc-reset say'''
+expect = "ready"
+
+[[step]]
+name = "Type the next message (type: yo)"
+send = '''client0 bc-type yo'''
+expect = "typed"
+
+[[step]]
+name = "Type the next message"
+send = '''client0 bc-state message=yo'''
+expect = "state ok"
+
+[[step]]
+name = "Shift+Enter sends (keys: shift+Return)"
+send = '''client0 bc-keys shift+Return'''
+expect = "sent"
+
+[[step]]
+name = "Sent and the chat stayed open, message cleared"
+send = '''client0 bc-state message= box=message focused=1 chatfocus=true'''
+expect = "state ok"
+
+[[step]]
+name = "Three say messages in all"
+send = '''client0 bc-sent say'''
+expect = "count=3 last=handed-to-game"
+
+[[step]]
+name = "After sending: keep the chat open"
+send = '''client0 bc-aftersend keep'''
+expect = "keep=true"
+
+[[step]]
+name = "Type another message (type: ok)"
+send = '''client0 bc-type ok'''
+expect = "typed"
+
+[[step]]
+name = "Type another message"
+send = '''client0 bc-state message=ok'''
+expect = "state ok"
+
+[[step]]
+name = "Enter keeps the chat open (keys: Return)"
+send = '''client0 bc-keys Return'''
+expect = "sent"
+
+[[step]]
+name = "Stayed open"
+send = '''client0 bc-state message= chatfocus=true'''
+expect = "state ok"
+
+[[step]]
+name = "Type the last message (type: bye)"
+send = '''client0 bc-type bye'''
+expect = "typed"
+
+[[step]]
+name = "Type the last message"
+send = '''client0 bc-state message=bye'''
+expect = "state ok"
+
+[[step]]
+name = "Shift+Enter closes (keys: shift+Return)"
+send = '''client0 bc-keys shift+Return'''
+expect = "sent"
+
+[[step]]
+name = "Sent and closed"
+send = '''client0 bc-state chatfocus=false'''
+expect = "state ok"
+
+[[step]]
+name = "Five say messages in all"
+send = '''client0 bc-sent say'''
+expect = "count=5 last=handed-to-game"
+
+[[step]]
+name = "A refused send never closes the chat"
+send = '''client0 bc-reset faction'''
+expect = "ready"
+
+[[step]]
+name = "Type a message to an unavailable stream (type: no)"
+send = '''client0 bc-type no'''
+expect = "typed"
+
+[[step]]
+name = "Type a message to an unavailable stream"
+send = '''client0 bc-state stream=faction message=no'''
+expect = "state ok"
+
+[[step]]
+name = "Enter is refused (keys: Return)"
+send = '''client0 bc-keys Return'''
+expect = "sent"
+
+[[step]]
+name = "Refused, chat open, draft kept"
+send = '''client0 bc-state message=no chatfocus=true'''
+expect = "state ok"
+
+[[step]]
+name = "Refusal reason"
+send = '''client0 bc-sent faction'''
+expect = "stream-unavailable"
+
+[[step]]
+name = "After sending: keep the chat open, for a held Enter"
+send = '''client0 bc-aftersend keep'''
+expect = "keep=true"
+
+[[step]]
+name = "Say draft"
+send = '''client0 bc-reset say'''
+expect = "ready"
+
+[[step]]
+name = "Type a message (type: keep)"
+send = '''client0 bc-type keep'''
+expect = "typed"
+
+[[step]]
+name = "Type a message"
+send = '''client0 bc-state message=keep'''
+expect = "state ok"
+
+[[step]]
+name = "Hold Enter with key repeat on"
+send = '''client0 bc-hold Return 1.8'''
+expect = "sent"
+
+[[step]]
+name = "One send; the chat stayed open with an empty box"
+send = '''client0 bc-state message= box=message chatfocus=true'''
+expect = "state ok"
+
+[[step]]
+name = "Six say messages in all"
+send = '''client0 bc-sent say'''
+expect = "count=6 last=handed-to-game"
+
+[[step]]
+name = "Restore the default"
+send = '''client0 bc-aftersend close'''
+expect = "keep=false"

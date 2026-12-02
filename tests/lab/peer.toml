@@ -54,3 +54,205 @@ wait_s = 3
 name = "The named account receives it as a whisper from the sender"
 send = '''client0 lua for _,r in ipairs(BetterChat.messages()) do if r.message=="peer whisper probe" and r.author=="labplayer1" then return "received type="..tostring(r.rawType) end end; return "missing"'''
 expect = "received type=whisper"
+
+[[step]]
+name = "Row: the chat rectangle"
+send = '''client0 bc-place 20 40 500 200'''
+expect = "drawn"
+
+[[step]]
+name = "Row: Say draft in the message box"
+send = '''client0 bc-reset say'''
+expect = "ready"
+
+[[step]]
+name = "Tab to Shout (keys: Tab)"
+send = '''client0 bc-keys Tab'''
+expect = "sent"
+
+[[step]]
+name = "Tab to Shout"
+send = '''client0 bc-state stream=yell'''
+expect = "state ok"
+
+[[step]]
+name = "Tab to Whisper: no partner yet, so the name stays empty (keys: Tab)"
+send = '''client0 bc-keys Tab'''
+expect = "sent"
+
+[[step]]
+name = "Tab to Whisper: no partner yet, so the name stays empty"
+send = '''client0 bc-state stream=whisper recipient= box=message'''
+expect = "state ok"
+
+[[step]]
+name = "Left into the name box (keys: Left)"
+send = '''client0 bc-keys Left'''
+expect = "sent"
+
+[[step]]
+name = "Left into the name box"
+send = '''client0 bc-state box=name'''
+expect = "state ok"
+
+[[step]]
+name = "Type a prefix of the other player (the real roster) (type: labp)"
+send = '''client0 bc-type labp'''
+expect = "typed"
+
+[[step]]
+name = "Type a prefix of the other player (the real roster)"
+send = '''client0 bc-state name=labp ghost=labplayer1'''
+expect = "state ok"
+
+[[step]]
+name = "Tab takes the suggestion (keys: Tab)"
+send = '''client0 bc-keys Tab'''
+expect = "sent"
+
+[[step]]
+name = "Tab takes the suggestion"
+send = '''client0 bc-state recipient=labplayer1 box=name'''
+expect = "state ok"
+
+[[step]]
+name = "Tab again: complete and the only match, on to the message (keys: Tab)"
+send = '''client0 bc-keys Tab'''
+expect = "sent"
+
+[[step]]
+name = "Tab again: complete and the only match, on to the message"
+send = '''client0 bc-state recipient=labplayer1 box=message focused=1'''
+expect = "state ok"
+
+[[step]]
+name = "Type the whisper (type: hello)"
+send = '''client0 bc-type hello'''
+expect = "typed"
+
+[[step]]
+name = "Type the whisper"
+send = '''client0 bc-state message=hello'''
+expect = "state ok"
+
+[[step]]
+name = "Enter sends (keys: Return)"
+send = '''client0 bc-keys Return'''
+expect = "sent"
+
+[[step]]
+name = "The chat closed and the whisper was handed to the game"
+send = '''client0 bc-sent whisper'''
+expect = "count=1 last=handed-to-game"
+
+[[step]]
+name = "Wait for delivery"
+send = '''client0 bc-wait 40'''
+expect = "drawn"
+
+[[step]]
+name = "Start over on Say with an empty name"
+send = '''client0 bc-setdraft say'''
+expect = "drawn"
+
+[[step]]
+name = "Open the chat"
+send = '''client0 bc-reset say'''
+expect = "ready"
+
+[[step]]
+name = "Tab to Shout (keys: Tab)"
+send = '''client0 bc-keys Tab'''
+expect = "sent"
+
+[[step]]
+name = "Tab to Shout"
+send = '''client0 bc-state stream=yell'''
+expect = "state ok"
+
+[[step]]
+name = "Tab to Whisper: the last partner is online, so the name is filled (keys: Tab)"
+send = '''client0 bc-keys Tab'''
+expect = "sent"
+
+[[step]]
+name = "Tab to Whisper: the last partner is online, so the name is filled"
+send = '''client0 bc-state stream=whisper recipient=labplayer1 box=message focused=1'''
+expect = "state ok"
+
+[[step]]
+name = "Capture the pre-filled name"
+send = '''client0 bc-snap tab-whisper-prefilled'''
+expect = "captured"
+
+[[step]]
+name = "The row after Tab in a real session"
+send = '''client0 bc-geom'''
+expect = "geometry ok"
+
+[[step]]
+name = "A name already there is never overwritten: Tab on and back (keys: Tab Tab Tab Tab)"
+send = '''client0 bc-keys Tab Tab Tab Tab'''
+expect = "sent"
+
+[[step]]
+name = "A name already there is never overwritten: Tab on and back"
+send = '''client0 bc-state stream=whisper recipient=labplayer1'''
+expect = "state ok"
+
+[[step]]
+name = "The last partner leaves the server"
+console = '''kickuser "labplayer1"'''
+
+[[step]]
+wait_s = 4
+
+[[step]]
+name = "Start over on Say with an empty name"
+send = '''client0 bc-setdraft say'''
+expect = "drawn"
+
+[[step]]
+name = "Open the chat"
+send = '''client0 bc-reset say'''
+expect = "ready"
+
+[[step]]
+name = "Tab to Shout (keys: Tab)"
+send = '''client0 bc-keys Tab'''
+expect = "sent"
+
+[[step]]
+name = "Tab to Shout"
+send = '''client0 bc-state stream=yell'''
+expect = "state ok"
+
+[[step]]
+name = "Tab to Whisper: the last partner is gone, so the name stays empty (keys: Tab)"
+send = '''client0 bc-keys Tab'''
+expect = "sent"
+
+[[step]]
+name = "Tab to Whisper: the last partner is gone, so the name stays empty"
+send = '''client0 bc-state stream=whisper recipient= box=message'''
+expect = "state ok"
+
+[[step]]
+name = "Left into the name box (keys: Left)"
+send = '''client0 bc-keys Left'''
+expect = "sent"
+
+[[step]]
+name = "Left into the name box"
+send = '''client0 bc-state box=name'''
+expect = "state ok"
+
+[[step]]
+name = "A name the chat has seen is still suggested after it leaves (type: labp)"
+send = '''client0 bc-type labp'''
+expect = "typed"
+
+[[step]]
+name = "A name the chat has seen is still suggested after it leaves"
+send = '''client0 bc-state name=labp'''
+expect = "state ok"

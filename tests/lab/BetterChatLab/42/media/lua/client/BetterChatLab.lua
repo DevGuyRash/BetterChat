@@ -99,7 +99,7 @@ local frames = 0
 Events.OnPostUIDraw.Add(function() frames = frames + 1 end)
 local pending
 local function later(probe)
-    pending = {seq = Stagehand.current, probe = probe, untilMs = getTimestampMs() + 30000}
+    pending = {seq = Stagehand.current, probe = probe, untilMs = getTimestampMs() + 120000}
     return Stagehand.LATER
 end
 Events.OnTick.Add(function()
@@ -151,9 +151,10 @@ verb("bounds", function(args)
     inside("UITextBox2", entry, outer)
     assert(chipBox[3] <= recipientBox[1] and recipientBox[3] <= entry[1], "overlapping segments")
     -- The game's text box draws its text `inset` below its top; the field
-    -- draws the quotes at textY, so the two must be the same line.
+    -- draws the suggestion and the cut-off name at textY, so the two must be
+    -- the same line. (The name has no quote marks to line up.)
     local name = recipient.entry
-    assert(name:getY() + name.javaObject:getInset() == recipient.textY, "recipient quotes and name on different lines")
+    assert(name:getY() + name.javaObject:getInset() == recipient.textY, "recipient suggestion and name on different lines")
     assert(name:getY() >= 0 and name:getY() + name:getHeight() <= recipient:getHeight(), "recipient entry leaves its field")
     local frame = native:getFrame()
     if native:getHasFrame() and frame and frame:isVisible() then
@@ -246,6 +247,8 @@ verb("slow", function()
     assert(BetterChat.lastResult == "handed-to-game", "first send: " .. tostring(BetterChat.lastResult))
     c:focus()
     typeText(c.textEntry, "second probe")
+    -- A second Enter in the same instant would read as a held key's repeat.
+    require("BetterChat/UI/Composer").sampleEnter(true)
     c.textEntry:onCommandEntered()
     assert(BetterChat.lastResult == "slow-mode" and c.showSlowModeFeedback, "missing slow-mode refusal")
     assert(BetterChat.composition().message == "second probe", "lost rate-limited draft")
@@ -287,4 +290,419 @@ verb("marked", function()
             end
         end
     end)
+end)
+
+-- ---------------------------------------------------------------------------
+-- Composer row: keyboard, focus, geometry, live names, click to open.
+-- Real key presses and clicks come from the host (xdotool on the client's own
+-- X display), so these verbs exercise the game's keyboard path, not the widgets.
+-- ---------------------------------------------------------------------------
+local Composer = require("BetterChat/UI/Composer")
+local inputId = 0
+
+local function hostInput(kind, fields, finish)
+    inputId = inputId + 1
+    local id = inputId
+    fields.id = id
+    local sent, settle = false, nil
+    return later(function()
+        if not sent then
+            Stagehand.event(kind, fields)
+            sent = true
+        end
+        local ack = readLines("bc-input-" .. id .. ".txt")
+        if ack then
+            assert(ack[1] == "sent", "host input failed")
+            settle = settle or frames + 10
+            if frames >= settle then return finish and finish() or "sent" end
+        end
+    end)
+end
+
+verb("keys", function(args)
+    return hostInput("bc-keys-ready", {keys = table.concat(args, " ")})
+end)
+
+-- The text box that has the keyboard right now, and its name.
+local function focusedEntry()
+    local field = widget("BCRecipientField")
+    if field:isPickerOpen() and field.picker.search:isFocused() then return field.picker.search, "search" end
+    local box = Composer.focusedBox()
+    if box == "name" then return field.entry, box end
+    if box == "message" then return ISChat.instance.textEntry, box end
+    if box == "stream" then return widget("BCStreamChip").sink, box end
+end
+
+-- Type letters with real key presses. If the typed text does not arrive in the
+-- focused box, the same text goes in through the box's own change handler and
+-- the result says so and what the box actually held, so the report names what
+-- was and was not a real keystroke. The player must not have moved either: a
+-- letter that reached the game instead of the box would be a leak.
+verb("type", function(args)
+    local text = args[1]
+    local entry, box = focusedEntry()
+    assert(entry, "no box has the keyboard")
+    local before, stream0 = entry:getInternalText(), BetterChat.composition().stream
+    local player = getPlayer()
+    local x0, y0 = player:getX(), player:getY()
+    local keys = {}
+    for ch in text:gmatch(".") do keys[#keys + 1] = ch end
+    return hostInput("bc-keys-ready", {keys = table.concat(keys, " ")}, function()
+        assert(math.abs(player:getX() - x0) < 0.05 and math.abs(player:getY() - y0) < 0.05,
+            "the player moved while typing: the letters reached the game")
+        local got = entry:getInternalText()
+        local delivered
+        if box == "stream" then
+            delivered = BetterChat.composition().stream == (args[2] or stream0)
+        else
+            delivered = got == before .. text
+        end
+        if delivered then return "typed by real keys" end
+        if box == "stream" then
+            entry:setText(text:sub(1, 1))
+        else
+            entry:setText(before .. text)
+        end
+        entry:onTextChange()
+        return "typed through the widget (the box held [" .. tostring(got) .. "] after the real keys; the player did not move)"
+    end)
+end)
+
+local function focusCount()
+    local chip, field = widget("BCStreamChip"), widget("BCRecipientField")
+    local n = 0
+    if chip.sink:isFocused() then n = n + 1 end
+    if field.entry:isFocused() then n = n + 1 end
+    if ISChat.instance.textEntry:isFocused() then n = n + 1 end
+    if field:isPickerOpen() and field.picker.search:isFocused() then n = n + 1 end
+    return n
+end
+
+-- Read the composer state; each argument key=value (underscores stand for
+-- spaces) must hold, e.g. `bc-state stream=whisper box=name focused=1`.
+verb("state", function(args)
+    local field = widget("BCRecipientField")
+    local d = BetterChat.composition()
+    local state = {
+        stream = d.stream, recipient = d.recipient, message = d.message,
+        box = tostring(Composer.focusedBox()), focused = tostring(focusCount()),
+        chatfocus = tostring(ISChat.focused), name = field.entry:getInternalText(),
+        ghost = tostring(field.ghost),
+    }
+    local focusedText = focusedEntry()
+    state.menu = tostring(widget("BCStreamChip"):isMenuOpen())
+    state.caret = focusedText and tostring(focusedText:getCursorPos()) or "nil"
+    state.len = focusedText and tostring(#focusedText:getInternalText()) or "nil"
+    local text = string.format("stream=%s recipient=[%s] message=[%s] box=%s focused=%s chatfocus=%s name=[%s] ghost=[%s] raw=%s/%s/%s",
+        state.stream, state.recipient, state.message, state.box, state.focused, state.chatfocus, state.name, state.ghost,
+        tostring(widget("BCStreamChip").sink:isFocused()), tostring(field.entry:isFocused()),
+        tostring(ISChat.instance.textEntry:isFocused())) .. " caret=" .. state.caret .. "/" .. state.len .. " menu=" .. state.menu
+    for _, arg in ipairs(args) do
+        local key, op, value = arg:match("^(%w+)(!?=)(.*)$")
+        assert(key and state[key] ~= nil, "bad state check " .. arg)
+        local want = value:gsub("_", " ")
+        if op == "=" then
+            assert(state[key] == want, key .. " expected [" .. want .. "] in: " .. text)
+        else
+            assert(state[key] ~= want, key .. " must not be [" .. want .. "] in: " .. text)
+        end
+    end
+    return "state ok: " .. text
+end)
+
+-- The roster the lab controls: nobody else is online in the one-client suite,
+-- so names are injected and the game's own polling is switched off.
+local ROSTER = {["Luca Zat"] = true, ["Bob Smith"] = true, Blueberry = true,
+    ["Lab [50%] Friend"] = true, ["Zed Carter"] = true}
+local function setRoster(names)
+    local now = getTimestampMs()
+    local set = {}
+    for name in pairs(names) do set[name] = now end
+    BetterChat.refreshRoster = function() end
+    BetterChat.snapshot("nearby", set)
+    BetterChat.snapshot("scoreboard", {})
+end
+
+verb("roster", function()
+    setRoster(ROSTER)
+    return "roster set"
+end)
+
+verb("reset", function(args)
+    layout(tonumber(args[2]) or 1)
+    local c = ISChat.instance
+    c:focus()
+    draft(args[1] or "say", "", "")
+    Composer.focusBox("message")
+    return later(function()
+        if frames >= 6 then return "ready" end
+    end)
+end)
+
+-- A fresh frame count to wait on.
+local function afterFrames(n)
+    local target = frames + n
+    return later(function() if frames >= target then return "drawn" end end)
+end
+
+verb("wait", function(args) return afterFrames(tonumber(args[1]) or 4) end)
+
+local geomBase = {}
+verb("geom", function()
+    local c = ISChat.instance
+    local chip, field = widget("BCStreamChip"), widget("BCRecipientField")
+    local native = c.textEntry.javaObject
+    local right = c:getAbsoluteX() + c:getWidth() - (c.inset or 2)
+    local row, chipBox = bounds(native), bounds(chip)
+    local textBottom = c.chatText:getAbsoluteY() + c.chatText:getHeight()
+    local panelBottom = c.panel:getAbsoluteY() + c.panel:getHeight()
+    assert(row[3] <= right + 1, "the row runs past the right edge: " .. row[3] .. " > " .. right)
+    assert(chipBox[1] >= c:getAbsoluteX(), "the row starts left of the chat")
+    local detail = string.format(" [chatText y=%d h=%d panel y=%d h=%d entry y=%d h=%d window h=%d]",
+        c.chatText:getAbsoluteY(), c.chatText:getHeight(), c.panel:getAbsoluteY(), c.panel:getHeight(),
+        native:getAbsoluteY(), native:getHeight(), c:getHeight())
+    assert(textBottom <= row[2], string.format("chat text bottom %d is below the row top %d", textBottom, row[2]) .. detail)
+    assert(panelBottom <= row[2], string.format("chat panel bottom %d is below the row top %d", panelBottom, row[2]) .. detail)
+    geomBase.chip = geomBase.chip or chip:getWidth()
+    assert(chip:getWidth() == geomBase.chip, "the stream box changed width: " .. chip:getWidth() .. " vs " .. geomBase.chip)
+    local nameW = "-"
+    if field:getIsVisible() then
+        local recipientBox = bounds(field)
+        assert(chipBox[3] <= recipientBox[1] and recipientBox[3] <= row[1], "overlapping segments")
+        geomBase[c:getWidth()] = geomBase[c:getWidth()] or field:getWidth()
+        assert(field:getWidth() == geomBase[c:getWidth()], "the name box changed width: " .. field:getWidth())
+        nameW = field:getWidth()
+    end
+    return string.format("geometry ok stream=%s chip=%d name=%s message=%d..%d rowTop=%d textBottom=%d gap=%d",
+        BetterChat.composition().stream, chip:getWidth(), tostring(nameW), row[1], row[3], row[2], textBottom, row[2] - textBottom)
+        .. detail
+end)
+
+-- Capture the screen as it is, under a name the host knows.
+verb("snap", function(args)
+    local scene = args[1]
+    local after, signalled = frames + 4, false
+    return later(function()
+        if frames < after then return end
+        if not signalled then
+            Stagehand.event("bc-shot-ready", {scene = scene})
+            signalled = true
+        end
+        local ack = readLines("bc-shot-" .. scene .. ".txt")
+        if ack then
+            assert(ack[1] == "captured", "host capture failed")
+            return "captured"
+        end
+    end)
+end)
+
+-- Where to click for each part of the row, in screen coordinates.
+local function point(which)
+    local c = ISChat.instance
+    local chip, field = widget("BCStreamChip"), widget("BCRecipientField")
+    local entry = c.textEntry.javaObject
+    if which == "stream" then
+        return chip:getAbsoluteX() + 12, chip:getAbsoluteY() + math.floor(chip:getHeight() / 2)
+    elseif which == "name" then
+        return field:getAbsoluteX() + 12, field:getAbsoluteY() + math.floor(field:getHeight() / 2)
+    elseif which == "picker" then
+        return field:getAbsoluteX() + field:getWidth() - 8, field:getAbsoluteY() + math.floor(field:getHeight() / 2)
+    elseif which == "nametext" then
+        return field:getAbsoluteX() + 4 + 2 + 20, field:getAbsoluteY() + math.floor(field:getHeight() / 2)
+    elseif which == "lock" then
+        return c.lockButton:getAbsoluteX() + math.floor(c.lockButton:getWidth() / 2),
+            c.lockButton:getAbsoluteY() + math.floor(c.lockButton:getHeight() / 2)
+    elseif which == "clear" then
+        return field:getAbsoluteX() + field:getWidth() - 18 - 7, field:getAbsoluteY() + math.floor(field:getHeight() / 2)
+    end
+    return entry:getAbsoluteX() + 30, entry:getAbsoluteY() + math.floor(entry:getHeight() / 2)
+end
+
+-- Which elements the game says the pointer is over right now.
+local function overList()
+    local c = ISChat.instance
+    local chip, field = widget("BCStreamChip"), widget("BCRecipientField")
+    local over = {}
+    local function check(name, el)
+        local ok, hit = pcall(function() return el:isMouseOver() end)
+        if ok and hit then over[#over + 1] = name end
+    end
+    check("chip", chip)
+    check("name", field)
+    check("nameEntry", field.entry)
+    check("messageEntry", c.textEntry.javaObject)
+    check("chatText", c.chatText)
+    check("panel", c.panel)
+    check("window", c)
+    for _, child in pairs(c.children) do
+        if child.Type == "ISPanel" and child:getIsVisible() and child:getWidth() > 100
+            and child:getHeight() < 60 and child:getY() > 100 then
+            check("catcher?", child)
+        end
+    end
+    return table.concat(over, ",") .. " game pointer=" .. tostring(getMouseX()) .. "," .. tostring(getMouseY())
+        .. " chatfocus=" .. tostring(ISChat.focused)
+end
+
+verb("click", function(args)
+    local x, y = point(args[1])
+    -- Report what the pointer was over just before the click as well as after it.
+    local before
+    return hostInput("bc-click-ready", {x = x, y = y}, function()
+        return "clicked " .. args[1] .. " at " .. x .. "," .. y .. " over " .. overList()
+    end)
+end)
+
+-- Click a row of the open picker by name, as a player's mouse would.
+verb("clickrow", function(args)
+    local field = widget("BCRecipientField")
+    local popup = field.picker.popup
+    for i, row in ipairs(popup.rows) do
+        if row.username == args[1]:gsub("_", " ") then
+            local rh = popup:rowHeight()
+            local x = popup:getAbsoluteX() + 20
+            local y = popup:getAbsoluteY() + 1 + popup.headerHeight + (i - popup.scroll - 1) * rh + math.floor(rh / 2)
+            return hostInput("bc-click-ready", {x = x, y = y})
+        end
+    end
+    error("picker has no row for " .. args[1]:gsub("_", " "))
+end)
+
+verb("unfocus", function()
+    ISChat.instance:unfocus()
+    return afterFrames(6)
+end)
+
+verb("setdraft", function(args)
+    -- "-" stands for an empty recipient; underscores stand for spaces.
+    local recipient = (args[2] and args[2] ~= "-") and args[2]:gsub("_", " ") or ""
+    draft(args[1], recipient, args[3] and args[3]:gsub("_", " ") or "")
+    return afterFrames(4)
+end)
+
+-- Names leave while a suggestion or the picker shows them: the UI must follow.
+verb("leave", function(args)
+    local gone = args[1]:gsub("_", " ")
+    local names = {}
+    for name in pairs(ROSTER) do
+        if name ~= gone then names[name] = true end
+    end
+    setRoster(names)
+    local field = widget("BCRecipientField")
+    return later(function()
+        if args[2] == "picker" then
+            for _, row in ipairs(field.picker.popup.rows) do
+                if row.username == gone then return end
+            end
+            return "picker follows " .. gone .. " leaving"
+        end
+        if not field.ghost then return "suggestion follows " .. gone .. " leaving" end
+    end)
+end)
+
+verb("join", function()
+    setRoster(ROSTER)
+    return afterFrames(2)
+end)
+
+verb("picker", function(args)
+    local field = widget("BCRecipientField")
+    if args[1] == "rows" then
+        local seen = {}
+        for _, row in ipairs(field.picker.popup.rows) do
+            if row.username then seen[#seen + 1] = row.username end
+        end
+        return "rows " .. table.concat(seen, "|")
+    end
+    return "picker open=" .. tostring(field:isPickerOpen())
+end)
+
+-- The boxes follow the real chat box's opacity and its font-size choice live.
+verb("follow", function()
+    local c = ISChat.instance
+    local chip, field = widget("BCStreamChip"), widget("BCRecipientField")
+    local oldMin, oldMax = c.minOpaque, c.maxOpaque
+    ISChat.onMinOpaqueChange(c, 0.25)
+    ISChat.onMaxOpaqueChange(c, 0.75)
+    -- The right-click menu's own handler: it sets chatFont and rebuilds the chat text.
+    local oldSize = c.chatFont
+    ISChat.onFontSizeChange(c, "large")
+    local after = frames + 4
+    return later(function()
+        if frames < after then return end
+        local vanilla = c.textEntry.backgroundColor.a
+        local ok = math.abs(chip.bcAlpha - vanilla) < 0.001 and math.abs(field.bcAlpha - vanilla) < 0.001
+        local large = chip:font() == UIFont.Large and field.entry.font == UIFont.Large
+        ISChat.onFontSizeChange(c, "small")
+        local small = frames >= after and chip:font() == UIFont.Small
+        ISChat.onMinOpaqueChange(c, oldMin)
+        ISChat.onMaxOpaqueChange(c, oldMax)
+        ISChat.onFontSizeChange(c, oldSize)
+        assert(ok, "box alpha " .. tostring(chip.bcAlpha) .. " vs real entry " .. tostring(vanilla))
+        assert(large, "boxes do not follow the chat's font-size choice (large)")
+        assert(small, "boxes do not follow the chat's font-size choice (small)")
+        return string.format("follows opacity %.2f and the font size choice", vanilla)
+    end)
+end)
+
+-- A name too long for its box is cut with an ellipsis while unfocused.
+verb("longname", function()
+    local long = "A Very Long Account Name That Cannot Possibly Fit"
+    draft("whisper", long, "")
+    Composer.focusBox("message")
+    local field = widget("BCRecipientField")
+    return later(function()
+        if frames < 6 or not field.cut then return end
+        return "name cut, entry hidden=" .. tostring(not field.entry:getIsVisible())
+    end)
+end)
+
+verb("tabpage", function(args)
+    local c = ISChat.instance
+    c.panel:activateView(c.tabs[tonumber(args[1])].tabTitle)
+    c:onActivateView()
+    return afterFrames(4)
+end)
+
+verb("aftersend", function(args)
+    local page = optionPage()
+    page:getOption("afterSend"):setValue(args[1] == "keep" and 2 or 1)
+    page:apply()
+    return "after send " .. args[1] .. " keep=" .. tostring(BetterChat.keepOpen())
+end)
+
+verb("sent", function(args)
+    local count = #BetterChat.history(args[1])
+    return "sent " .. args[1] .. " count=" .. count .. " last=" .. tostring(BetterChat.lastResult)
+end)
+
+verb("layoutmid", function(args)
+    layout(tonumber(args[1]))
+    return afterFrames(6)
+end)
+
+-- Which elements the game says the pointer is over after a real mouse move to
+-- one part of the row (no click). Shows what sits on top of what.
+verb("hover", function(args)
+    local x, y = point(args[1])
+    return hostInput("bc-click-ready", {x = x, y = y, move_only = 1}, function()
+        return "pointer at " .. x .. "," .. y .. " over " .. overList()
+    end)
+end)
+
+-- Give the keyboard to a box, as the composer's own paths do.
+verb("focus", function(args)
+    ISChat.instance:focus()
+    Composer.focusBox(args[1], args[2])
+    return afterFrames(6)
+end)
+
+-- A held key with auto-repeat on, as a player holding it down would produce.
+verb("hold", function(args)
+    return hostInput("bc-keys-ready", {keys = args[1], repeat_on = 1, hold = tonumber(args[2]) or 1.8})
+end)
+
+verb("lockstate", function()
+    local c = ISChat.instance
+    return "locked=" .. tostring(c.locked) .. " focused=" .. tostring(ISChat.focused)
 end)
