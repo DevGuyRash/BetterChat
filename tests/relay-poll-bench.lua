@@ -117,8 +117,16 @@ local function benchReader(label, bytes)
         if i > 20 then wall[#wall + 1], cpu[#cpu + 1], allocations[#allocations + 1] = elapsed, used, bytesAllocated end
     end
     table.sort(wall); table.sort(cpu); table.sort(allocations)
-    print(string.format("reader %s: %d bytes, %s, %d Java calls, p50 %.3f ms, p95 %.3f ms, CPU p50 %.3f ms, allocated p50 %.0f",
-        label, #bytes, result == bytes and "accepted" or "rejected", calls, wall[25], wall[48], cpu[25], allocations[25]))
+    -- Steady state: the same bytes were already verified, so pass them as known.
+    local steady = {}
+    for i = 1, 70 do
+        local b = allocated()
+        assert(files.readBounded("inbound.log", Wire.MAX_FRAME_BYTES, result) == result)
+        if i > 20 then steady[#steady + 1] = allocated() - b end
+    end
+    table.sort(steady)
+    print(string.format("reader %s: %d bytes, %s, %d Java calls, p50 %.3f ms, p95 %.3f ms, CPU p50 %.3f ms, allocated p50 %.0f, known allocated p50 %.0f",
+        label, #bytes, result == bytes and "accepted" or "rejected", calls, wall[25], wall[48], cpu[25], allocations[25], steady[25]))
 end
 if files and ARGS[3] == "reader" then
     local rows = {}
