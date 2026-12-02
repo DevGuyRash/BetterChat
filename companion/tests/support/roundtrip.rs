@@ -179,16 +179,24 @@ fn whisper_notification_and_phone_reply_through_lua_and_file_exchange() {
     let mut wrong_audience = grant.clone();
     wrong_audience.audience = crate::state::Audience::Shared;
     assert_eq!(
-        relay.confirm_route(&wrong_audience, false),
+        relay.confirm_batch(
+            std::slice::from_ref(&wrong_audience),
+            GrantLifetime::Remembered
+        ),
         Err("shared_destination_required")
     );
     let mut conflict = grant.clone();
     conflict.id = "conflict".into();
-    assert_eq!(relay.confirm_route(&conflict, false), Err("grant_overlap"));
+    assert_eq!(
+        relay.confirm_batch(std::slice::from_ref(&conflict), GrantLifetime::Remembered),
+        Err("grant_overlap")
+    );
     assert_eq!(relay.revoke_grant("missing"), Err("grant_absent"));
     assert_eq!(relay.challenge, epoch);
     assert!(relay.active.as_ref().unwrap().confirmed);
-    relay.confirm_route(&grant, false).unwrap();
+    relay
+        .confirm_batch(std::slice::from_ref(&grant), GrantLifetime::Remembered)
+        .unwrap();
     relay.resume().unwrap();
     assert_eq!(
         relay.challenge, epoch,
@@ -235,20 +243,64 @@ fn whisper_notification_and_phone_reply_through_lua_and_file_exchange() {
     temporary.audience = crate::state::Audience::Personal;
     temporary.conversation = "99".into();
     assert_eq!(
-        relay.confirm_route(&temporary, true),
+        relay.confirm_batch(std::slice::from_ref(&temporary), GrantLifetime::Session),
         Err("personal_destination_requires_pairing")
     );
     temporary.conversation = "8".into();
+    let mut additional = temporary.clone();
+    additional.id = "session-say".into();
+    additional.stream = "say".into();
+    let epoch = relay.epoch;
+    let generation = relay.status.grants_generation;
+    let bad_batch = [
+        temporary.clone(),
+        Grant {
+            id: "overlap".into(),
+            ..temporary.clone()
+        },
+    ];
+    assert_eq!(
+        relay.confirm_batch(&bad_batch, GrantLifetime::Session),
+        Err("grant_overlap")
+    );
+    assert_eq!(
+        relay.db.grants(&grant.session).unwrap().as_slice(),
+        std::slice::from_ref(&grant)
+    );
+    assert_eq!(relay.epoch, epoch);
+    assert_eq!(relay.status.grants_generation, generation);
+    let mut batch = [temporary.clone(), additional];
     let inbound = dir.join("inbound.log");
     std::fs::remove_file(&inbound).unwrap();
     std::fs::create_dir(&inbound).unwrap();
     assert_eq!(
-        relay.confirm_route(&temporary, true),
+        relay.confirm_batch(&batch, GrantLifetime::Session),
         Err("grant_saved_stop_failed")
     );
     std::fs::remove_dir(inbound).unwrap();
     relay.tick().unwrap();
-    assert_eq!(relay.db.grants(&grant.session).unwrap().len(), 2);
+    let saved = relay.db.grants(&grant.session).unwrap();
+    assert_eq!(saved.len(), 3);
+    assert!(batch.iter().all(|row| saved.contains(row)));
+    assert_eq!(relay.epoch, epoch + 1);
+    assert_eq!(relay.status.grants_generation, generation + 1);
+    for _ in 0..8 {
+        step("tick");
+        relay.tick().unwrap();
+    }
+    assert_eq!(relay.status.phase, "active");
+    relay.confirm_batch(&batch, GrantLifetime::Session).unwrap();
+    assert_eq!(relay.status.phase, "active");
+    assert_eq!(relay.status.grants_generation, generation + 1);
+    let epoch_before_edit = relay.epoch;
+    for row in &mut batch {
+        row.speak = false;
+    }
+    relay.confirm_batch(&batch, GrantLifetime::Session).unwrap();
+    assert_eq!(relay.epoch, epoch_before_edit + 1);
+    assert_eq!(relay.status.grants_generation, generation + 2);
+    let saved = relay.db.grants(&grant.session).unwrap();
+    assert!(batch.iter().all(|row| saved.contains(row)));
     for _ in 0..8 {
         step("tick");
         relay.tick().unwrap();
@@ -265,6 +317,8 @@ fn whisper_notification_and_phone_reply_through_lua_and_file_exchange() {
     assert_eq!(step("tick"), 1);
     relay.tick().unwrap();
     assert_eq!(relay.status.phase, "game_sending_stopped");
+    relay.pause_requests.store(1, Ordering::Release);
+    assert_eq!(relay.test_post(&grant), Err("paused"));
     *injected.lock().unwrap() = Some(
         json!({"update_id":53,"message":{"message_id":12,"from":{"id":9,"is_bot":false},"date":now(),"chat":{"id":8},"reply_to_message":{"message_id":101,"chat":{"id":8}},"text":"paused reply"}}),
     );
@@ -276,6 +330,7 @@ fn whisper_notification_and_phone_reply_through_lua_and_file_exchange() {
         thread::sleep(Duration::from_millis(10));
     }
     assert!(posts.lock().unwrap()[4].ends_with("paused"));
+    relay.pause_requests.store(0, Ordering::Release);
     // Force a real replacement error by making the target a directory.
     relay.resume().unwrap();
     assert!(!relay.status.stop_acknowledged);
@@ -390,26 +445,34 @@ fn approval_ends_with_the_game_incarnation_or_companion_process() {
         })
         .unwrap()
     };
-    assert_eq!(relay.confirm_route(&grant, true), Err("session_changed"));
+    assert_eq!(
+        relay.confirm_batch(std::slice::from_ref(&grant), GrantLifetime::Session),
+        Err("session_changed")
+    );
     relay.observe(hello("first", 1, "")).unwrap();
     assert_eq!(
-        relay.confirm_route(&grant, false),
+        relay.confirm_batch(std::slice::from_ref(&grant), GrantLifetime::Remembered),
         Err("identity_unverified")
     );
     relay.observe(hello("first", 2, &relay.challenge)).unwrap();
     assert!(relay.status.identity_fresh);
 
-    relay.confirm_route(&grant, true).unwrap();
+    relay
+        .confirm_batch(std::slice::from_ref(&grant), GrantLifetime::Session)
+        .unwrap();
     assert_eq!(
         relay.db.grants(&grant.session).unwrap(),
         vec![grant.clone()]
     );
     let generation = relay.status.grants_generation;
-    assert_eq!(relay.confirm_route(&grant, false), Err("grant_id_conflict"));
+    assert_eq!(
+        relay.confirm_batch(std::slice::from_ref(&grant), GrantLifetime::Remembered),
+        Err("grant_id_conflict")
+    );
     let mut remembered = grant.clone();
     remembered.id = "remember".into();
     assert_eq!(
-        relay.confirm_route(&remembered, false),
+        relay.confirm_batch(std::slice::from_ref(&remembered), GrantLifetime::Remembered),
         Err("grant_overlap")
     );
     assert_eq!(
@@ -418,20 +481,22 @@ fn approval_ends_with_the_game_incarnation_or_companion_process() {
     );
     remembered.conversation = "independent-room".into();
     assert_eq!(
-        relay.confirm_route(&remembered, false),
+        relay.confirm_batch(std::slice::from_ref(&remembered), GrantLifetime::Remembered),
         Err("grant_capacity")
     );
     let old_challenge = relay.challenge.clone();
     relay.observe(hello("second", 1, &old_challenge)).unwrap();
     assert!(!relay.status.identity_fresh);
     assert_eq!(
-        relay.confirm_route(&grant, true),
+        relay.confirm_batch(std::slice::from_ref(&grant), GrantLifetime::Session),
         Err("identity_unverified")
     );
     assert_ne!(relay.status.grants_generation, generation);
     relay.observe(hello("second", 2, &relay.challenge)).unwrap();
     assert!(relay.db.grants(&grant.session).unwrap().is_empty());
-    relay.confirm_route(&grant, true).unwrap();
+    relay
+        .confirm_batch(std::slice::from_ref(&grant), GrantLifetime::Session)
+        .unwrap();
     drop(relay);
     assert!(
         PrivateState::open(&path, Limits::default())
@@ -507,7 +572,7 @@ fn game_reports_apply_only_to_the_command_in_the_published_snapshot() {
         .db
         .record_post(&grant.id, &attachment, "post", None, now())
         .unwrap();
-    for message in ["first", "second"] {
+    for message in ["first", "second", "third"] {
         let reply = crate::providers::IncomingReply {
             service: grant.service,
             installation: grant.installation.clone(),
@@ -530,7 +595,7 @@ fn game_reports_apply_only_to_the_command_in_the_published_snapshot() {
             .unwrap();
     }
     let queue = relay.db.pending(&attachment, now()).unwrap();
-    assert_eq!(queue.len(), 2);
+    assert_eq!(queue.len(), 3);
     let published_bodies = |relay: &Relay| {
         relay
             .exchange
@@ -564,6 +629,25 @@ fn game_reports_apply_only_to_the_command_in_the_published_snapshot() {
     );
     relay.tick().unwrap();
     assert_eq!(published_bodies(&relay), ["second"]);
+    control(
+        &mut relay,
+        5,
+        &attachment,
+        vec![fields(&["result", &queue[1].id, "handed_to_game"])],
+    );
+    let gate = relay.pause_requests.clone();
+    // pending() is reading the third command after tick's initial pause check.
+    crate::blocked_commit::while_commit_is_blocked(
+        &tmp.path().join("ledger"),
+        || relay.tick().unwrap(),
+        || gate.store(1, Ordering::Release),
+    );
+    assert_eq!(published_bodies(&relay), ["second"]);
+    relay.pause().unwrap();
+    assert_eq!(
+        relay.db.status(&queue[2].id).unwrap(),
+        Some(CommandStatus::Cancelled)
+    );
 }
 
 #[test]
@@ -666,4 +750,277 @@ fn polling_with_an_open_game_reader() {
         );
         assert_eq!(stop.records, vec![fields(&["policy", "game", "", "0"])]);
     }
+}
+
+struct NoticeFixture {
+    _tmp: tempfile::TempDir,
+    relay: Relay,
+    grant: Grant,
+    command: String,
+    posts: Arc<Mutex<Vec<String>>>,
+    hold: Arc<AtomicBool>,
+    done: Arc<AtomicBool>,
+    provider: Option<thread::JoinHandle<()>>,
+}
+
+impl NoticeFixture {
+    /// A confirmed attachment with one rejected game command whose outcome is unreported, and a
+    /// Telegram worker whose first `sendMessage` is held until `hold` is cleared. A chat job is
+    /// submitted first, so a later notice waits behind it in the worker, which makes the order in
+    /// which a Pause (or another cut) lands relative to the notice deterministic.
+    fn new() -> Self {
+        let tmp = tempfile::tempdir().unwrap();
+        let server = tiny_http::Server::http("127.0.0.1:0").unwrap();
+        let base = format!("http://{}/", server.server_addr());
+        let posts = Arc::new(Mutex::new(Vec::new()));
+        let messages = posts.clone();
+        let hold = Arc::new(AtomicBool::new(true));
+        let held = hold.clone();
+        let done = Arc::new(AtomicBool::new(false));
+        let stopped = done.clone();
+        let provider = thread::spawn(move || {
+            while !stopped.load(Ordering::Relaxed) {
+                let Some(mut req) = server.recv_timeout(Duration::from_millis(20)).unwrap() else {
+                    continue;
+                };
+                let mut body = String::new();
+                req.as_reader().read_to_string(&mut body).unwrap();
+                let data: Value = serde_json::from_str(&body).unwrap_or(Value::Null);
+                let result = match req.url().rsplit('/').next().unwrap() {
+                    "getMe" => json!({"id":7,"is_bot":true}),
+                    "getWebhookInfo" => json!({"url":""}),
+                    "sendMessage" => {
+                        let mut sent = messages.lock().unwrap();
+                        sent.push(data["text"].as_str().unwrap().to_string());
+                        let n = sent.len();
+                        drop(sent);
+                        let until = Instant::now() + Duration::from_secs(5);
+                        while n == 1 && held.load(Ordering::Relaxed) && Instant::now() < until {
+                            thread::sleep(Duration::from_millis(2));
+                        }
+                        json!({"message_id":100+n,"chat":{"id":8}})
+                    }
+                    _ => {
+                        thread::sleep(Duration::from_millis(5));
+                        json!([])
+                    }
+                };
+                let _ = req.respond(tiny_http::Response::from_string(
+                    json!({"ok":true,"result":result}).to_string(),
+                ));
+            }
+        });
+        let session = SessionKey {
+            server: "127.0.0.1:16261".into(),
+            account: "acct1".into(),
+        };
+        let grant = Grant {
+            audience: crate::state::Audience::Personal,
+            id: "g".into(),
+            session: session.clone(),
+            service: Service::Telegram,
+            installation: "7".into(),
+            conversation: "8".into(),
+            controller: "9".into(),
+            stream: "whisper".into(),
+            target: Some("Exact".into()),
+            mode: ExportMode::Notice,
+            speak: true,
+        };
+        let mut db =
+            PrivateState::initialize(&tmp.path().join("ledger"), Limits::default()).unwrap();
+        db.approve_grant(&grant, now()).unwrap();
+        let attachment = |id: &str| crate::state::Attachment {
+            id: id.into(),
+            session: session.clone(),
+            created_at: now(),
+            export_streams: vec!["whisper".into()],
+            send_streams: vec!["whisper".into()],
+        };
+        db.attach(&attachment("attachment"), now()).unwrap();
+        db.resume().unwrap();
+        db.record_post("g", "attachment", "posted-1", Some("Exact"), now())
+            .unwrap();
+        let reply = crate::providers::IncomingReply {
+            service: Service::Telegram,
+            installation: "7".into(),
+            conversation: "8".into(),
+            controller: "9".into(),
+            reply_to: "posted-1".into(),
+            message_id: "phone-1".into(),
+            timestamp_unix: now(),
+            text: "hello Exact".into(),
+        };
+        let crate::state::AcceptDecision::Accepted(command) =
+            db.accept_action(&reply, now()).unwrap()
+        else {
+            panic!("the fixture command must be accepted");
+        };
+        db.transition(&command.id, crate::state::CommandStatus::Rejected, now())
+            .unwrap();
+        let exchange = Exchange::open(tmp.path()).unwrap();
+        let mut relay = Relay::new(db, exchange, crate::relay::BUILD_EVIDENCE);
+        let client =
+            Telegram::for_local_test(Secret::new("123:fixture".into()), now(), &base).unwrap();
+        let worker = ProviderWorker::start_client(ProviderClient::Telegram(client)).unwrap();
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while !matches!(worker.status(), ServiceStatus::Connected { .. }) {
+            assert!(
+                Instant::now() < deadline,
+                "fixture provider did not connect"
+            );
+            thread::sleep(Duration::from_millis(2));
+        }
+        worker.set_paused(false).unwrap();
+        while !matches!(
+            worker.status(),
+            ServiceStatus::Connected { paused: false, .. }
+        ) {
+            assert!(Instant::now() < deadline, "worker did not unpause");
+            thread::sleep(Duration::from_millis(2));
+        }
+        relay.workers.insert(Service::Telegram, worker);
+        let mut selection = crate::policy::Selection::new();
+        selection.insert(
+            ("whisper".into(), "Exact".into()),
+            crate::policy::Permission {
+                level: 1,
+                speak: true,
+            },
+        );
+        relay.active = Some(Active {
+            id: "attachment".into(),
+            selection: selection.clone(),
+            grants: vec![grant.clone()],
+            effective: selection,
+            confirmed: true,
+        });
+        relay.status.paused = false;
+        // The chat job occupies the worker, so the notice queues behind it.
+        assert!(relay.send(
+            &grant,
+            &nonce(),
+            "occupant".into(),
+            now() + 120,
+            PostKind::Chat
+        ));
+        let started = Instant::now() + Duration::from_secs(5);
+        while posts.lock().unwrap().is_empty() {
+            assert!(Instant::now() < started);
+            thread::sleep(Duration::from_millis(2));
+        }
+        Self {
+            _tmp: tmp,
+            relay,
+            grant,
+            command: command.id,
+            posts,
+            hold,
+            done,
+            provider: Some(provider),
+        }
+    }
+
+    fn notice_sent(&self) -> bool {
+        let want = format!("BetterChat request {}: rejected", self.command);
+        self.posts.lock().unwrap().contains(&want)
+    }
+}
+
+impl Drop for NoticeFixture {
+    fn drop(&mut self) {
+        self.hold.store(false, Ordering::Relaxed);
+        self.done.store(true, Ordering::Relaxed);
+        if let Some(p) = self.provider.take() {
+            let _ = p.join();
+        }
+    }
+}
+
+#[test]
+fn an_outcome_notice_queued_before_a_pause_still_reaches_the_controller() {
+    let mut f = NoticeFixture::new();
+    f.relay.events().unwrap();
+    assert_eq!(f.relay.notices.len(), 1, "the notice is submitted");
+    // A Pause lands while the notice is queued; its application is what `Core::pause` requests.
+    f.relay.pause().unwrap();
+    assert!(f.relay.status.paused);
+    f.hold.store(false, Ordering::Relaxed);
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while !f.notice_sent() {
+        assert!(Instant::now() < deadline, "{:?}", f.posts.lock().unwrap());
+        f.relay.events().unwrap();
+        thread::sleep(Duration::from_millis(5));
+    }
+    while !f.relay.notices.is_empty() {
+        assert!(Instant::now() < deadline);
+        f.relay.events().unwrap();
+        thread::sleep(Duration::from_millis(5));
+    }
+    let count = f
+        .posts
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|p| p.starts_with("BetterChat request"))
+        .count();
+    assert_eq!(count, 1, "the notice is sent exactly once");
+    // It was delivered, so the outcome is not reported again after a new attachment.
+    let session = f.grant.session.clone();
+    f.relay
+        .db
+        .attach(
+            &crate::state::Attachment {
+                id: "later".into(),
+                session,
+                created_at: now(),
+                export_streams: vec!["whisper".into()],
+                send_streams: vec!["whisper".into()],
+            },
+            now(),
+        )
+        .unwrap();
+    f.relay.db.resume().unwrap();
+    assert!(
+        f.relay
+            .db
+            .take_outcomes(&f.grant, now())
+            .unwrap()
+            .is_empty()
+    );
+}
+
+#[test]
+fn an_outcome_notice_refused_by_a_non_pause_cut_is_reported_again_later() {
+    let mut f = NoticeFixture::new();
+    f.relay.events().unwrap();
+    // Resuming or revoking ends the approval the notice was queued under; it is refused unsent.
+    f.relay.cut().unwrap();
+    f.hold.store(false, Ordering::Relaxed);
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while !f.relay.notices.is_empty() {
+        assert!(Instant::now() < deadline);
+        f.relay.events().unwrap();
+        thread::sleep(Duration::from_millis(5));
+    }
+    assert!(!f.notice_sent(), "nothing was sent for the ended approval");
+    let session = f.grant.session.clone();
+    f.relay
+        .db
+        .attach(
+            &crate::state::Attachment {
+                id: "later".into(),
+                session,
+                created_at: now(),
+                export_streams: vec!["whisper".into()],
+                send_streams: vec!["whisper".into()],
+            },
+            now(),
+        )
+        .unwrap();
+    f.relay.db.resume().unwrap();
+    assert_eq!(
+        f.relay.db.take_outcomes(&f.grant, now()).unwrap(),
+        vec![(f.command.clone(), crate::state::CommandStatus::Rejected)]
+    );
 }

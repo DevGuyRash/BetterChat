@@ -4,7 +4,7 @@ use crate::{
     providers::Service,
     relay::{Relay, Status, now},
     service::ProviderWorker,
-    state::{Grant, Limits, PrivateState, SavedGrant, SessionKey},
+    state::{Grant, GrantLifetime, Limits, PrivateState, SavedGrant, SessionKey},
 };
 use directories::ProjectDirs;
 use std::{
@@ -12,7 +12,7 @@ use std::{
     path::Path,
     sync::{
         Arc, Mutex, MutexGuard,
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicU64, Ordering},
         mpsc,
     },
     thread,
@@ -39,21 +39,21 @@ struct View {
 struct Shared {
     relay: Mutex<Relay>,
     view: Mutex<View>,
-    pause_requested: Arc<AtomicBool>,
+    pause_requests: Arc<AtomicU64>,
 }
 
 impl Shared {
     fn update<T>(&self, action: impl FnOnce(&mut Relay) -> Result<T>) -> Result<T> {
         let mut relay = self.relay.lock().map_err(|_| "worker_failed")?;
         let result = action(&mut relay);
-        self.publish_view(&mut relay, false)?;
+        self.publish_view(&mut relay, 0)?;
         result
     }
 
     fn poll(&self) -> Result<()> {
         let mut relay = self.relay.lock().map_err(|_| "worker_failed")?;
-        let requested = self.pause_requested.load(Ordering::Acquire);
-        if requested {
+        let requested = self.pause_requests.load(Ordering::Acquire);
+        if requested != 0 {
             relay.status.pause_error = relay.pause().err();
         } else {
             relay.poll();
@@ -61,7 +61,7 @@ impl Shared {
         self.publish_view(&mut relay, requested)
     }
 
-    fn publish_view(&self, relay: &mut Relay, applied_pause: bool) -> Result<()> {
+    fn publish_view(&self, relay: &mut Relay, applied_requests: u64) -> Result<()> {
         let (generation, retry_grants) = {
             let view = self.view.lock().map_err(|_| "worker_failed")?;
             (view.status.grants_generation, view.grants.is_err())
@@ -78,8 +78,9 @@ impl Shared {
         if let Some(grants) = grants {
             view.grants = grants;
         }
-        if applied_pause {
-            self.pause_requested.store(false, Ordering::Release);
+        if applied_requests != 0 {
+            self.pause_requests
+                .fetch_sub(applied_requests, Ordering::AcqRel);
         }
         Ok(())
     }
@@ -153,7 +154,7 @@ impl Core {
             grants: relay.db.saved_grants().map_err(|_| "ledger"),
         };
         let shared = Arc::new(Shared {
-            pause_requested: relay.pause_requested.clone(),
+            pause_requests: relay.pause_requests.clone(),
             relay: Mutex::new(relay),
             view: Mutex::new(view),
         });
@@ -201,7 +202,7 @@ impl Core {
         status.identity_fresh = view
             .identity_fresh_until
             .is_some_and(|until| Instant::now() < until);
-        status.pause_requested = self.shared.pause_requested.load(Ordering::Acquire);
+        status.pause_requested = self.shared.pause_requests.load(Ordering::Acquire) != 0;
         Ok(status)
     }
     pub fn command_status(&self, id: &str) -> Result<Option<crate::state::CommandStatus>> {
@@ -238,13 +239,13 @@ impl Core {
             .collect())
     }
     pub fn confirm(&self, g: &Grant) -> Result<()> {
-        self.confirm_route(g, false)
+        self.confirm_batch(std::slice::from_ref(g), GrantLifetime::Remembered)
     }
     pub fn confirm_session(&self, g: &Grant) -> Result<()> {
-        self.confirm_route(g, true)
+        self.confirm_batch(std::slice::from_ref(g), GrantLifetime::Session)
     }
-    fn confirm_route(&self, g: &Grant, session_only: bool) -> Result<()> {
-        self.shared.update(|r| r.confirm_route(g, session_only))
+    pub fn confirm_batch(&self, grants: &[Grant], lifetime: GrantLifetime) -> Result<()> {
+        self.shared.update(|r| r.confirm_batch(grants, lifetime))
     }
     pub fn revoke(&self, id: &str) -> Result<()> {
         self.shared.update(|r| r.revoke_grant(id))
@@ -293,15 +294,25 @@ impl Core {
     }
     pub fn pause(&self) -> Result<()> {
         let wake = self.wake.as_ref().ok_or("worker_failed")?;
-        self.shared.pause_requested.store(true, Ordering::Release);
+        self.shared
+            .pause_requests
+            .try_update(Ordering::AcqRel, Ordering::Acquire, |n| n.checked_add(1))
+            .map_err(|_| "pause_capacity")?;
         match wake.try_send(()) {
             Ok(()) | Err(mpsc::TrySendError::Full(())) => Ok(()),
             Err(mpsc::TrySendError::Disconnected(())) => Err("worker_failed"),
         }
     }
     pub fn resume(&self) -> Result<()> {
+        // An exited worker never drains the Pause counter; report that rather than a pending Pause.
+        if self.thread.as_ref().is_none_or(|t| t.is_finished()) {
+            return Err("worker_failed");
+        }
+        if self.shared.pause_requests.load(Ordering::Acquire) != 0 {
+            return Err("pause_pending");
+        }
         self.shared.update(|r| {
-            if self.shared.pause_requested.load(Ordering::Acquire) {
+            if self.shared.pause_requests.load(Ordering::Acquire) != 0 {
                 return Err("pause_pending");
             }
             r.resume()?;
@@ -322,7 +333,7 @@ impl Core {
 }
 impl Drop for Core {
     fn drop(&mut self) {
-        self.shared.pause_requested.store(true, Ordering::Release);
+        self.shared.pause_requests.fetch_max(1, Ordering::Release);
         self.wake.take();
         if let Some(t) = self.thread.take() {
             let _ = t.join();
@@ -338,6 +349,76 @@ mod tests {
     use super::*;
     use crate::state::{ExportMode, GrantLifetime};
     use std::process::Command;
+
+    #[test]
+    fn pause_received_during_an_earlier_commit_is_applied_again() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("ledger");
+        let db = PrivateState::initialize(&path, Limits::default()).unwrap();
+        let relay = Relay::new(
+            db,
+            Exchange::open(dir.path()).unwrap(),
+            crate::relay::BUILD_EVIDENCE,
+        );
+        let core = Core::start_worker(relay, tempfile::tempfile().unwrap()).unwrap();
+        core.resume().unwrap();
+
+        let ledger = rusqlite::Connection::open(&path).unwrap();
+        ledger
+            .execute_batch(
+                "CREATE TABLE applied(n INTEGER);
+            CREATE TRIGGER count_pauses AFTER UPDATE OF value ON meta
+            WHEN NEW.key='paused' AND NEW.value='1' BEGIN INSERT INTO applied VALUES (1); END;",
+            )
+            .unwrap();
+        crate::blocked_commit::while_commit_is_blocked(
+            &path,
+            || core.pause().unwrap(),
+            || {
+                core.pause().unwrap();
+                assert_eq!(core.resume(), Err("pause_pending"));
+            },
+        );
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while core.status().unwrap().pause_requested {
+            assert!(Instant::now() < deadline);
+            thread::sleep(Duration::from_millis(2));
+        }
+        let status = core.status().unwrap();
+        assert!(status.paused && status.pause_error.is_none());
+        let count: i64 = ledger
+            .query_row("SELECT count(*) FROM applied", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(count, 2);
+    }
+
+    #[test]
+    fn resume_reports_a_failed_worker_instead_of_a_pause_that_never_drains() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = PrivateState::initialize(&dir.path().join("ledger"), Limits::default()).unwrap();
+        let relay = Relay::new(
+            db,
+            Exchange::open(dir.path()).unwrap(),
+            crate::relay::BUILD_EVIDENCE,
+        );
+        let core = Core::start_worker(relay, tempfile::tempfile().unwrap()).unwrap();
+        // A panic while the relay lock is held makes the worker's next poll fail and stop.
+        let _ = thread::scope(|s| {
+            s.spawn(|| {
+                let _held = core.shared.relay.lock().unwrap();
+                panic!("poison the relay lock");
+            })
+            .join()
+        });
+        let _ = core.pause();
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while !core.thread.as_ref().unwrap().is_finished() {
+            assert!(Instant::now() < deadline, "the worker did not stop");
+            thread::sleep(Duration::from_millis(2));
+        }
+        assert_ne!(core.shared.pause_requests.load(Ordering::Acquire), 0);
+        assert_eq!(core.resume(), Err("worker_failed"));
+    }
 
     #[test]
     fn window_can_poll_and_request_pause_while_the_relay_is_busy() {

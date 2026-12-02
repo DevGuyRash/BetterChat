@@ -583,6 +583,11 @@ fn private_grants_are_bounded_per_exact_pair_including_updates() {
         current.conversation = format!("conversation-{index}");
         state.approve_grant(&current, NOW).unwrap();
     }
+    let mut edit = grant();
+    edit.id = "grant-0".into();
+    edit.conversation = "conversation-0".into();
+    edit.speak = false;
+    state.approve_grant(&edit, NOW).unwrap();
     let mut extra = grant();
     extra.id = "seventeenth".into();
     extra.conversation = "unique-capacity-conversation".into();
@@ -595,6 +600,22 @@ fn private_grants_are_bounded_per_exact_pair_including_updates() {
         Err(StateError::GrantIdConflict)
     );
     assert_eq!(state.grants(&pair()).unwrap().len(), 16);
+    drop(state);
+    let mut state = PrivateState::open(
+        &temp.path().join("state.sqlite"),
+        Limits {
+            max_grants_per_pair: 15,
+            ..Limits::default()
+        },
+    )
+    .unwrap();
+    let mut over_limit = edit.clone();
+    over_limit.speak = true;
+    assert_eq!(
+        state.approve_grant(&over_limit, NOW),
+        Err(StateError::Capacity)
+    );
+    assert!(state.grants(&pair()).unwrap().contains(&edit));
 }
 
 #[test]
@@ -1064,4 +1085,25 @@ fn colliding_ids_cannot_redirect_approved_routes() {
         state.status(&pending.id).unwrap(),
         Some(CommandStatus::Cancelled)
     );
+}
+
+#[test]
+fn an_outcome_whose_notice_was_never_sent_can_be_reported_again() {
+    let (_temp, mut state) = setup(Limits::default());
+    let command = accepted(
+        state
+            .accept_action(&reply("unsent-notice", NOW), NOW)
+            .unwrap(),
+    );
+    state
+        .transition(&command.id, CommandStatus::Rejected, NOW)
+        .unwrap();
+    let expected = vec![(command.id.clone(), CommandStatus::Rejected)];
+    assert_eq!(state.take_outcomes(&grant(), NOW).unwrap(), expected);
+    assert!(state.take_outcomes(&grant(), NOW).unwrap().is_empty());
+    state.unreport_outcome("grant-1", &command.id).unwrap();
+    assert_eq!(state.take_outcomes(&grant(), NOW).unwrap(), expected);
+    // Another grant's identifier never reopens this outcome.
+    state.unreport_outcome("other-grant", &command.id).unwrap();
+    assert!(state.take_outcomes(&grant(), NOW).unwrap().is_empty());
 }

@@ -334,78 +334,38 @@ impl PrivateState {
     }
 
     pub fn approve_grant(&mut self, grant: &Grant, now: i64) -> Result<(), StateError> {
-        self.save_grant(grant, now, false).map(|_| ())
+        self.save_grants(std::slice::from_ref(grant), now, GrantLifetime::Remembered)
+            .map(|_| ())
     }
     pub(crate) fn clear_session(&mut self) -> Result<bool, StateError> {
         Ok(self.db.execute("DELETE FROM session_grants", [])? != 0)
     }
-    pub(crate) fn save_grant(
+    pub(crate) fn save_grants(
         &mut self,
-        grant: &Grant,
+        grants: &[Grant],
         now: i64,
-        session_only: bool,
+        lifetime: GrantLifetime,
     ) -> Result<bool, StateError> {
-        validate_grant(grant)?;
-        let serialized = serde_json::to_string(grant).map_err(|_| StateError::Invalid)?;
+        if grants.len() > self.limits.max_grants_per_pair {
+            return Err(StateError::Capacity);
+        }
         let tx = self.db.transaction()?;
         clock(&tx, now)?;
-        let old: Option<(String, bool)> = tx
-            .query_row(
-                "SELECT data,session_only FROM allowed_grants WHERE id=?1",
-                [&grant.id],
-                |r| Ok((r.get(0)?, r.get(1)?)),
-            )
-            .optional()?;
-        if let Some((data, temporary)) = &old {
-            let existing: Grant = serde_json::from_str(data).map_err(|_| StateError::Corrupt)?;
-            if *temporary != session_only || !existing.same_route(grant) {
-                return Err(StateError::GrantIdConflict);
+        let mut changed = false;
+        for (i, grant) in grants.iter().enumerate() {
+            validate_grant(grant)?;
+            if grants[..i].iter().any(|other| other.id == grant.id) {
+                return Err(StateError::Invalid);
             }
-            if existing == *grant {
-                tx.commit()?;
-                return Ok(false);
-            }
+            changed |= write_grant(&tx, grant, lifetime == GrantLifetime::Session, &self.limits)?;
         }
-        {
-            let mut stmt = tx.prepare("SELECT data FROM allowed_grants WHERE id<>?1")?;
-            let rows = stmt.query_map([&grant.id], |r| r.get::<_, String>(0))?;
-            let mut total = 0;
-            let mut pair = 0;
-            for row in rows {
-                let existing: Grant =
-                    serde_json::from_str(&row?).map_err(|_| StateError::Corrupt)?;
-                validate_grant(&existing).map_err(|_| StateError::Corrupt)?;
-                if existing.session == grant.session
-                    && existing.service == grant.service
-                    && existing.installation == grant.installation
-                    && existing.conversation == grant.conversation
-                    && existing.stream == grant.stream
-                    && (existing.target == grant.target
-                        || (grant.stream == "whisper"
-                            && (existing.target.is_none() || grant.target.is_none())))
-                {
-                    return Err(StateError::OverlappingGrant);
-                }
-                total += 1;
-                if existing.session == grant.session {
-                    pair += 1;
-                }
-            }
-            if total >= self.limits.max_grants || pair >= self.limits.max_grants_per_pair {
-                return Err(StateError::Capacity);
-            }
+        if changed {
+            retire_commands(&tx, None)?;
+            tx.execute("UPDATE attachment SET active=0", [])?;
+            tx.execute("DELETE FROM mappings", [])?;
         }
-        retire_commands(&tx, None)?;
-        tx.execute("UPDATE attachment SET active=0", [])?;
-        tx.execute("DELETE FROM mappings", [])?;
-        let insert = if session_only {
-            "INSERT OR REPLACE INTO session_grants VALUES (?1,?2)"
-        } else {
-            "INSERT OR REPLACE INTO grants VALUES (?1,?2)"
-        };
-        tx.execute(insert, params![grant.id, serialized])?;
         tx.commit()?;
-        Ok(true)
+        Ok(changed)
     }
 
     pub fn revoke_grant(&mut self, id: &str, now: i64) -> Result<(), StateError> {
@@ -435,13 +395,18 @@ impl PrivateState {
     pub(crate) fn saved_grants(&self) -> Result<Vec<SavedGrant>, StateError> {
         let mut stmt = self
             .db
-            .prepare("SELECT data,session_only FROM allowed_grants ORDER BY id")?;
+            .prepare("SELECT id,data,session_only FROM allowed_grants ORDER BY id")?;
         let mut result = Vec::new();
-        let rows = stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, bool>(1)?)))?;
+        let rows = stmt.query_map([], |r| {
+            Ok((
+                r.get::<_, String>(0)?,
+                r.get::<_, String>(1)?,
+                r.get::<_, bool>(2)?,
+            ))
+        })?;
         for row in rows {
-            let (data, temporary) = row?;
-            let grant: Grant = serde_json::from_str(&data).map_err(|_| StateError::Corrupt)?;
-            validate_grant(&grant).map_err(|_| StateError::Corrupt)?;
+            let (id, data, temporary) = row?;
+            let grant = decode_grant(&id, &data)?;
             result.push(SavedGrant {
                 grant,
                 lifetime: if temporary {
@@ -805,6 +770,16 @@ impl PrivateState {
             .map(|(id, status)| (id.to_string(), status))
             .collect())
     }
+
+    /// Make an outcome reportable again after its notice was provably never sent.
+    pub fn unreport_outcome(&mut self, grant_id: &str, command_id: &str) -> Result<(), StateError> {
+        let id = command_id.parse::<i64>().map_err(|_| StateError::Invalid)?;
+        self.db.execute(
+            "UPDATE commands SET reported=0 WHERE id=?1 AND grant_id=?2 AND status<>'queued'",
+            params![id, grant_id],
+        )?;
+        Ok(())
+    }
 }
 
 fn open_database(path: &Path) -> Result<Connection, StateError> {
@@ -972,19 +947,84 @@ fn validate_attachment(attachment: &Attachment, now: i64) -> Result<(), StateErr
     Ok(())
 }
 
+fn write_grant(
+    tx: &Transaction<'_>,
+    grant: &Grant,
+    session_only: bool,
+    limits: &Limits,
+) -> Result<bool, StateError> {
+    let old: Option<(String, bool)> = tx
+        .query_row(
+            "SELECT data,session_only FROM allowed_grants WHERE id=?1",
+            [&grant.id],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .optional()?;
+    if let Some((data, temporary)) = &old {
+        let existing: Grant = decode_grant(&grant.id, data)?;
+        if *temporary != session_only || !existing.same_route(grant) {
+            return Err(StateError::GrantIdConflict);
+        }
+        if existing == *grant {
+            return Ok(false);
+        }
+    }
+    {
+        let mut stmt = tx.prepare("SELECT id,data FROM allowed_grants WHERE id<>?1")?;
+        let rows = stmt.query_map([&grant.id], |r| {
+            Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
+        })?;
+        let mut total = 0;
+        let mut pair = 0;
+        for row in rows {
+            let (id, data) = row?;
+            let existing = decode_grant(&id, &data)?;
+            if existing.session == grant.session
+                && existing.service == grant.service
+                && existing.installation == grant.installation
+                && existing.conversation == grant.conversation
+                && existing.stream == grant.stream
+                && (existing.target == grant.target
+                    || (grant.stream == "whisper"
+                        && (existing.target.is_none() || grant.target.is_none())))
+            {
+                return Err(StateError::OverlappingGrant);
+            }
+            total += 1;
+            if existing.session == grant.session {
+                pair += 1;
+            }
+        }
+        if total >= limits.max_grants || pair >= limits.max_grants_per_pair {
+            return Err(StateError::Capacity);
+        }
+    }
+    let serialized = serde_json::to_string(grant).map_err(|_| StateError::Invalid)?;
+    let insert = if session_only {
+        "INSERT OR REPLACE INTO session_grants VALUES (?1,?2)"
+    } else {
+        "INSERT OR REPLACE INTO grants VALUES (?1,?2)"
+    };
+    tx.execute(insert, params![grant.id, serialized])?;
+    Ok(true)
+}
+
+fn decode_grant(id: &str, data: &str) -> Result<Grant, StateError> {
+    let grant: Grant = serde_json::from_str(data).map_err(|_| StateError::Corrupt)?;
+    validate_grant(&grant).map_err(|_| StateError::Corrupt)?;
+    if grant.id != id {
+        return Err(StateError::Corrupt);
+    }
+    Ok(grant)
+}
+
 fn load_grant(db: &Connection, id: &str) -> Result<Option<Grant>, StateError> {
     let value: Option<String> = db
         .query_row("SELECT data FROM allowed_grants WHERE id=?1", [id], |r| {
             r.get(0)
         })
         .optional()?;
-    value
-        .map(|v| {
-            let grant: Grant = serde_json::from_str(&v).map_err(|_| StateError::Corrupt)?;
-            validate_grant(&grant).map_err(|_| StateError::Corrupt)?;
-            Ok(grant)
-        })
-        .transpose()
+    value.map(|v| decode_grant(id, &v)).transpose()
 }
 
 fn current_attachment(
