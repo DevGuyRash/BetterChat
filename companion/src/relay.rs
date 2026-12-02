@@ -207,11 +207,8 @@ impl Relay {
         let published = self.publish_stop();
         retired.and(published)
     }
-    pub fn connect_worker(&mut self, worker: ProviderWorker) -> Result<()> {
-        let service = worker.service();
-        self.disconnect_worker(service)?;
-        self.workers.insert(service, worker);
-        Ok(())
+    pub fn connect_worker(&mut self, worker: ProviderWorker) {
+        self.workers.insert(worker.service(), worker);
     }
     pub fn disconnect_worker(&mut self, service: Service) -> Result<()> {
         if self.workers.contains_key(&service) {
@@ -219,7 +216,7 @@ impl Relay {
             drop(self.workers.remove(&service));
             self.reset_pairing(service);
         }
-        self.settle_notices()
+        Ok(())
     }
     pub fn shutdown_workers(&mut self) -> Result<()> {
         self.workers.clear();

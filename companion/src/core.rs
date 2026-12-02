@@ -146,7 +146,7 @@ impl Core {
         Self::start_worker(relay, lock)
     }
 
-    fn start_worker(relay: Relay, lock: File) -> Result<Self> {
+    pub(crate) fn start_worker(relay: Relay, lock: File) -> Result<Self> {
         let view = View {
             identity_fresh_until: relay.identity_fresh_until,
             status: relay.status.clone(),
@@ -277,7 +277,10 @@ impl Core {
                 _ => "provider_setup_failed",
             },
         )?;
-        self.shared.update(|r| r.connect_worker(worker))
+        self.shared.update(|r| {
+            r.connect_worker(worker);
+            Ok(())
+        })
     }
     fn disconnect(&self, service: Service) -> Result<()> {
         self.shared.update(|r| r.disconnect_worker(service))
