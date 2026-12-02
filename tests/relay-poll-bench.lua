@@ -1,4 +1,4 @@
--- Host supplies require, ARGS and clock() / allocated() for elapsed seconds and cumulative thread allocation.
+-- The runner supplies wall and thread CPU clocks in seconds, and cumulative thread allocation in bytes.
 local Engine = require "BetterChat/Bridge/Engine"
 local Wire = require "BetterChat/Bridge/Wire"
 local commandCount = tonumber(ARGS[1])
@@ -12,6 +12,42 @@ local function publishInbound(bytes)
     w:write(bytes)
     w:close()
 end
+-- Append an unterminated tail just after the reader observes EOF. Bytes that
+-- arrive later must not enlarge a line read from the already sized snapshot.
+local function checkConcurrentAppend(original)
+    publishInbound(original)
+    local open, appended = getFileReader, false
+    local function append()
+        if appended then return end
+        local writer = assert(getFileWriter("BetterChat/inbound.log", true, true))
+        writer:write(string.rep("X", Wire.MAX_FRAME_BYTES))
+        writer:close()
+        appended = true
+    end
+    getFileReader = function(...)
+        local reader = assert(open(...))
+        return {
+            mark = function(_, n) reader:mark(n) end,
+            reset = function() reader:reset() end,
+            readLine = function() return reader:readLine() end,
+            close = function() reader:close() end,
+            skip = function(_, n)
+                local skipped = reader:skip(n)
+                if skipped < n then append() end
+                return skipped
+            end,
+            read = function()
+                local c = reader:read()
+                if c == -1 then append() end
+                return c
+            end,
+        }
+    end
+    local bytes = files.readBounded("inbound.log", Wire.MAX_FRAME_BYTES)
+    getFileReader = open
+    assert(appended and bytes == original)
+    assert(files.readBounded("inbound.log", Wire.MAX_FRAME_BYTES) == nil)
+end
 if files then
     local input = assert(getFileInput("BetterChat/binary.probe"))
     assert(input:available() == 2 and input:readUnsignedByte() == 0)
@@ -24,12 +60,24 @@ if files then
     assert(files.readBounded("inbound.log", 16) == nil)
     publishInbound(string.char(233))
     assert(files.readBounded("inbound.log", 16) == nil)
+    for _, bytes in ipairs({ "", "\n", string.char(0) .. "\n", "a\r\nb\rc\n", string.rep("\n", 200),
+        string.rep("X", 8190) .. "\n", string.rep("X", 8191) .. "\n",
+        string.rep("Z", Wire.MAX_FRAME_BYTES - 1) .. "\n" }) do
+        publishInbound(bytes)
+        assert(files.readBounded("inbound.log", #bytes) == bytes)
+        if #bytes > 0 then assert(files.readBounded("inbound.log", #bytes - 1) == nil) end
+    end
+    publishInbound(string.char(233) .. "\n")
+    assert(files.readBounded("inbound.log", 16) == nil)
     assert(input:readUnsignedByte() == 255 and input:available() == 0)
     endFileInput()
+    checkConcurrentAppend("a\r\nb\n")
+    checkConcurrentAppend("partial")
 end
 for _, scenario in ipairs({ "idle", "deferred", "dispatch", "export" }) do
     local now, data, attempts, deferred = 1000, "", 0, 0
     local identity = { server = "server", account = "account", incarnation = "game" }
+    local expectedBody = string.rep(string.char(233), 1024)
     local exported, exportCount = "", tonumber(ARGS[2]) or 1
     local engine = assert(Engine.new({
         identity = function() return identity end,
@@ -39,14 +87,15 @@ for _, scenario in ipairs({ "idle", "deferred", "dispatch", "export" }) do
             if name == "outbox-0.log" then exported = bytes end
             return not files or assert(files.writeTruncated(name, bytes))
         end },
-        sendGate = function(_, permit)
+        sendGate = function(intent, permit)
+            assert(intent.body == expectedBody)
             if scenario == "deferred" then deferred = deferred + 1; return false, "deferred" end
             assert(permit())
             attempts = attempts + 1
             return true
         end,
     }, evidence))
-    local samples, allocations = {}, {}
+    local samples, allocations, cpu = {}, {}, {}
     local count = scenario == "dispatch" and 1 or commandCount
     for generation = 1, 70 do
         now = now + 1
@@ -70,10 +119,16 @@ for _, scenario in ipairs({ "idle", "deferred", "dispatch", "export" }) do
         data = assert(Wire.encode({ attachment = "companion", generation = generation, firstSequence = 1, records = records }))
         if files then publishInbound(data) end
         local bytesBefore = allocated()
+        local cpuBefore = threadCpu()
         local before = clock()
         assert(engine:poll())
         local elapsed = (clock() - before) * 1000
-        if generation > 20 then samples[#samples + 1] = elapsed; allocations[#allocations + 1] = allocated() - bytesBefore end
+        local cpuElapsed = (threadCpu() - cpuBefore) * 1000
+        if generation > 20 then
+            samples[#samples + 1] = elapsed
+            allocations[#allocations + 1] = allocated() - bytesBefore
+            cpu[#cpu + 1] = cpuElapsed
+        end
     end
     assert(attempts == (scenario == "dispatch" and 70 or 0))
     assert(deferred == (scenario == "deferred" and 70 or 0))
@@ -83,7 +138,8 @@ for _, scenario in ipairs({ "idle", "deferred", "dispatch", "export" }) do
         for i = 1, exportCount do assert(batch.records[i][5] == body) end
     end
     table.sort(allocations)
+    table.sort(cpu)
     table.sort(samples)
-    print(string.format("%s %d commands %d bytes: p50 %.3f ms, p95 %.3f ms, max %.3f ms, p50 allocations %.0f bytes", scenario,
-        (scenario == "idle" or scenario == "export") and 0 or count, scenario == "export" and #exported or #data, samples[25], samples[48], samples[50], allocations[25]))
+    print(string.format("%s %d commands %d bytes: p50 %.3f ms, p95 %.3f ms, max %.3f ms, p50 allocations %.0f bytes, p50 CPU %.3f ms", scenario,
+        (scenario == "idle" or scenario == "export") and 0 or count, scenario == "export" and #exported or #data, samples[25], samples[48], samples[50], allocations[25], cpu[25]))
 end

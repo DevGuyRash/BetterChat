@@ -9,5 +9,5 @@ send = '''client0 lua local f=require("BetterChat/Bridge/GameFiles"); local w=as
 expect = "bounded reader verified"
 
 [[step]]
-send = '''client0 lua local f=require("BetterChat/Bridge/GameFiles"); local bytes=string.rep("X",8192).."\r\nA\n"; local w=assert(getFileWriter("BetterChat/inbound.log",true,false)); w:write(bytes); w:close(); assert(f.readBounded("inbound.log",#bytes)==bytes); assert(f.readBounded("inbound.log",#bytes-1)==nil); return "marked reader verified"'''
+send = '''client0 lua local f=require("BetterChat/Bridge/GameFiles"); local bytes=string.rep("X",8192).."\r\nA\n"; local w=assert(getFileWriter("BetterChat/inbound.log",true,false)); w:write(bytes); w:close(); assert(f.readBounded("inbound.log",69632)==bytes); assert(f.readBounded("inbound.log",#bytes)==bytes); assert(f.readBounded("inbound.log",#bytes-1)==nil); return "marked reader verified"'''
 expect = "marked reader verified"
