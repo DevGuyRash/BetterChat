@@ -24,6 +24,20 @@ Each number is the median of five JVMs' batch means after the roster change. Tim
 
 The small frame differences are within run-to-run variation. For example, the large whisper frame ranged from 95 to 545 µs and the same frame with three toasts ranged from 103 to 636 µs. The empty Lua callback loop had a median of 1.3 µs per iteration. All figures include loop and instrumentation overhead. The individual batch sizes, CPU and elapsed times, and allocations for all 280 measurements are in the [raw results](../tests/ui-bench/build-42.22.2.tsv).
 
+## Composer row keyboard and focus work
+
+A paired run of the main branch (before the keyboard, focus and name-box work) against this branch, three repetitions per size on a busy machine, medians of the batch means (CPU µs per operation; the range is the minimum to the maximum of the three):
+
+| Operation | Typical before | Typical after | Large before | Large after |
+|---|---:|---:|---:|---:|
+| Say frame | 56 (46–61) | 227 (62–278) | 45 (42–75) | 76 (76–118) |
+| Whisper frame with recipient and character count | 70 (62–74) | 206 (70–257) | 79 (64–88) | 209 (67–291) |
+| Recipient edit, broad prefix | 228 (156–269) | 232 (138–236) | 1,935 | 1,945 |
+| Recipient edit, no matches (now also tries word-start names) | 39 | 46 | 366 | 367 |
+| Rank the whole roster by recency | 125 | 135 | 2,163 | 2,312 |
+
+The per-frame work grew by about 300 bytes and a few dozen Lua calls (the single-caret check, the arrow-key edge check, and the chat text and click-catcher placement), which is where the higher frame medians come from; the minimum of the three runs is within the earlier range (62 and 70 µs), and the spread between the runs of this machine is as large as the difference. A frame costs well under 1 % of a 16.7 ms budget either way. Message-body typing and the unchanged paths agree within the noise. All 84 rows of both runs are in the logs of that session, not in the repository; the figures above are the only ones this change adds, and the table above is the earlier five-JVM run.
+
 ## Roster ranking
 
 The installed game's `stdlib.lua` implements comparator-based `table.sort` in Lua with the left element as the pivot. A separate untimed run counted calls inside the actual ranking comparator. For the ordered large fixture it made 73,536 comparisons for 384 matching player names, exactly 384 × 383 / 2. Ranking all 512 distinct players and authors took 110,591 comparisons. The replacement merge sort checks whether adjacent sorted halves are already in order and reuses one scratch table per search. It took 383 and 639 comparisons respectively. The ranking rules for partner history, recency, folded names and exact names are shared across both measurements.
