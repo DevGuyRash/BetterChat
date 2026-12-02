@@ -772,9 +772,19 @@ send = '''client0 bc-click stream'''
 expect = "clicked"
 
 [[step]]
+name = "The click opened the menu and the stream box has the keyboard"
+send = '''client0 bc-state menu=true box=stream'''
+expect = "state ok"
+
+[[step]]
 name = "Down twice, to Whisper (keys)"
 send = '''client0 bc-keys Down Down'''
 expect = "sent"
+
+[[step]]
+name = "The menu is open on Whisper"
+send = '''client0 bc-state menu=true box=stream'''
+expect = "state ok"
 
 [[step]]
 name = "Enter picks it (keys: Return)"

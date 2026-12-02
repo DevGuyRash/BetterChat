@@ -397,6 +397,7 @@ verb("state", function(args)
         state.stream, state.recipient, state.message, state.box, state.focused, state.chatfocus, state.name, state.ghost,
         tostring(widget("BCStreamChip").sink:isFocused()), tostring(field.entry:isFocused()),
         tostring(ISChat.instance.textEntry:isFocused())) .. " caret=" .. state.caret .. "/" .. state.len .. " menu=" .. state.menu
+        .. " selected=" .. tostring(widget("BCStreamChip").menu and widget("BCStreamChip").menu.selected)
     for _, arg in ipairs(args) do
         local key, op, value = arg:match("^(%w+)(!?=)(.*)$")
         assert(key and state[key] ~= nil, "bad state check " .. arg)
