@@ -134,14 +134,19 @@ struct Control {
     paused: bool,
     stopped: bool,
     pause_epoch: u64,
+    /// Advances when the approval a job was queued under ends; a Pause alone does not advance it.
+    approval_epoch: u64,
 }
 
 struct AcceptedJob {
     pause_requests: Option<Arc<AtomicU64>>,
     while_paused: bool,
+    /// Approval-scoped feedback to the controller: it survives a Pause and is not interrupted by one.
+    feedback: bool,
     job: OutgoingJob,
     permit: OwnedSemaphorePermit,
     pause_epoch: u64,
+    approval_epoch: u64,
 }
 
 struct EventEnvelope {
@@ -204,6 +209,7 @@ impl ProviderWorker {
             paused: true,
             stopped: false,
             pause_epoch: 0,
+            approval_epoch: 0,
         });
         let (jobs, jobs_rx) = mpsc::channel(MAX_OUTSTANDING_JOBS);
         let (acknowledgements, ack_rx) = mpsc::channel(1);
@@ -242,7 +248,18 @@ impl ProviderWorker {
         self.status.borrow().clone()
     }
 
+    /// Pause and invalidate every queued job, including approval-scoped feedback.
     pub fn set_paused(&self, paused: bool) -> Result<(), WorkerError> {
+        self.set_paused_keeping(paused, false)
+    }
+
+    /// Pause and invalidate queued jobs except approval-scoped feedback, which a Pause alone
+    /// does not cancel.
+    pub fn pause_keeping_feedback(&self) -> Result<(), WorkerError> {
+        self.set_paused_keeping(true, true)
+    }
+
+    fn set_paused_keeping(&self, paused: bool, keep_feedback: bool) -> Result<(), WorkerError> {
         if self.control.borrow().stopped || self.jobs.is_closed() {
             return Err(WorkerError::Stopped);
         }
@@ -252,6 +269,12 @@ impl ProviderWorker {
                 match state.pause_epoch.checked_add(1) {
                     Some(epoch) => state.pause_epoch = epoch,
                     None => state.stopped = true,
+                }
+                if !keep_feedback {
+                    match state.approval_epoch.checked_add(1) {
+                        Some(epoch) => state.approval_epoch = epoch,
+                        None => state.stopped = true,
+                    }
                 }
             }
             state.paused = paused;
@@ -294,6 +317,7 @@ impl ProviderWorker {
         {
             return Err(WorkerError::Paused);
         }
+        let feedback = while_paused && pause_requests.is_none();
         let permit = self
             .capacity
             .clone()
@@ -303,9 +327,11 @@ impl ProviderWorker {
             .try_send(AcceptedJob {
                 pause_requests,
                 while_paused,
+                feedback,
                 job,
                 permit,
                 pause_epoch: state.pause_epoch,
+                approval_epoch: state.approval_epoch,
             })
             .map_err(|error| match error {
                 mpsc::error::TrySendError::Full(_) => WorkerError::Full,
@@ -441,8 +467,11 @@ async fn run_worker(
                         .as_ref()
                         .is_some_and(|p| p.load(Ordering::Acquire) != 0)
                     || current.stopped
-                    || accepted.pause_epoch != current.pause_epoch
-                {
+                    || if accepted.feedback {
+                        accepted.approval_epoch != current.approval_epoch
+                    } else {
+                        accepted.pause_epoch != current.pause_epoch
+                    } {
                     SendOutcome::Rejected {
                         category: "paused".into(),
                     }
@@ -456,9 +485,17 @@ async fn run_worker(
                         category: "expired".into(),
                     }
                 } else {
+                    let interrupted = async {
+                        if accepted.feedback {
+                            // Only shutdown interrupts feedback; a Pause must not lose it.
+                            let _ = control.wait_for(|state| state.stopped).await;
+                        } else {
+                            let _ = control.changed().await;
+                        }
+                    };
                     tokio::select! {
                         biased;
-                        _ = control.changed() => SendOutcome::OutcomeUnknown,
+                        () = interrupted => SendOutcome::OutcomeUnknown,
                         result = client.send_message(&accepted.job.message) => match result {
                             Ok(posted) => SendOutcome::Posted { message_id: posted.message_id },
                             Err(ProviderError::Ambiguous) => SendOutcome::OutcomeUnknown,

@@ -1086,3 +1086,24 @@ fn colliding_ids_cannot_redirect_approved_routes() {
         Some(CommandStatus::Cancelled)
     );
 }
+
+#[test]
+fn an_outcome_whose_notice_was_never_sent_can_be_reported_again() {
+    let (_temp, mut state) = setup(Limits::default());
+    let command = accepted(
+        state
+            .accept_action(&reply("unsent-notice", NOW), NOW)
+            .unwrap(),
+    );
+    state
+        .transition(&command.id, CommandStatus::Rejected, NOW)
+        .unwrap();
+    let expected = vec![(command.id.clone(), CommandStatus::Rejected)];
+    assert_eq!(state.take_outcomes(&grant(), NOW).unwrap(), expected);
+    assert!(state.take_outcomes(&grant(), NOW).unwrap().is_empty());
+    state.unreport_outcome("grant-1", &command.id).unwrap();
+    assert_eq!(state.take_outcomes(&grant(), NOW).unwrap(), expected);
+    // Another grant's identifier never reopens this outcome.
+    state.unreport_outcome("other-grant", &command.id).unwrap();
+    assert!(state.take_outcomes(&grant(), NOW).unwrap().is_empty());
+}

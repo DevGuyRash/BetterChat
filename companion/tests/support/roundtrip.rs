@@ -664,3 +664,276 @@ fn repeated_pause_reports_a_failed_ledger_write_without_rotating_the_challenge()
     assert_eq!(relay.pause(), Err("ledger"));
     assert_eq!(relay.challenge, challenge);
 }
+
+struct NoticeFixture {
+    _tmp: tempfile::TempDir,
+    relay: Relay,
+    grant: Grant,
+    command: String,
+    posts: Arc<Mutex<Vec<String>>>,
+    hold: Arc<AtomicBool>,
+    done: Arc<AtomicBool>,
+    provider: Option<thread::JoinHandle<()>>,
+}
+
+impl NoticeFixture {
+    /// A confirmed attachment with one rejected game command whose outcome is unreported, and a
+    /// Telegram worker whose first `sendMessage` is held until `hold` is cleared. A chat job is
+    /// submitted first, so a later notice waits behind it in the worker, which makes the order in
+    /// which a Pause (or another cut) lands relative to the notice deterministic.
+    fn new() -> Self {
+        let tmp = tempfile::tempdir().unwrap();
+        let server = tiny_http::Server::http("127.0.0.1:0").unwrap();
+        let base = format!("http://{}/", server.server_addr());
+        let posts = Arc::new(Mutex::new(Vec::new()));
+        let messages = posts.clone();
+        let hold = Arc::new(AtomicBool::new(true));
+        let held = hold.clone();
+        let done = Arc::new(AtomicBool::new(false));
+        let stopped = done.clone();
+        let provider = thread::spawn(move || {
+            while !stopped.load(Ordering::Relaxed) {
+                let Some(mut req) = server.recv_timeout(Duration::from_millis(20)).unwrap() else {
+                    continue;
+                };
+                let mut body = String::new();
+                req.as_reader().read_to_string(&mut body).unwrap();
+                let data: Value = serde_json::from_str(&body).unwrap_or(Value::Null);
+                let result = match req.url().rsplit('/').next().unwrap() {
+                    "getMe" => json!({"id":7,"is_bot":true}),
+                    "getWebhookInfo" => json!({"url":""}),
+                    "sendMessage" => {
+                        let mut sent = messages.lock().unwrap();
+                        sent.push(data["text"].as_str().unwrap().to_string());
+                        let n = sent.len();
+                        drop(sent);
+                        let until = Instant::now() + Duration::from_secs(5);
+                        while n == 1 && held.load(Ordering::Relaxed) && Instant::now() < until {
+                            thread::sleep(Duration::from_millis(2));
+                        }
+                        json!({"message_id":100+n,"chat":{"id":8}})
+                    }
+                    _ => {
+                        thread::sleep(Duration::from_millis(5));
+                        json!([])
+                    }
+                };
+                let _ = req.respond(tiny_http::Response::from_string(
+                    json!({"ok":true,"result":result}).to_string(),
+                ));
+            }
+        });
+        let session = SessionKey {
+            server: "127.0.0.1:16261".into(),
+            account: "acct1".into(),
+        };
+        let grant = Grant {
+            audience: crate::state::Audience::Personal,
+            id: "g".into(),
+            session: session.clone(),
+            service: Service::Telegram,
+            installation: "7".into(),
+            conversation: "8".into(),
+            controller: "9".into(),
+            stream: "whisper".into(),
+            target: Some("Exact".into()),
+            mode: ExportMode::Notice,
+            speak: true,
+        };
+        let mut db =
+            PrivateState::initialize(&tmp.path().join("ledger"), Limits::default()).unwrap();
+        db.approve_grant(&grant, now()).unwrap();
+        let attachment = |id: &str| crate::state::Attachment {
+            id: id.into(),
+            session: session.clone(),
+            created_at: now(),
+            export_streams: vec!["whisper".into()],
+            send_streams: vec!["whisper".into()],
+        };
+        db.attach(&attachment("attachment"), now()).unwrap();
+        db.resume().unwrap();
+        db.record_post("g", "attachment", "posted-1", Some("Exact"), now())
+            .unwrap();
+        let reply = crate::providers::IncomingReply {
+            service: Service::Telegram,
+            installation: "7".into(),
+            conversation: "8".into(),
+            controller: "9".into(),
+            reply_to: "posted-1".into(),
+            message_id: "phone-1".into(),
+            timestamp_unix: now(),
+            text: "hello Exact".into(),
+        };
+        let crate::state::AcceptDecision::Accepted(command) =
+            db.accept_action(&reply, now()).unwrap()
+        else {
+            panic!("the fixture command must be accepted");
+        };
+        db.transition(&command.id, crate::state::CommandStatus::Rejected, now())
+            .unwrap();
+        let exchange = Exchange::open(tmp.path()).unwrap();
+        let mut relay = Relay::new(db, exchange, crate::relay::BUILD_EVIDENCE);
+        let client =
+            Telegram::for_local_test(Secret::new("123:fixture".into()), now(), &base).unwrap();
+        let worker = ProviderWorker::start_client(ProviderClient::Telegram(client)).unwrap();
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while !matches!(worker.status(), ServiceStatus::Connected { .. }) {
+            assert!(
+                Instant::now() < deadline,
+                "fixture provider did not connect"
+            );
+            thread::sleep(Duration::from_millis(2));
+        }
+        worker.set_paused(false).unwrap();
+        while !matches!(
+            worker.status(),
+            ServiceStatus::Connected { paused: false, .. }
+        ) {
+            assert!(Instant::now() < deadline, "worker did not unpause");
+            thread::sleep(Duration::from_millis(2));
+        }
+        relay.workers.insert(Service::Telegram, worker);
+        let mut selection = crate::policy::Selection::new();
+        selection.insert(
+            ("whisper".into(), "Exact".into()),
+            crate::policy::Permission {
+                level: 1,
+                speak: true,
+            },
+        );
+        relay.active = Some(Active {
+            id: "attachment".into(),
+            selection: selection.clone(),
+            grants: vec![grant.clone()],
+            effective: selection,
+            confirmed: true,
+        });
+        relay.status.paused = false;
+        // The chat job occupies the worker, so the notice queues behind it.
+        assert!(relay.send(
+            &grant,
+            &nonce(),
+            "occupant".into(),
+            now() + 120,
+            PostKind::Chat
+        ));
+        let started = Instant::now() + Duration::from_secs(5);
+        while posts.lock().unwrap().is_empty() {
+            assert!(Instant::now() < started);
+            thread::sleep(Duration::from_millis(2));
+        }
+        Self {
+            _tmp: tmp,
+            relay,
+            grant,
+            command: command.id,
+            posts,
+            hold,
+            done,
+            provider: Some(provider),
+        }
+    }
+
+    fn notice_sent(&self) -> bool {
+        let want = format!("BetterChat request {}: rejected", self.command);
+        self.posts.lock().unwrap().contains(&want)
+    }
+}
+
+impl Drop for NoticeFixture {
+    fn drop(&mut self) {
+        self.hold.store(false, Ordering::Relaxed);
+        self.done.store(true, Ordering::Relaxed);
+        if let Some(p) = self.provider.take() {
+            let _ = p.join();
+        }
+    }
+}
+
+#[test]
+fn an_outcome_notice_queued_before_a_pause_still_reaches_the_controller() {
+    let mut f = NoticeFixture::new();
+    f.relay.events().unwrap();
+    assert_eq!(f.relay.notices.len(), 1, "the notice is submitted");
+    // A Pause lands while the notice is queued; its application is what `Core::pause` requests.
+    f.relay.pause().unwrap();
+    assert!(f.relay.status.paused);
+    f.hold.store(false, Ordering::Relaxed);
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while !f.notice_sent() {
+        assert!(Instant::now() < deadline, "{:?}", f.posts.lock().unwrap());
+        f.relay.events().unwrap();
+        thread::sleep(Duration::from_millis(5));
+    }
+    while !f.relay.notices.is_empty() {
+        assert!(Instant::now() < deadline);
+        f.relay.events().unwrap();
+        thread::sleep(Duration::from_millis(5));
+    }
+    let count = f
+        .posts
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|p| p.starts_with("BetterChat request"))
+        .count();
+    assert_eq!(count, 1, "the notice is sent exactly once");
+    // It was delivered, so the outcome is not reported again after a new attachment.
+    let session = f.grant.session.clone();
+    f.relay
+        .db
+        .attach(
+            &crate::state::Attachment {
+                id: "later".into(),
+                session,
+                created_at: now(),
+                export_streams: vec!["whisper".into()],
+                send_streams: vec!["whisper".into()],
+            },
+            now(),
+        )
+        .unwrap();
+    f.relay.db.resume().unwrap();
+    assert!(
+        f.relay
+            .db
+            .take_outcomes(&f.grant, now())
+            .unwrap()
+            .is_empty()
+    );
+}
+
+#[test]
+fn an_outcome_notice_refused_by_a_non_pause_cut_is_reported_again_later() {
+    let mut f = NoticeFixture::new();
+    f.relay.events().unwrap();
+    // Resuming or revoking ends the approval the notice was queued under; it is refused unsent.
+    f.relay.cut().unwrap();
+    f.hold.store(false, Ordering::Relaxed);
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while !f.relay.notices.is_empty() {
+        assert!(Instant::now() < deadline);
+        f.relay.events().unwrap();
+        thread::sleep(Duration::from_millis(5));
+    }
+    assert!(!f.notice_sent(), "nothing was sent for the ended approval");
+    let session = f.grant.session.clone();
+    f.relay
+        .db
+        .attach(
+            &crate::state::Attachment {
+                id: "later".into(),
+                session,
+                created_at: now(),
+                export_streams: vec!["whisper".into()],
+                send_streams: vec!["whisper".into()],
+            },
+            now(),
+        )
+        .unwrap();
+    f.relay.db.resume().unwrap();
+    assert_eq!(
+        f.relay.db.take_outcomes(&f.grant, now()).unwrap(),
+        vec![(f.command.clone(), crate::state::CommandStatus::Rejected)]
+    );
+}

@@ -92,6 +92,13 @@ enum PostKind {
     Test,
 }
 
+/// An outcome notice in flight: the ledger row it reports, to reopen if the notice is never sent.
+struct OutcomeNotice {
+    service: Service,
+    grant_id: String,
+    command_id: String,
+}
+
 struct Posting {
     target: Option<String>,
     grant: Grant,
@@ -118,6 +125,7 @@ pub(crate) struct Relay {
     acks: [Option<Record>; 2],
     ingested_generations: [u32; 2],
     posted: HashMap<String, Posting>,
+    notices: HashMap<String, OutcomeNotice>,
     published_command: Option<String>,
     seen_slots: [Option<(String, u32)>; 2],
 }
@@ -147,12 +155,17 @@ impl Relay {
             acks: [None, None],
             ingested_generations: [0; 2],
             posted: HashMap::new(),
+            notices: HashMap::new(),
             published_command: None,
             seen_slots: [None, None],
         }
     }
 
     pub fn cut(&mut self) -> Result<()> {
+        self.cut_keeping_feedback(false)
+    }
+    /// A Pause ends game work but not the approval, so feedback to the controller survives it.
+    fn cut_keeping_feedback(&mut self, keep_feedback: bool) -> Result<()> {
         self.status.identity_fresh = false;
         self.identity_fresh_until = None;
         self.epoch = self.epoch.checked_add(1).ok_or("epoch_exhausted")?;
@@ -165,7 +178,11 @@ impl Relay {
         self.posted.clear();
         self.published_command = None;
         for w in self.workers.values_mut() {
-            let _ = w.set_paused(true);
+            let _ = if keep_feedback {
+                w.pause_keeping_feedback()
+            } else {
+                w.set_paused(true)
+            };
         }
         if let Some(a) = self.active.take() {
             self.db
@@ -197,7 +214,7 @@ impl Relay {
         self.status.paused = true;
         self.status.phase = "stop_requested";
         self.status.stop_pending = true;
-        let retired = self.cut();
+        let retired = self.cut_keeping_feedback(true);
         let published = self.publish_stop();
         let saved = self.db.pause(now()).map_err(|_| "ledger");
         published.and(retired).and(saved)
@@ -735,14 +752,16 @@ impl Relay {
         )
         .is_ok()
     }
-    fn feedback(&self, g: &Grant, id: &str, outcome: &str) {
+    fn feedback(&self, g: &Grant, id: &str, outcome: &str) -> Option<String> {
+        let notice = nonce();
         self.send(
             g,
-            &nonce(),
+            &notice,
             format!("BetterChat request {id}: {outcome}"),
             now() + 120,
             PostKind::Feedback,
-        );
+        )
+        .then_some(notice)
     }
     pub fn test_post(&mut self, g: &Grant) -> Result<String> {
         if self.status.paused || self.pause_requests.load(Ordering::Acquire) != 0 {
@@ -796,6 +815,19 @@ impl Relay {
         if let Some(reason) = error {
             return Err(reason);
         }
+        let gone: Vec<String> = self
+            .notices
+            .iter()
+            .filter(|(_, n)| !self.workers.contains_key(&n.service))
+            .map(|(id, _)| id.clone())
+            .collect();
+        for id in gone {
+            if let Some(n) = self.notices.remove(&id) {
+                self.db
+                    .unreport_outcome(&n.grant_id, &n.command_id)
+                    .map_err(|_| "ledger")?;
+            }
+        }
         if let Some(a) = self.active.as_ref().filter(|a| a.confirmed) {
             for g in &a.grants {
                 let route_key = (g.stream.clone(), g.target.clone().unwrap_or_default());
@@ -818,7 +850,20 @@ impl Relay {
                         CommandStatus::Expired => "expired",
                         CommandStatus::Queued => return Err("nonterminal_report"),
                     };
-                    self.feedback(g, &id, outcome);
+                    match self.feedback(g, &id, outcome) {
+                        Some(notice) => {
+                            self.notices.insert(
+                                notice,
+                                OutcomeNotice {
+                                    service: g.service,
+                                    grant_id: g.id.clone(),
+                                    command_id: id,
+                                },
+                            );
+                        }
+                        // Never submitted, so nothing was sent: report it on a later tick.
+                        None => self.db.unreport_outcome(&g.id, &id).map_err(|_| "ledger")?,
+                    }
                 }
             }
         }
@@ -908,6 +953,14 @@ impl Relay {
                 }
             }
             WorkerEvent::Outgoing { id, outcome } => {
+                if let Some(n) = self.notices.remove(&id)
+                    && matches!(&outcome, SendOutcome::Rejected { category } if category == "paused")
+                {
+                    // Refused before any attempt (the approval ended), so the notice was not sent.
+                    self.db
+                        .unreport_outcome(&n.grant_id, &n.command_id)
+                        .map_err(|_| "ledger")?;
+                }
                 let posting = self.posted.remove(&id);
                 let outcome = match outcome {
                     SendOutcome::Posted { message_id } => {

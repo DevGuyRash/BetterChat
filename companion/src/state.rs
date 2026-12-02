@@ -770,6 +770,16 @@ impl PrivateState {
             .map(|(id, status)| (id.to_string(), status))
             .collect())
     }
+
+    /// Make an outcome reportable again after its notice was provably never sent.
+    pub fn unreport_outcome(&mut self, grant_id: &str, command_id: &str) -> Result<(), StateError> {
+        let id = command_id.parse::<i64>().map_err(|_| StateError::Invalid)?;
+        self.db.execute(
+            "UPDATE commands SET reported=0 WHERE id=?1 AND grant_id=?2 AND status<>'queued'",
+            params![id, grant_id],
+        )?;
+        Ok(())
+    }
 }
 
 fn open_database(path: &Path) -> Result<Connection, StateError> {
