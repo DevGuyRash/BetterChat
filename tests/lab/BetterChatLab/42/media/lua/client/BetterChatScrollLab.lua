@@ -180,6 +180,11 @@ verb("scroll-click", function(args)
     assert(not b.disabled, args[1] .. " button disabled at " .. describe(state()))
     local r = bounds(b)
     local n = frames
+    -- Count what reaches the button, to tell a click that never arrived from one that did nothing.
+    local seen = {down = 0, up = 0}
+    local down, up = b.onMouseDown, b.onMouseUp
+    b.onMouseDown = function(...) seen.down = seen.down + 1 return down(...) end
+    b.onMouseUp = function(...) seen.up = seen.up + 1 return up(...) end
     Stagehand.event("bc-pointer-ready", {action = "click", x = math.floor((r[1] + r[3]) / 2), y = math.floor((r[2] + r[4]) / 2), n = n})
     local settled
     return later(function()
@@ -188,7 +193,11 @@ verb("scroll-click", function(args)
         assert(ack[1] == "done", "host click failed")
         settled = settled or frames + 6
         if frames < settled then return end
-        return "clicked " .. describe(state())
+        b.onMouseDown, b.onMouseUp = nil, nil
+        print(string.format("[bc-click] pointer=%s,%s over=%s down=%d up=%d button=%s", tostring(getMouseX()),
+            tostring(getMouseY()), tostring(b:isMouseOver()), seen.down, seen.up, box(bounds(b))))
+        return "clicked " .. describe(state()) .. " mouse=" .. tostring(getMouseX()) .. "," .. tostring(getMouseY())
+            .. " over=" .. tostring(b:isMouseOver()) .. " down=" .. seen.down .. " up=" .. seen.up
     end)
 end)
 

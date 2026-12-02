@@ -35,6 +35,7 @@ for _, name in ipairs({
 	"OnAddMessage",
 	"SwitchChatStream",
 	"OnChatWindowInit",
+	"OnTabAdded",
 }) do
 	Events[name] = event()
 end

@@ -268,6 +268,9 @@ local function layoutWidgets(chat, tab)
 	then
 		return state.layout
 	end
+	if state.raise then
+		state.raise()
+	end
 	key.mode, key.bar, key.tx, key.ty, key.tw, key.th = state.mode, state.bar, tx, ty, tw, th
 	key.used, key.bx, key.by, key.bw, key.bh = used, bx, by, bw, bh
 	local tabBar = hasBar and { x = bx, y = by, w = bw, h = bh, used = used } or nil
@@ -381,6 +384,16 @@ function Scroll.attach(chat)
 		widget:setVisible(false)
 		chat:addChild(widget)
 	end
+	-- Widgets added to the chat before a tab's text panel sit under it, and the
+	-- panel then takes the mouse; keep ours on top as tabs are added.
+	local function raise()
+		for _, widget in ipairs({ state.up, state.down, state.track }) do
+			widget:bringToTop()
+		end
+	end
+	raise()
+	Events.OnTabAdded.Add(raise)
+	state.raise = raise
 	local prerender = chat.prerender
 	chat.prerender = function(self)
 		prerender(self)
