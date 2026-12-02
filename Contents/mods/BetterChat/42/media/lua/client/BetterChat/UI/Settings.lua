@@ -137,7 +137,7 @@ function Settings.register()
 
 	options:addTitle("Notifications")
 	options:addTickBox("toastMentions", "Pop up mentions while the chat is faded", true)
-	options:addTickBox("mentionSound", "Play a sound for whispers and mentions", true)
+	options:addTickBox("mentionSound", "Play a sound for mentions", true)
 	options:addTextEntry(
 		"mentionWords",
 		"Also mention me for",
