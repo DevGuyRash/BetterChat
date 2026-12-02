@@ -112,7 +112,13 @@ fn first_run_lock_restart_and_missing_ledger() {
     std::fs::remove_file(control).unwrap();
     std::fs::remove_file(inbound).unwrap();
     drop(db);
+    // Reopen with a private D-Bus address at which no Secret Service can be reached.
+    let bus = dir.path().join("absent.sock");
     let mut next = cli("run")
+        .env(
+            "DBUS_SESSION_BUS_ADDRESS",
+            format!("unix:path={}", bus.display()),
+        )
         .stderr(Stdio::piped())
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -120,13 +126,14 @@ fn first_run_lock_restart_and_missing_ledger() {
         .unwrap();
     writeln!(
         next.stdin.take().unwrap(),
-        "binding telegram\npair telegram\nconfirm-session {grant}\ngrants {{\"server\":\"server\",\"account\":\"id\"}}\nstatus\nquit"
+        "binding telegram\npair telegram\nconfirm-session {grant}\ngrants {{\"server\":\"server\",\"account\":\"id\"}}\ncredential-status telegram-bot\nstatus\nquit"
     )
     .unwrap();
     let result = next.wait_with_output().unwrap();
     let out = String::from_utf8(result.stdout).unwrap();
     assert!(result.status.success());
     assert!(out.contains("Unpaired"));
+    assert!(out.lines().any(|line| line == "Unavailable"), "{out}");
     assert_eq!(
         String::from_utf8(result.stderr).unwrap(),
         "provider_offline\nsession_changed\n"

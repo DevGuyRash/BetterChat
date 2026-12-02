@@ -580,3 +580,90 @@ fn repeated_pause_reports_a_failed_ledger_write_without_rotating_the_challenge()
     assert_eq!(relay.pause(), Err("ledger"));
     assert_eq!(relay.challenge, challenge);
 }
+
+#[test]
+fn polling_with_an_open_game_reader() {
+    use std::fs::{self, OpenOptions};
+    use std::io::Read;
+
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path().join("exchange");
+    fs::create_dir(&dir).unwrap();
+    let db = PrivateState::initialize(&tmp.path().join("ledger"), Limits::default()).unwrap();
+    let mut relay = Relay::new(db, Exchange::open(&dir).unwrap(), BUILD_EVIDENCE);
+    relay.resume().unwrap();
+    let hello = Frame {
+        attachment: "game".into(),
+        generation: 1,
+        first_sequence: 1,
+        records: vec![fields(&["hello", "server", "account", "", "", ""])],
+    };
+    fs::write(
+        dir.join("control-0.log"),
+        crate::wire::encode(&hello).unwrap(),
+    )
+    .unwrap();
+    relay.poll();
+    assert_eq!(relay.status.error, None);
+
+    let snapshot = dir.join("inbound.log");
+    let old = fs::read(&snapshot).unwrap();
+    let mut options = OpenOptions::new();
+    options.read(true);
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        // OpenJDK java.io winFileHandleOpen: FILE_SHARE_READ | FILE_SHARE_WRITE.
+        options.share_mode(1 | 2);
+    }
+    let mut reader = options.open(&snapshot).unwrap();
+    relay.poll();
+    #[cfg(windows)]
+    {
+        assert_eq!(relay.status.error, Some("exchange_replace"));
+        assert!(!relay.status.paused);
+        assert_eq!(fs::read(&snapshot).unwrap(), old);
+        assert_eq!(fs::read_dir(&dir).unwrap().count(), 2);
+    }
+    #[cfg(unix)]
+    {
+        assert_eq!(relay.status.error, None);
+        let new = crate::wire::decode(&fs::read(&snapshot).unwrap()).unwrap();
+        assert!(new.generation > crate::wire::decode(&old).unwrap().generation);
+    }
+    let mut held = Vec::new();
+    reader.read_to_end(&mut held).unwrap();
+    assert_eq!(held, old);
+    drop(reader);
+    relay.poll();
+    assert_eq!(relay.status.error, None);
+    assert!(!relay.status.paused);
+    let current = fs::read(&snapshot).unwrap();
+    assert!(
+        crate::wire::decode(&current).unwrap().generation
+            > crate::wire::decode(&old).unwrap().generation
+    );
+
+    #[cfg(windows)]
+    {
+        let reader = options.open(&snapshot).unwrap();
+        for attempt in 1..=3 {
+            relay.poll();
+            assert_eq!(relay.status.error, Some("exchange_replace"));
+            assert_eq!(relay.status.paused, attempt == 3);
+            assert_eq!(fs::read(&snapshot).unwrap(), current);
+            assert_eq!(fs::read_dir(&dir).unwrap().count(), 2);
+        }
+        assert!(relay.db.is_paused().unwrap());
+        drop(reader);
+        relay.poll();
+        assert_eq!(relay.status.error, None);
+        assert!(relay.status.paused);
+        let stop = crate::wire::decode(&fs::read(&snapshot).unwrap()).unwrap();
+        assert_ne!(
+            stop.attachment,
+            crate::wire::decode(&current).unwrap().attachment
+        );
+        assert_eq!(stop.records, vec![fields(&["policy", "game", "", "0"])]);
+    }
+}

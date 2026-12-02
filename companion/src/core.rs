@@ -95,10 +95,12 @@ impl Core {
         Self::start(exchange, false)
     }
     fn start(exchange: &Path, initialize: bool) -> Result<Self> {
-        let exchange = exchange.canonicalize().map_err(|_| "exchange_missing")?;
         let dirs =
             ProjectDirs::from("org", "BetterChat", "BetterChat").ok_or("private_directory")?;
-        let base = dirs.data_local_dir();
+        Self::start_in(exchange, initialize, dirs.data_local_dir())
+    }
+    fn start_in(exchange: &Path, initialize: bool, base: &Path) -> Result<Self> {
+        let exchange = exchange.canonicalize().map_err(|_| "exchange_missing")?;
         if base.starts_with(&exchange) || exchange.starts_with(base) {
             return Err("overlapping_directories");
         }
@@ -335,6 +337,7 @@ impl Drop for Core {
 mod tests {
     use super::*;
     use crate::state::{ExportMode, GrantLifetime};
+    use std::process::Command;
 
     #[test]
     fn window_can_poll_and_request_pause_while_the_relay_is_busy() {
@@ -409,5 +412,66 @@ mod tests {
             assert!(Instant::now() < deadline);
             thread::yield_now();
         }
+    }
+
+    #[test]
+    fn lock_is_per_exchange_and_released_on_process_exit() {
+        const CHILD_DIR: &str = "BETTERCHAT_LOCK_TEST_CHILD_DIR";
+        if let Some(root) = std::env::var_os(CHILD_DIR) {
+            let root = Path::new(&root);
+            let data = root.join("data");
+            let other = root.join("other");
+            let alias = other.join("..").join("exchange");
+            assert_eq!(
+                Core::start_in(&alias, false, &data).err(),
+                Some("already_running")
+            );
+            #[cfg(any(windows, target_os = "macos"))]
+            if root.join("EXCHANGE").try_exists().unwrap() {
+                let alternate_case = root.join("EXCHANGE");
+                assert_eq!(
+                    Core::start_in(&alternate_case, false, &data).err(),
+                    Some("already_running")
+                );
+            }
+            let _independent = Core::start_in(&other, true, &data).unwrap();
+            // Exit with the other exchange locked, without running Core::drop.
+            std::process::exit(0);
+        }
+
+        let tmp = tempfile::tempdir().unwrap();
+        let data = tmp.path().join("data");
+        let exchange = tmp.path().join("exchange");
+        let other = tmp.path().join("other");
+        fs::create_dir(&exchange).unwrap();
+        fs::create_dir(&other).unwrap();
+        let _owner = Core::start_in(&exchange, true, &data).unwrap();
+        let child = Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "core::tests::lock_is_per_exchange_and_released_on_process_exit",
+            ])
+            .env(CHILD_DIR, tmp.path())
+            .output()
+            .unwrap();
+        assert!(child.status.success(), "{child:?}");
+        #[cfg(windows)]
+        {
+            // LockFileEx may release a terminated process's locks after wait returns.
+            let deadline = std::time::Instant::now() + Duration::from_secs(5);
+            loop {
+                match Core::start_in(&other, false, &data) {
+                    Err("already_running") if std::time::Instant::now() < deadline => {
+                        thread::sleep(Duration::from_millis(25));
+                    }
+                    result => {
+                        result.unwrap();
+                        break;
+                    }
+                }
+            }
+        }
+        #[cfg(not(windows))]
+        Core::start_in(&other, false, &data).unwrap();
     }
 }

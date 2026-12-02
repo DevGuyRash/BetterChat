@@ -4,7 +4,7 @@ This document specifies version 1 of the optional bridge's file protocol. It is 
 
 ## Files and ownership
 
-The exchange directory is `<LuaCacheDir>/BetterChat/`, normally `~/Zomboid/Lua/BetterChat/`. The mod never opens a path supplied by a record. There is one game producer per exchange directory. The companion enforces one companion core using a lock in its private state.
+The exchange directory is `<LuaCacheDir>/BetterChat/`, normally `~/Zomboid/Lua/BetterChat/`. The mod never opens a path supplied by a record. There is one game producer per exchange directory. Companions sharing a private data root lock the state for the canonical exchange path. Use a single canonical path for each physical exchange directory.
 
 | File | Writer | Publication and reuse |
 | --- | --- | --- |
