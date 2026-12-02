@@ -100,6 +100,17 @@ local function compose(changes)
 	BetterChat.setComposition(d)
 end
 
+-- The words a typed letter may start for a stream, built once per stream.
+local namesFor = {}
+local function streamNames(name)
+	local names = namesFor[name]
+	if not names then
+		names = { name, (string.gsub(commandFor(name) or "", "^/", "")) }
+		namesFor[name] = names
+	end
+	return names
+end
+
 local api = {}
 
 function api.streams()
@@ -114,6 +125,9 @@ function api.streams()
 				id = s.name,
 				label = LABELS[s.name],
 				command = commandFor(s.name),
+				-- Other words a typed letter may start: the stream's id and
+				-- command word ("yell" for the stream labelled "Shout").
+				names = streamNames(s.name),
 				available = s.available,
 				reason = Bind.reason(s.reason),
 			}
@@ -139,7 +153,8 @@ function api.composition()
 end
 
 function api.setStream(id)
-	compose({ stream = id })
+	-- The engine pre-fills the last whisper partner when this becomes a whisper.
+	return BetterChat.selectStream(id)
 end
 function api.setRecipient(name)
 	local d = BetterChat.composition()
@@ -164,6 +179,26 @@ function api.complete(fragment, step)
 	-- The engine ranks candidates once; step 0 previews exactly what the next
 	-- Tab will pick without moving the cycle.
 	return BetterChat.cycle(fragment, step)
+end
+
+-- The name to show as a suggestion for what was typed, and whether it only
+-- matches the start of a later word (so it does not extend the typed text).
+function api.suggest(fragment)
+	return BetterChat.suggest(fragment)
+end
+
+-- Candidates for a fragment and whether the first is exactly the fragment.
+function api.candidates(fragment)
+	return BetterChat.candidates(fragment)
+end
+
+-- Poll the game for who is online (the engine throttles the work) and say
+-- whether the set of known names changed since `seen`; returns the new version.
+function api.rosterTick()
+	if BetterChat.refreshRoster then
+		BetterChat.refreshRoster()
+	end
+	return BetterChat.rosterVersion()
 end
 
 function api.resetCompletion()

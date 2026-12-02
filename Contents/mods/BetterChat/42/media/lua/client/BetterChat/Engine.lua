@@ -11,6 +11,15 @@ local confirmedTypes = { say = "say", shout = "shout", general = "general" }
 local sequence, cycle, cursor = 0, {}, 0
 local mentionWords = {}
 local streams = {}
+-- Bumped whenever the set of known names changes, so widgets showing names
+-- can tell stale from current without comparing lists every frame.
+local rosterVersion = 0
+-- The game's clock, bound with the send gate; the pre-fill needs it to tell a
+-- fresh scoreboard reply from a stale one.
+local clock = nil
+-- A scoreboard reply vouches for who is online for its refresh interval (30 s)
+-- plus a margin; after that a name seen only there is not known to be online.
+local SCOREBOARD_FRESH_MS = 45000
 
 local function copyDraft(d)
 	local copy = { stream = d.stream, recipient = d.recipient, message = d.message }
@@ -101,8 +110,74 @@ function B.chooseRecipient(raw, name)
 	return false
 end
 
+local function sameNames(a, b)
+	local count = 0
+	for name in pairs(a) do
+		if not b[name] then
+			return false
+		end
+		count = count + 1
+	end
+	for _ in pairs(b) do
+		count = count - 1
+	end
+	return count == 0
+end
+
 function B.snapshot(source, names)
+	if not sources[source] or not sameNames(sources[source], names) then
+		rosterVersion = rosterVersion + 1
+	end
 	sources[source] = names
+end
+
+function B.rosterVersion()
+	return rosterVersion
+end
+
+-- The most recent whisper partner, when confirmed online: in the nearby list as
+-- of now, or in a scoreboard reply no older than SCOREBOARD_FRESH_MS. Otherwise
+-- nil. Only whispers the game accepted from this player count, plus incoming
+-- ones once the engine classifies them (it does not yet, so none do).
+-- See BetterChatRoster.lastPartner.
+function B.lastWhisperPartner()
+	if B.refreshRoster then
+		B.refreshRoster()
+	end
+	local online = {}
+	for name in pairs(sources.nearby) do
+		online[name] = true
+	end
+	if clock then
+		local now = clock()
+		for name, at in pairs(sources.scoreboard) do
+			if now - at <= SCOREBOARD_FRESH_MS then
+				online[name] = true
+			end
+		end
+	end
+	return BetterChatRoster.lastPartner(histories.whisper, observed, online)
+end
+
+-- Fill an empty whisper recipient with the last partner. Never replaces a
+-- recipient that is there and never touches a pending split.
+function B.prefillRecipient(d)
+	if d.stream == "whisper" and d.recipient == "" and not d.recipientSplits then
+		d.recipient = B.lastWhisperPartner() or ""
+	end
+	return d
+end
+
+-- A stream the player picked (chip, drop-up, Tab, stream box). Becoming a
+-- whisper pre-fills the last partner. Returns what setComposition returns.
+function B.selectStream(name)
+	local d = B.composition()
+	local becomes = name == "whisper" and d.stream ~= "whisper"
+	d.stream = name
+	if becomes then
+		B.prefillRecipient(d)
+	end
+	return B.setComposition(d)
 end
 
 function B.roster(prefix, order)
@@ -117,12 +192,13 @@ end
 function B.resetSession()
 	sources = { nearby = {}, scoreboard = {}, author = {} }
 	histories, observed, authorOrder = {}, {}, {}
+	rosterVersion = rosterVersion + 1
 	B.resetCycle()
 	setDraft({ stream = "say", recipient = "", message = "" })
 end
 
 local function matches(prefix)
-	local refresh = prefix ~= cycle.prefix or #cycle.rows == 0
+	local refresh = prefix ~= cycle.prefix or #cycle.rows == 0 or cycle.version ~= rosterVersion
 	if not refresh and cursor == 0 and cycle.rows[1].name ~= prefix then
 		for _, names in pairs(sources) do
 			if names[prefix] then
@@ -132,6 +208,9 @@ local function matches(prefix)
 		end
 	end
 	if refresh then
+		-- A refresh because the roster changed keeps Tab where it is when the
+		-- name it stands on is still a candidate for the same prefix.
+		local standing = prefix == cycle.prefix and cursor > 0 and cycle.rows[cursor] and cycle.rows[cursor].name
 		local partners, attemptedAt = {}, {}
 		for i, attempt in ipairs(histories.whisper or {}) do
 			if attempt.outcome == "handed-to-game" then
@@ -142,8 +221,20 @@ local function matches(prefix)
 		B.refreshRoster()
 		local completionSources =
 			{ nearby = sources.nearby, scoreboard = sources.scoreboard, author = sources.author, partner = attemptedAt }
-		cycle = { prefix = prefix, rows = BetterChatRoster.search(completionSources, prefix, "recent", partners) }
+		cycle = {
+			prefix = prefix,
+			rows = BetterChatRoster.search(completionSources, prefix, "recent", partners),
+			version = rosterVersion,
+		}
 		cursor = 0
+		if standing then
+			for i, row in ipairs(cycle.rows) do
+				if row.name == standing then
+					cursor = i
+					break
+				end
+			end
+		end
 	end
 	return cycle.rows
 end
@@ -154,6 +245,36 @@ function B.candidates(prefix)
 		names[i] = row.name
 	end
 	return names, names[1] ~= nil and names[1] == prefix
+end
+
+-- The one name to suggest for what was typed: the best name that starts with
+-- it, otherwise the best in which it starts a word ("zat" suggests "Luca Zat"),
+-- otherwise nothing. The second result is true for a word-start suggestion.
+-- Suggesting never moves the Tab cycle.
+local suggestions, suggestionCount, suggestionVersion = {}, 0, -1
+function B.suggest(fragment)
+	fragment = fragment or ""
+	if fragment == "" then
+		return nil
+	end
+	local rows = matches(fragment)
+	if rows[1] then
+		return rows[1].name, false
+	end
+	-- Word-start matches are remembered per fragment (a few, until the names
+	-- change), so retyping or deleting a letter does not rescan the roster.
+	if suggestionVersion ~= rosterVersion or suggestionCount >= 16 then
+		suggestions, suggestionCount, suggestionVersion = {}, 0, rosterVersion
+	end
+	local cached = suggestions[fragment]
+	if cached == nil then
+		B.refreshRoster()
+		local found = BetterChatRoster.search(sources, fragment, "recent", nil, true)
+		cached = found[1] and found[1].name or false
+		suggestions[fragment] = cached
+		suggestionCount = suggestionCount + 1
+	end
+	return cached or nil, cached ~= false
 end
 
 function B.cycle(prefix, step)
@@ -238,6 +359,7 @@ function B.observe(record, username, character)
 	local name = record.author
 	if name and name ~= "" and not record.serverAlert and not record.serverAuthor and not record.fromDiscord then
 		if not sources.author[name] then
+			rosterVersion = rosterVersion + 1
 			if #authorOrder == 128 then
 				sources.author[table.remove(authorOrder, 1)] = nil
 			end
@@ -274,6 +396,7 @@ end
 function B.bindSend(chatStreams, policyFor, dispatch, now, onLocalSend)
 	assert(not B.send, "send gate already installed")
 	streams = chatStreams
+	clock = now
 	function B.canSend()
 		local wire, reason = C.payload(draft, policyFor(draft.stream))
 		return wire ~= nil, reason

@@ -63,6 +63,19 @@ end
 function Port.complete(fragment, step)
 	return call("complete", fragment, step)
 end
+-- The suggestion for a fragment: name, and true when it only starts a word.
+function Port.suggest(fragment)
+	return call("suggest", fragment)
+end
+-- All completion candidates for a fragment, and whether the first is exact.
+function Port.candidates(fragment)
+	return call("candidates", fragment)
+end
+-- Refresh who is online (throttled by the engine); returns a number that
+-- changes whenever the set of known names does.
+function Port.rosterTick()
+	return call("rosterTick") or 0
+end
 function Port.resetCompletion()
 	return call("resetCompletion")
 end
