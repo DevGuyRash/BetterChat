@@ -12,7 +12,59 @@ use std::{
 };
 
 type Result<T> = std::result::Result<T, Box<dyn Error>>;
-const SCENES: [&str; 3] = ["composer", "stream-menu", "recipient-picker"];
+const PLAYER_SCENES: [&str; 3] = ["composer", "stream-menu", "recipient-picker"];
+const SCROLL_SCENES: [&str; 5] = [
+    "scroll-ends",
+    "scroll-bottom",
+    "scroll-top",
+    "scroll-tabs-single",
+    "scroll-tabs",
+];
+// Keys the scroll suite may ask the host to press on the private display, as X keysyms.
+const SCROLL_KEYS: [&str; 5] = ["Prior", "Next", "Home", "End", "Up"];
+
+fn scenes(suite: &str) -> &'static [&'static str] {
+    match suite {
+        "player" => &PLAYER_SCENES,
+        "scroll" => &SCROLL_SCENES,
+        _ => &[],
+    }
+}
+
+// Hold one real key (with Control when asked) on the client's private display.
+fn press(display: &str, key: &str, ctrl: bool) -> Result<()> {
+    let number = display
+        .strip_prefix(':')
+        .ok_or("expected a local X display")?;
+    number.parse::<u32>()?;
+    if !SCROLL_KEYS.contains(&key) {
+        return Err(format!("key {key} is not allowed").into());
+    }
+    let xdotool = |args: &[&str]| -> Result<()> {
+        let status = Command::new("timeout")
+            .args(["10", "xdotool"])
+            .args(args)
+            .env("DISPLAY", display)
+            .status()?;
+        if status.success() {
+            Ok(())
+        } else {
+            Err(format!("xdotool {} failed: {status}", args.join(" ")).into())
+        }
+    };
+    // The game reads key state once a frame, so the key is held across several.
+    xdotool(&["mousemove", "400", "300"])?;
+    if ctrl {
+        xdotool(&["keydown", "Control_L"])?;
+    }
+    xdotool(&["keydown", key])?;
+    thread::sleep(Duration::from_millis(300));
+    xdotool(&["keyup", key])?;
+    if ctrl {
+        xdotool(&["keyup", "Control_L"])?;
+    }
+    Ok(())
+}
 
 fn capture(dir: &Path, display: &str, scene: &str) -> Result<()> {
     let number = display
@@ -35,6 +87,7 @@ struct Screens {
     offset: u64,
     display: String,
     saved: HashSet<String>,
+    scenes: &'static [&'static str],
 }
 
 impl Screens {
@@ -60,7 +113,7 @@ impl Screens {
             }
             if event["kind"] == "bc-shot-ready" && event["source"] == "client0" {
                 let scene = event["scene"].as_str().ok_or("missing screenshot name")?;
-                if !SCENES.contains(&scene) {
+                if !self.scenes.contains(&scene) {
                     return Err("unknown screenshot requested".into());
                 }
                 let result = capture(dir, &self.display, scene);
@@ -77,6 +130,24 @@ impl Screens {
                 fs::rename(tmp, ack)?;
                 result?;
                 self.saved.insert(scene.into());
+            }
+            if event["kind"] == "bc-key-ready" && event["source"] == "client0" {
+                let key = event["key"].as_str().ok_or("missing key")?;
+                let ctrl = event["ctrl"].as_bool().unwrap_or(false);
+                let n = event["n"].as_u64().ok_or("missing key sequence")?;
+                let result = press(&self.display, key, ctrl);
+                let ack = dir.join(format!("client0-cache/Lua/bc-key-{n}.txt"));
+                let tmp = ack.with_extension("tmp");
+                fs::write(
+                    &tmp,
+                    if result.is_ok() {
+                        "pressed\n"
+                    } else {
+                        "failed\n"
+                    },
+                )?;
+                fs::rename(tmp, ack)?;
+                result?;
             }
         }
         Ok(())
@@ -122,7 +193,8 @@ pub fn run(suite: Option<&str>) -> Result<()> {
     let (suite, clients) = match suite {
         None | Some("player") => ("player", 1),
         Some("peer") => ("peer", 2),
-        _ => return Err("usage: cargo xtask lab [player|peer]".into()),
+        Some("scroll") => ("scroll", 1),
+        _ => return Err("usage: cargo xtask lab [player|peer|scroll]".into()),
     };
     let now = SystemTime::now().duration_since(UNIX_EPOCH)?.as_millis();
     let dir = Path::new(".lab").join(format!("{suite}-{now}-{}", std::process::id()));
@@ -163,10 +235,13 @@ pub fn run(suite: Option<&str>) -> Result<()> {
             "/usr/share/glvnd/egl_vendor.d/50_mesa.json",
         )
         .spawn()?;
-    let mut screens = Screens::default();
+    let mut screens = Screens {
+        scenes: scenes(suite),
+        ..Screens::default()
+    };
     let mut capture_error = false;
     let status = loop {
-        if suite == "player" {
+        if suite == "player" || suite == "scroll" {
             if let Err(e) = screens.poll(&dir) {
                 eprintln!("Screenshot monitor: {e}");
                 capture_error = true;
@@ -187,7 +262,7 @@ pub fn run(suite: Option<&str>) -> Result<()> {
     if !status.success()
         || logs.is_err()
         || capture_error
-        || (suite == "player" && screens.saved.len() != SCENES.len())
+        || screens.saved.len() != screens.scenes.len()
     {
         return Err(format!("suite incomplete or failed; inspect {}", dir.display()).into());
     }
