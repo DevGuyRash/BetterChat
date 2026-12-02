@@ -9,7 +9,7 @@ use std::{
 };
 
 use serde::Serialize;
-use tokio::sync::{OwnedSemaphorePermit, Semaphore, mpsc, watch};
+use tokio::sync::{OwnedSemaphorePermit, Semaphore, mpsc, oneshot, watch};
 
 use crate::{
     credentials::{CredentialError, CredentialKey, CredentialStore},
@@ -140,6 +140,7 @@ struct Control {
 
 struct AcceptedJob {
     pause_requests: Option<Arc<AtomicU64>>,
+    send_started: Option<oneshot::Sender<()>>,
     while_paused: bool,
     /// Approval-scoped feedback to the controller: it survives a Pause and is not interrupted by one.
     feedback: bool,
@@ -284,13 +285,14 @@ impl ProviderWorker {
     }
 
     pub fn try_submit(&self, job: OutgoingJob) -> Result<(), WorkerError> {
-        self.submit(job, false, None)
+        self.submit(job, false, None, None)
     }
     pub(crate) fn submit(
         &self,
         job: OutgoingJob,
         while_paused: bool,
         pause_requests: Option<Arc<AtomicU64>>,
+        send_started: Option<oneshot::Sender<()>>,
     ) -> Result<(), WorkerError> {
         if job.id.is_empty()
             || job.id.len() > MAX_ID_BYTES
@@ -326,6 +328,7 @@ impl ProviderWorker {
         self.jobs
             .try_send(AcceptedJob {
                 pause_requests,
+                send_started,
                 while_paused,
                 feedback,
                 job,
@@ -493,10 +496,17 @@ async fn run_worker(
                             let _ = control.changed().await;
                         }
                     };
+                    let send = async {
+                        // Signal inside the future, so shutdown can still win before its first poll.
+                        if let Some(started) = accepted.send_started {
+                            let _ = started.send(());
+                        }
+                        client.send_message(&accepted.job.message).await
+                    };
                     tokio::select! {
                         biased;
                         () = interrupted => SendOutcome::OutcomeUnknown,
-                        result = client.send_message(&accepted.job.message) => match result {
+                        result = send => match result {
                             Ok(posted) => SendOutcome::Posted { message_id: posted.message_id },
                             Err(ProviderError::Ambiguous) => SendOutcome::OutcomeUnknown,
                             Err(error) => SendOutcome::Rejected { category: error.to_string() },

@@ -16,6 +16,7 @@ use std::{
     },
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
+use tokio::sync::oneshot;
 use uuid::Uuid;
 
 type Result<T> = std::result::Result<T, &'static str>;
@@ -85,18 +86,17 @@ struct Active {
     effective: Selection,
     confirmed: bool,
 }
-#[derive(Clone, Copy, PartialEq, Eq)]
 enum PostKind {
     Chat,
-    Feedback,
+    Feedback(Option<oneshot::Sender<()>>),
     Test,
 }
 
 /// An outcome notice in flight: the ledger row it reports, to reopen if the notice is never sent.
 struct OutcomeNotice {
-    service: Service,
     grant_id: String,
     command_id: String,
+    send_started: oneshot::Receiver<()>,
 }
 
 struct Posting {
@@ -109,7 +109,7 @@ pub(crate) struct Relay {
     pub db: PrivateState,
     pub pause_requests: Arc<AtomicU64>,
     exchange: Exchange,
-    pub workers: HashMap<Service, ProviderWorker>,
+    workers: HashMap<Service, ProviderWorker>,
     pub status: Status,
     evidence: Capabilities,
     challenge: String,
@@ -125,7 +125,7 @@ pub(crate) struct Relay {
     acks: [Option<Record>; 2],
     ingested_generations: [u32; 2],
     posted: HashMap<String, Posting>,
-    notices: HashMap<String, OutcomeNotice>,
+    notices: Vec<OutcomeNotice>,
     published_command: Option<String>,
     seen_slots: [Option<(String, u32)>; 2],
 }
@@ -155,7 +155,7 @@ impl Relay {
             acks: [None, None],
             ingested_generations: [0; 2],
             posted: HashMap::new(),
-            notices: HashMap::new(),
+            notices: Vec::new(),
             published_command: None,
             seen_slots: [None, None],
         }
@@ -206,6 +206,24 @@ impl Relay {
         self.status.stop_pending = true;
         let published = self.publish_stop();
         retired.and(published)
+    }
+    pub fn connect_worker(&mut self, worker: ProviderWorker) -> Result<()> {
+        let service = worker.service();
+        self.disconnect_worker(service)?;
+        self.workers.insert(service, worker);
+        Ok(())
+    }
+    pub fn disconnect_worker(&mut self, service: Service) -> Result<()> {
+        if self.workers.contains_key(&service) {
+            self.revoke_attachment()?;
+            drop(self.workers.remove(&service));
+            self.reset_pairing(service);
+        }
+        self.settle_notices()
+    }
+    pub fn shutdown_workers(&mut self) -> Result<()> {
+        self.workers.clear();
+        self.settle_notices()
     }
     pub fn pause(&mut self) -> Result<()> {
         if self.status.paused && (self.status.stop_pending || self.status.stop_acknowledged) {
@@ -745,23 +763,27 @@ impl Relay {
             expires_unix,
             message,
         };
-        w.submit(
-            job,
-            kind != PostKind::Chat,
-            (kind != PostKind::Feedback).then(|| self.pause_requests.clone()),
-        )
-        .is_ok()
+        let result = match kind {
+            PostKind::Chat => w.submit(job, false, Some(self.pause_requests.clone()), None),
+            PostKind::Test => w.submit(job, true, Some(self.pause_requests.clone()), None),
+            PostKind::Feedback(send_started) => w.submit(job, true, None, send_started),
+        };
+        result.is_ok()
     }
-    fn feedback(&self, g: &Grant, id: &str, outcome: &str) -> Option<String> {
-        let notice = nonce();
+    fn feedback(
+        &self,
+        g: &Grant,
+        id: &str,
+        outcome: &str,
+        send_started: Option<oneshot::Sender<()>>,
+    ) {
         self.send(
             g,
-            &notice,
+            &nonce(),
             format!("BetterChat request {id}: {outcome}"),
             now() + 120,
-            PostKind::Feedback,
-        )
-        .then_some(notice)
+            PostKind::Feedback(send_started),
+        );
     }
     pub fn test_post(&mut self, g: &Grant) -> Result<String> {
         if self.status.paused || self.pause_requests.load(Ordering::Acquire) != 0 {
@@ -815,19 +837,7 @@ impl Relay {
         if let Some(reason) = error {
             return Err(reason);
         }
-        let gone: Vec<String> = self
-            .notices
-            .iter()
-            .filter(|(_, n)| !self.workers.contains_key(&n.service))
-            .map(|(id, _)| id.clone())
-            .collect();
-        for id in gone {
-            if let Some(n) = self.notices.remove(&id) {
-                self.db
-                    .unreport_outcome(&n.grant_id, &n.command_id)
-                    .map_err(|_| "ledger")?;
-            }
-        }
+        self.settle_notices()?;
         if let Some(a) = self.active.as_ref().filter(|a| a.confirmed) {
             for g in &a.grants {
                 let route_key = (g.stream.clone(), g.target.clone().unwrap_or_default());
@@ -850,24 +860,40 @@ impl Relay {
                         CommandStatus::Expired => "expired",
                         CommandStatus::Queued => return Err("nonterminal_report"),
                     };
-                    match self.feedback(g, &id, outcome) {
-                        Some(notice) => {
-                            self.notices.insert(
-                                notice,
-                                OutcomeNotice {
-                                    service: g.service,
-                                    grant_id: g.id.clone(),
-                                    command_id: id,
-                                },
-                            );
-                        }
-                        // Never submitted, so nothing was sent: report it on a later tick.
-                        None => self.db.unreport_outcome(&g.id, &id).map_err(|_| "ledger")?,
-                    }
+                    let (started, send_started) = oneshot::channel();
+                    self.feedback(g, &id, outcome, Some(started));
+                    self.notices.push(OutcomeNotice {
+                        grant_id: g.id.clone(),
+                        command_id: id,
+                        send_started,
+                    });
                 }
             }
         }
         Ok(())
+    }
+    fn settle_notices(&mut self) -> Result<()> {
+        use oneshot::error::TryRecvError;
+
+        let mut result = Ok(());
+        self.notices
+            .retain_mut(|notice| match notice.send_started.try_recv() {
+                Ok(()) => false,
+                Err(TryRecvError::Empty) => true,
+                Err(TryRecvError::Closed) => {
+                    // A dropped sender proves the job never reached the provider send.
+                    if self
+                        .db
+                        .unreport_outcome(&notice.grant_id, &notice.command_id)
+                        .is_err()
+                    {
+                        result = Err("ledger");
+                        return true;
+                    }
+                    false
+                }
+            });
+        result
     }
     fn handle_event(&mut self, service: Service, event: WorkerEvent) -> Result<()> {
         match event {
@@ -937,7 +963,7 @@ impl Relay {
                             })
                             .cloned();
                         if let Some(g) = g {
-                            self.feedback(&g, &cmd.id, "queued");
+                            self.feedback(&g, &cmd.id, "queued", None);
                         } else {
                             self.db
                                 .transition(&cmd.id, CommandStatus::Rejected, now())
@@ -946,21 +972,13 @@ impl Relay {
                     }
                     AcceptDecision::Rejected(reason) => {
                         if let Some(g) = approved {
-                            self.feedback(&g, &reply.message_id, reason);
+                            self.feedback(&g, &reply.message_id, reason, None);
                         }
                     }
                     AcceptDecision::Duplicate { .. } => (),
                 }
             }
             WorkerEvent::Outgoing { id, outcome } => {
-                if let Some(n) = self.notices.remove(&id)
-                    && matches!(&outcome, SendOutcome::Rejected { category } if category == "paused")
-                {
-                    // Refused before any attempt (the approval ended), so the notice was not sent.
-                    self.db
-                        .unreport_outcome(&n.grant_id, &n.command_id)
-                        .map_err(|_| "ledger")?;
-                }
                 let posting = self.posted.remove(&id);
                 let outcome = match outcome {
                     SendOutcome::Posted { message_id } => {

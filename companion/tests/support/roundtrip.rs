@@ -753,10 +753,11 @@ fn polling_with_an_open_game_reader() {
 }
 
 struct NoticeFixture {
-    _tmp: tempfile::TempDir,
+    tmp: tempfile::TempDir,
     relay: Relay,
     grant: Grant,
     command: String,
+    base: String,
     posts: Arc<Mutex<Vec<String>>>,
     hold: Arc<AtomicBool>,
     done: Arc<AtomicBool>,
@@ -765,9 +766,7 @@ struct NoticeFixture {
 
 impl NoticeFixture {
     /// A confirmed attachment with one rejected game command whose outcome is unreported, and a
-    /// Telegram worker whose first `sendMessage` is held until `hold` is cleared. A chat job is
-    /// submitted first, so a later notice waits behind it in the worker, which makes the order in
-    /// which a Pause (or another cut) lands relative to the notice deterministic.
+    /// Telegram worker whose first `sendMessage` is held until `hold` is cleared.
     fn new() -> Self {
         let tmp = tempfile::tempdir().unwrap();
         let server = tiny_http::Server::http("127.0.0.1:0").unwrap();
@@ -859,27 +858,19 @@ impl NoticeFixture {
         db.transition(&command.id, crate::state::CommandStatus::Rejected, now())
             .unwrap();
         let exchange = Exchange::open(tmp.path()).unwrap();
-        let mut relay = Relay::new(db, exchange, crate::relay::BUILD_EVIDENCE);
-        let client =
-            Telegram::for_local_test(Secret::new("123:fixture".into()), now(), &base).unwrap();
-        let worker = ProviderWorker::start_client(ProviderClient::Telegram(client)).unwrap();
-        let deadline = Instant::now() + Duration::from_secs(5);
-        while !matches!(worker.status(), ServiceStatus::Connected { .. }) {
-            assert!(
-                Instant::now() < deadline,
-                "fixture provider did not connect"
-            );
-            thread::sleep(Duration::from_millis(2));
-        }
+        let mut relay = Relay::new(
+            db,
+            exchange,
+            Capabilities {
+                identity_and_bounded_read: true,
+                exports: &["whisper"],
+                sends: &["whisper"],
+                services: &[Service::Telegram],
+            },
+        );
+        let worker = Self::start_worker(&base);
         worker.set_paused(false).unwrap();
-        while !matches!(
-            worker.status(),
-            ServiceStatus::Connected { paused: false, .. }
-        ) {
-            assert!(Instant::now() < deadline, "worker did not unpause");
-            thread::sleep(Duration::from_millis(2));
-        }
-        relay.workers.insert(Service::Telegram, worker);
+        relay.connect_worker(worker).unwrap();
         let mut selection = crate::policy::Selection::new();
         selection.insert(
             ("whisper".into(), "Exact".into()),
@@ -896,34 +887,141 @@ impl NoticeFixture {
             confirmed: true,
         });
         relay.status.paused = false;
-        // The chat job occupies the worker, so the notice queues behind it.
-        assert!(relay.send(
-            &grant,
+        let fixture = Self {
+            tmp,
+            relay,
+            grant,
+            command: command.id,
+            base,
+            posts,
+            hold,
+            done,
+            provider: Some(provider),
+        };
+        fixture.wait_for_unpaused_worker();
+        fixture
+    }
+
+    fn start_worker(base: &str) -> ProviderWorker {
+        let client =
+            Telegram::for_local_test(Secret::new("123:fixture".into()), now(), base).unwrap();
+        ProviderWorker::start_client(ProviderClient::Telegram(client)).unwrap()
+    }
+
+    fn wait_for_unpaused_worker(&self) {
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while !matches!(
+            self.relay.workers[&Service::Telegram].status(),
+            ServiceStatus::Connected { paused: false, .. }
+        ) {
+            assert!(
+                Instant::now() < deadline,
+                "worker did not connect and unpause"
+            );
+            thread::sleep(Duration::from_millis(2));
+        }
+    }
+
+    fn hold_chat(&self) {
+        // The first request occupies the worker, so the notice queues behind it.
+        assert!(self.relay.send(
+            &self.grant,
             &nonce(),
             "occupant".into(),
             now() + 120,
             PostKind::Chat
         ));
-        let started = Instant::now() + Duration::from_secs(5);
-        while posts.lock().unwrap().is_empty() {
-            assert!(Instant::now() < started);
+        self.wait_for_post("occupant");
+    }
+
+    fn wait_for_post(&self, text: &str) {
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while !self.posts.lock().unwrap().iter().any(|p| p == text) {
+            assert!(
+                Instant::now() < deadline,
+                "provider did not get the expected post"
+            );
             thread::sleep(Duration::from_millis(2));
-        }
-        Self {
-            _tmp: tmp,
-            relay,
-            grant,
-            command: command.id,
-            posts,
-            hold,
-            done,
-            provider: Some(provider),
         }
     }
 
+    fn notice_text(&self) -> String {
+        format!("BetterChat request {}: rejected", self.command)
+    }
+
     fn notice_sent(&self) -> bool {
-        let want = format!("BetterChat request {}: rejected", self.command);
-        self.posts.lock().unwrap().contains(&want)
+        self.posts.lock().unwrap().contains(&self.notice_text())
+    }
+
+    fn tick(&mut self) -> Option<Frame> {
+        self.relay.tick().unwrap();
+        let snapshot = self.relay.exchange.read("inbound.log").unwrap();
+        if let Some(frame) = &snapshot {
+            assert!(frame.records.iter().all(|row| row[0] != "send"));
+        }
+        snapshot
+    }
+
+    fn hello(&mut self, generation: u32, challenge: &str, attachment: &str) -> Frame {
+        let frame = Frame {
+            attachment: "fixture-game".into(),
+            generation,
+            first_sequence: 1,
+            records: vec![
+                fields(&[
+                    "hello",
+                    &self.grant.session.server,
+                    &self.grant.session.account,
+                    challenge,
+                    attachment,
+                    if attachment.is_empty() { "0" } else { "1" },
+                ]),
+                fields(&["select", "whisper", "Exact", "notice", "1"]),
+            ],
+        };
+        std::fs::write(
+            self.tmp.path().join("control-0.log"),
+            crate::wire::encode(&frame).unwrap(),
+        )
+        .unwrap();
+        self.tick().unwrap()
+    }
+
+    fn replace_worker_and_reattach(&mut self, poll_gap: bool) {
+        let service = Service::Telegram;
+        self.relay.disconnect_worker(service).unwrap();
+        if poll_gap {
+            self.tick();
+        }
+        self.hold.store(false, Ordering::Relaxed);
+        self.relay
+            .connect_worker(Self::start_worker(&self.base))
+            .unwrap();
+
+        let challenge = self.hello(1, "", "").attachment;
+        self.hello(2, &challenge, "");
+        let policy = self.hello(3, &challenge, "");
+        let attachment = &policy.records[0][2];
+        assert!(!attachment.is_empty(), "game received an attachment");
+        self.hello(4, &challenge, attachment);
+        self.wait_for_unpaused_worker();
+    }
+
+    fn assert_one_notice_after_replacement(&mut self) {
+        self.tick();
+        // This post queues behind any outcome notice from the replacement worker.
+        self.relay.test_post(&self.grant).unwrap();
+        self.wait_for_post("BetterChat connection test");
+        self.tick();
+        assert_eq!(
+            self.posts
+                .lock()
+                .unwrap()
+                .iter()
+                .filter(|p| **p == self.notice_text())
+                .count(),
+            1
+        );
     }
 }
 
@@ -940,6 +1038,7 @@ impl Drop for NoticeFixture {
 #[test]
 fn an_outcome_notice_queued_before_a_pause_still_reaches_the_controller() {
     let mut f = NoticeFixture::new();
+    f.hold_chat();
     f.relay.events().unwrap();
     assert_eq!(f.relay.notices.len(), 1, "the notice is submitted");
     // A Pause lands while the notice is queued; its application is what `Core::pause` requests.
@@ -993,6 +1092,7 @@ fn an_outcome_notice_queued_before_a_pause_still_reaches_the_controller() {
 #[test]
 fn an_outcome_notice_refused_by_a_non_pause_cut_is_reported_again_later() {
     let mut f = NoticeFixture::new();
+    f.hold_chat();
     f.relay.events().unwrap();
     // Resuming or revoking ends the approval the notice was queued under; it is refused unsent.
     f.relay.cut().unwrap();
@@ -1023,4 +1123,31 @@ fn an_outcome_notice_refused_by_a_non_pause_cut_is_reported_again_later() {
         f.relay.db.take_outcomes(&f.grant, now()).unwrap(),
         vec![(f.command.clone(), crate::state::CommandStatus::Rejected)]
     );
+}
+
+#[test]
+fn a_worker_replaced_before_the_next_poll_releases_its_queued_notice() {
+    let mut f = NoticeFixture::new();
+    f.hold_chat();
+    f.tick();
+    assert_eq!(
+        f.relay.notices.len(),
+        1,
+        "the notice is waiting behind chat"
+    );
+    assert!(!f.notice_sent());
+    f.replace_worker_and_reattach(false);
+    f.assert_one_notice_after_replacement();
+}
+
+#[test]
+fn a_notice_in_flight_during_replacement_is_never_repeated() {
+    for poll_gap in [false, true] {
+        let mut f = NoticeFixture::new();
+        f.tick();
+        f.wait_for_post(&f.notice_text());
+        // The provider has the request, and its response is still held.
+        f.replace_worker_and_reattach(poll_gap);
+        f.assert_one_notice_after_replacement();
+    }
 }

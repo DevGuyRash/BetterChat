@@ -277,20 +277,10 @@ impl Core {
                 _ => "provider_setup_failed",
             },
         )?;
-        self.shared.update(|r| {
-            r.workers.insert(service, worker);
-            Ok(())
-        })
+        self.shared.update(|r| r.connect_worker(worker))
     }
     fn disconnect(&self, service: Service) -> Result<()> {
-        self.shared.update(|r| {
-            if r.workers.contains_key(&service) {
-                r.revoke_attachment()?;
-                r.workers.remove(&service);
-                r.reset_pairing(service);
-            }
-            Ok(())
-        })
+        self.shared.update(|r| r.disconnect_worker(service))
     }
     pub fn pause(&self) -> Result<()> {
         let wake = self.wake.as_ref().ok_or("worker_failed")?;
@@ -340,6 +330,7 @@ impl Drop for Core {
         }
         if let Ok(mut r) = self.shared.relay.lock() {
             let _ = r.pause();
+            let _ = r.shutdown_workers();
         }
     }
 }
