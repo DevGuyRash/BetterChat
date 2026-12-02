@@ -338,9 +338,20 @@ fn check_lua(dir: &Path, clients: usize) -> Result<()> {
         for suffix in ["-full.log", ".log"] {
             let path = dir.join(format!("client{client}{suffix}"));
             let log = File::open(&path)?;
-            for (index, line) in BufReader::new(log).split(b'\n').enumerate() {
-                let bytes = line?;
-                let line = String::from_utf8_lossy(&bytes);
+            let lines: Vec<String> = BufReader::new(log)
+                .split(b'\n')
+                .map(|l| l.map(|bytes| String::from_utf8_lossy(&bytes).into_owned()))
+                .collect::<std::io::Result<_>>()?;
+            for (index, line) in lines.iter().enumerate() {
+                // Once the server has kicked a client (the peer suite does, to see a player
+                // leave), vanilla's own version watermark fails every frame without a connection.
+                if line.contains("STACK TRACE")
+                    && lines[index + 1..lines.len().min(index + 4)]
+                        .iter()
+                        .any(|l| l.contains("ISVersionWaterMark"))
+                {
+                    continue;
+                }
                 // Vanilla logs this map-data diagnostic at startup even without BetterChat.
                 if line.contains("Lua(Vanilla).handleMannequinZone")
                     && line.contains("Mannequin zone missing properties")
