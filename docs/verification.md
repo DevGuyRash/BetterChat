@@ -23,9 +23,9 @@ The screenshots also showed two problems: the picker offered "Server" (server an
 
 The two-player suite (`cargo xtask lab peer`, two ordinary clients on one server) passed all 7 steps: with both players in range, Tab completed a typed prefix of the other player's name from the live roster and quoted it; the other player sent a line containing the receiver's mention word, it was handed to the game, and the line the receiver's vanilla chat showed carried the mention mark.
 
-A further two-player run whispered `Lab [50%] Friend` from the other player through the composition. The server's chat log shows the request arriving with that name intact ("attempt to start whispering with 'Lab [50%] Friend'"), but the server then ignored it because the sender's chat had started under a placeholder account name ("Bob") before the lab fixture set the real one; the game's chat keeps the name it saw at start-up. Real logins set the account first, so this is a limit of the lab, not of the mod, and delivery stays unverified until the lab sets the account before chat starts.
+A two-player run whose lab clients are named accounts from the start (stagehand's per-client roster: `Lab [50%] Friend` and `labplayer1`, both ordinary users) whispered `Lab [50%] Friend` from the other player through the composition. It was handed to the game, and the named account's client recorded it as a whisper from `labplayer1`: a whisper delivered between two players to a name with spaces, brackets and a percent sign. (An earlier run, before the lab named its accounts, had the server refuse the whisper because the sender's chat started under a placeholder name.)
 
-Not yet exercised in the game: a whisper delivered between two players (including a name with a space), completion among several online players, the recipient chooser, the themes after their last changes, and the settings page.
+Not yet exercised in the game: completion among several online players, the recipient chooser, the themes after their last changes, and the settings page.
 
 ## Lua, outside the game
 
