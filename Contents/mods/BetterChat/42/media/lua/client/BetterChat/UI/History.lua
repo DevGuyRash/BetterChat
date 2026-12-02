@@ -829,8 +829,8 @@ local function prefixToggle(chat, rebuild, ...)
 						local shownNew = info.rowS == info.b and info.kb or pieces(rows[info.rowS])
 						local row = info.rowS == info.b and trimTop(rows[info.rowS], info.kb) or rows[info.rowS]
 						local h = heightOf(tab, { row })
-						local hidden = shownNew > info.kept
-								and heightOf(tab, { firstPieces(row, shownNew - info.kept) })
+						local hidden = shownNew > info.stays
+								and heightOf(tab, { firstPieces(row, shownNew - info.stays) })
 							or 0
 						-- The same share of the part that stayed in view, whatever its height is now.
 						local into = hidden + (info.portion > 0 and info.portionAt / info.portion * (h - hidden) or 0)
