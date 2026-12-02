@@ -184,8 +184,23 @@ enum Job {
     Connect(Service),
     Forget(Service),
     CheckCredentials,
-    /// Resume takes the relay lock and can wait on file or ledger I/O.
+    /// Resume takes the relay lock and can wait on file or ledger I/O; so do
+    /// all of the jobs below, which is why none runs on the UI thread.
     Resume,
+    Pair(Service),
+    Test {
+        session: SessionKey,
+        id: String,
+        label: String,
+    },
+    Revoke(String),
+    /// All rows of one approval, applied in order.
+    Approve {
+        service: Service,
+        session_only: bool,
+        rows: Vec<(&'static str, Grant)>,
+    },
+    Lookup(String),
 }
 
 enum Done {
@@ -194,6 +209,14 @@ enum Done {
     Forgot(Service, Result<(), String>),
     Credentials(Vec<(CredentialKey, CredentialState)>),
     Resumed(Result<(), &'static str>),
+    Paired(Service, Result<String, &'static str>),
+    Tested(String, Result<String, &'static str>),
+    Revoked(Result<(), &'static str>),
+    Approved {
+        service: Service,
+        results: Vec<(&'static str, Result<(), &'static str>)>,
+    },
+    Looked(Result<Option<CommandStatus>, &'static str>),
 }
 
 /// The worker holds the core weakly, so the window stays its owner: when the
@@ -240,6 +263,30 @@ fn worker(
                 Done::Forgot(service, outcome)
             }
             Job::Resume => Done::Resumed(core.resume()),
+            Job::Pair(service) => Done::Paired(service, core.begin_pairing(service)),
+            Job::Test { session, id, label } => {
+                Done::Tested(label, core.test_message(&session, &id))
+            }
+            Job::Revoke(id) => Done::Revoked(core.revoke(&id)),
+            Job::Approve {
+                service,
+                session_only,
+                rows,
+            } => Done::Approved {
+                service,
+                results: rows
+                    .into_iter()
+                    .map(|(label, grant)| {
+                        let result = if session_only {
+                            core.confirm_session(&grant)
+                        } else {
+                            core.confirm(&grant)
+                        };
+                        (label, result)
+                    })
+                    .collect(),
+            },
+            Job::Lookup(id) => Done::Looked(core.command_status(&id)),
             Job::CheckCredentials => Done::Credentials(
                 SERVICES
                     .iter()
@@ -341,6 +388,11 @@ pub struct CompanionApp {
     keep_running: bool,
     quitting: bool,
     show_ids: bool,
+    /// A Resume is queued or running; clicking again cancels it.
+    resume_pending: bool,
+    resume_cancelled: bool,
+    /// An approval or revoke is with the worker; its buttons wait.
+    grant_job: Option<&'static str>,
 }
 
 impl CompanionApp {
@@ -376,6 +428,9 @@ impl CompanionApp {
             keep_running: false,
             quitting: false,
             show_ids: false,
+            resume_pending: false,
+            resume_cancelled: false,
+            grant_job: None,
         };
         if let Some(core) = core {
             app.attach_core(core, &cc.egui_ctx);
@@ -436,7 +491,7 @@ impl CompanionApp {
                     self.clear_pairing(service);
                     self.say(
                         format!(
-                            "Not saved: {msg}. The {} connection was stopped; check the token and save again, or forget what was saved.",
+                            "Not saved: {msg}. The {} connection was stopped; check the token and save again.",
                             service_name(service)
                         ),
                         false,
@@ -460,7 +515,80 @@ impl CompanionApp {
                     }
                     self.submit(Job::CheckCredentials);
                 }
-                Done::Resumed(result) => self.report(result, "Resuming."),
+                Done::Resumed(result) => {
+                    self.resume_pending = false;
+                    if std::mem::take(&mut self.resume_cancelled) {
+                        // The player cancelled while it waited: undo it.
+                        if result.is_ok()
+                            && let Some(core) = &self.core
+                        {
+                            let _ = core.pause();
+                        }
+                        self.say("Resume cancelled; the relay stays paused.", true);
+                    } else {
+                        self.report(result, "Resuming.");
+                    }
+                }
+                Done::Paired(service, result) => match result {
+                    Ok(code) => self.setup.pairing = Some((service, code, Instant::now())),
+                    Err(e) => self.say(explain(e), false),
+                },
+                Done::Tested(label, result) => match result {
+                    Ok(job) => {
+                        if self.tests.len() >= 64
+                            && let Some(status) = &self.status
+                        {
+                            let shown: std::collections::HashSet<&String> = status
+                                .recent_transfers
+                                .iter()
+                                .map(|(_, id, _)| id)
+                                .collect();
+                            self.tests.retain(|id, _| shown.contains(id));
+                        }
+                        self.tests.insert(job, label);
+                        self.say("Test message queued; watch Activity.", true);
+                    }
+                    Err(e) => self.say(explain(e), false),
+                },
+                Done::Revoked(result) => {
+                    self.grant_job = None;
+                    match result {
+                        Ok(()) => self.say(
+                            "Revoked. Stopping that route; the header shows when the game confirms.",
+                            true,
+                        ),
+                        Err("grant_absent") => self.say(explain("grant_absent"), true),
+                        Err("grant_revoked_stop_failed") => {
+                            self.say(explain("grant_revoked_stop_failed"), false)
+                        }
+                        Err("ledger" | "ledger_unavailable") => self.say(
+                            "Not revoked: the relay's private records couldn't be written, so the route is still approved. Try again.",
+                            false,
+                        ),
+                        Err("worker_failed" | "worker_stopped") => self.say(
+                            "Not sure it was revoked: the relay's background worker stopped. Restart the program and check this server's approvals.",
+                            false,
+                        ),
+                        Err(e) => self.say(
+                            format!("Not revoked, the route is still approved: {}", explain(e)),
+                            false,
+                        ),
+                    }
+                    self.grants_dirty = true;
+                }
+                Done::Approved { service, results } => {
+                    self.grant_job = None;
+                    self.finish_approval(service, results);
+                }
+                Done::Looked(result) => {
+                    self.lookup_result = Some(match result {
+                        Ok(Some(s)) => command_status_text(s).to_string(),
+                        Ok(None) => {
+                            "No record of that reply (unknown id, or older than a day).".to_string()
+                        }
+                        Err(e) => explain(e),
+                    });
+                }
                 Done::Credentials(states) => {
                     self.credentials = states.into_iter().collect();
                 }
@@ -535,8 +663,17 @@ impl CompanionApp {
         let Some(core) = self.core.clone() else {
             return;
         };
+        if self.resume_pending {
+            // A queued Resume (e.g. behind a credential prompt) can be
+            // called off; if it already ran, it is undone when it reports.
+            self.resume_cancelled = true;
+            self.say("Cancelling the resume.", true);
+            return;
+        }
         let paused = self.status.as_ref().is_none_or(|s| s.paused);
         if paused {
+            self.resume_pending = true;
+            self.resume_cancelled = false;
             self.submit(Job::Resume);
         } else {
             // Pause never waits on I/O, so it runs here, at once.
@@ -632,7 +769,9 @@ impl CompanionApp {
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if self.core.is_some() {
                     let paused = self.status.as_ref().is_none_or(|s| s.paused);
-                    let label = if paused {
+                    let label = if self.resume_pending && !self.resume_cancelled {
+                        "Cancel resume"
+                    } else if paused {
                         "Resume relay"
                     } else {
                         "Pause relay"
@@ -694,6 +833,9 @@ impl CompanionApp {
         if s.pause_requested {
             return ("Stopping...".into(), style::WARN);
         }
+        if self.resume_pending && !self.resume_cancelled {
+            return ("Resuming...".into(), style::WARN);
+        }
         if s.paused {
             return if s.stop_pending {
                 // Includes a stop owed to a game that is not connected now.
@@ -709,7 +851,7 @@ impl CompanionApp {
         }
         if s.stop_pending {
             return (
-                "Stopping a revoked route; waiting for the game".into(),
+                "Telling the game to stop a route; waiting for it".into(),
                 style::WARN,
             );
         }
@@ -1024,13 +1166,8 @@ impl CompanionApp {
                 } else {
                     response.on_disabled_hover_text("Connect the service first.")
                 };
-                if response.clicked()
-                    && let Some(core) = &self.core
-                {
-                    match core.begin_pairing(service) {
-                        Ok(c) => self.setup.pairing = Some((service, c, Instant::now())),
-                        Err(e) => self.say(explain(e), false),
-                    }
+                if response.clicked() {
+                    self.submit(Job::Pair(service));
                 }
             }
         }
@@ -1096,41 +1233,26 @@ impl CompanionApp {
                 if let Some(t) = &g.target {
                     style::faint(ui, format!("only \"{t}\""));
                 }
-                if ui.small_button("Send test").clicked()
-                    && let Some(core) = &self.core
-                {
-                    match core.test_message(session, &g.id) {
-                        Ok(job) => {
-                            if self.tests.len() >= 64
-                                && let Some(status) = &self.status
-                            {
-                                let shown: std::collections::HashSet<&String> =
-                                    status.recent_transfers.iter().map(|(_, id, _)| id).collect();
-                                self.tests.retain(|id, _| shown.contains(id));
-                            }
-                            let to = g.target.as_deref().map_or(String::new(), |t| format!(" ({t})"));
-                            self.tests.insert(job, format!("Test to {}{to}", stream_label(&g.stream)));
-                            self.say("Test message queued; watch Activity.", true);
-                        }
-                        Err(e) => self.say(explain(e), false),
-                    }
+                if ui.small_button("Send test").clicked() {
+                    let to = g
+                        .target
+                        .as_deref()
+                        .map_or(String::new(), |t| format!(" ({t})"));
+                    self.submit(Job::Test {
+                        session: session.clone(),
+                        id: g.id.clone(),
+                        label: format!("Test to {}{to}", stream_label(&g.stream)),
+                    });
                 }
-                if ui.small_button("Revoke").clicked()
-                    && let Some(core) = &self.core
+                if ui
+                    .add_enabled(
+                        self.grant_job.is_none(),
+                        egui::Button::new("Revoke").small(),
+                    )
+                    .clicked()
                 {
-                    match core.revoke(&g.id) {
-                        Ok(()) => self.say("Revoked. Stopping that route; the header shows when the game confirms.", true),
-                        Err("grant_absent") => self.say(explain("grant_absent"), true),
-                        Err("grant_revoked_stop_failed") => {
-                            self.say(explain("grant_revoked_stop_failed"), false)
-                        }
-                        Err(e) => self.say(
-                            format!("Not revoked, the route is still approved: {}", explain(e)),
-                            false,
-                        ),
-                    }
-                    self.grants_dirty = true;
-                    self.last_poll = None;
+                    self.grant_job = Some("Revoking...");
+                    self.submit(Job::Revoke(g.id.clone()));
                 }
             });
         }
@@ -1295,7 +1417,11 @@ impl CompanionApp {
                 ),
             );
         }
-        let fresh = self.status.as_ref().is_some_and(|s| s.identity_fresh);
+        let fresh =
+            self.status.as_ref().is_some_and(|s| s.identity_fresh) && self.grant_job.is_none();
+        if let Some(job) = self.grant_job {
+            style::dim(ui, job);
+        }
         ui.horizontal(|ui| {
             let hint = "Waiting for the game to confirm this server.";
             if ui
@@ -1322,7 +1448,7 @@ impl CompanionApp {
     }
 
     fn approve(&mut self, session: &SessionKey, session_only: bool) {
-        let (Some(core), Some(service)) = (self.core.clone(), self.approval.service) else {
+        let Some(service) = self.approval.service else {
             return;
         };
         let Some(binding) = self.bindings.get(&service).cloned() else {
@@ -1339,9 +1465,8 @@ impl CompanionApp {
             }
             id
         };
-        let mut approved: Vec<&str> = Vec::new();
-        let mut failed: Vec<String> = Vec::new();
-        let mut stop_failed = false;
+        let mut rows: Vec<(&'static str, Grant)> = Vec::new();
+        let mut invalid: Vec<String> = Vec::new();
         for (i, row) in STREAMS.iter().enumerate() {
             let route = self.approval.routes[i].clone();
             let speak = route.speak;
@@ -1356,7 +1481,7 @@ impl CompanionApp {
                 && self.approval.whisper_scope == WhisperScope::One
                 && target.is_empty()
             {
-                failed.push("Whispers (enter the exact username, or choose Everyone)".into());
+                invalid.push("Whispers (enter the exact username, or choose Everyone)".into());
                 continue;
             }
             let audience = if self.approval.personal {
@@ -1391,22 +1516,49 @@ impl CompanionApp {
                 mode: route.mode,
                 speak,
             };
-            let result = if session_only {
-                core.confirm_session(&grant)
-            } else {
-                core.confirm(&grant)
-            };
+            rows.push((row.label, grant));
+        }
+        if !invalid.is_empty() {
+            // Nothing is sent while any row is incomplete, so the player
+            // never ends up with half an approval they didn't intend.
+            self.say(format!("Not approved: {}.", invalid.join("; ")), false);
+            return;
+        }
+        if rows.is_empty() {
+            self.say("Choose at least one stream to relay or reply to.", false);
+            return;
+        }
+        self.grant_job = Some("Approving...");
+        self.submit(Job::Approve {
+            service,
+            session_only,
+            rows,
+        });
+    }
+
+    fn finish_approval(
+        &mut self,
+        service: Service,
+        results: Vec<(&'static str, Result<(), &'static str>)>,
+    ) {
+        let mut approved: Vec<&str> = Vec::new();
+        let mut failed: Vec<String> = Vec::new();
+        let mut stop_failed = false;
+        for (label, result) in results {
             match result {
-                Ok(()) => approved.push(row.label),
+                Ok(()) => approved.push(label),
                 Err("grant_saved_stop_failed") => {
-                    approved.push(row.label);
+                    approved.push(label);
                     stop_failed = true;
                 }
-                Err(e) => failed.push(format!("{} ({})", row.label, explain(e))),
+                Err("ledger" | "ledger_unavailable") => failed.push(format!(
+                    "{label} (the relay's private records couldn't be written)"
+                )),
+                Err(e) => failed.push(format!("{label} ({})", explain(e))),
             }
         }
         match (approved.is_empty(), failed.is_empty()) {
-            (true, true) => self.say("Choose at least one stream to relay or reply to.", false),
+            (true, true) => {}
             (false, true) => {
                 self.say(format!("Approved: {}.", approved.join(", ")), true);
                 let keep_session = self.approval.for_session.clone();
@@ -1484,17 +1636,9 @@ impl CompanionApp {
             let name = ui.label("Reply id");
             ui.add(egui::TextEdit::singleline(&mut self.lookup).desired_width(220.0))
                 .labelled_by(name.id);
-            if ui.button("Check").clicked()
-                && let Some(core) = &self.core
-            {
-                let id = self.lookup.trim().to_string();
-                self.lookup_result = Some(match core.command_status(&id) {
-                    Ok(Some(s)) => command_status_text(s).to_string(),
-                    Ok(None) => {
-                        "No record of that reply (unknown id, or older than a day).".to_string()
-                    }
-                    Err(e) => explain(e),
-                });
+            if ui.button("Check").clicked() {
+                self.lookup_result = Some("Checking...".into());
+                self.submit(Job::Lookup(self.lookup.trim().to_string()));
             }
         });
         if let Some(r) = &self.lookup_result {
@@ -1621,12 +1765,20 @@ impl eframe::App for CompanionApp {
     }
 
     /// Exiting stops the relay. Pause here, on the window's thread, so the
-    /// stop reaches the game even if the worker is still waiting on a
-    /// credential-store prompt and holding the core; then end the worker.
+    /// stop is applied even if the worker is still waiting on a
+    /// credential-store prompt and holding the core.
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
-        if let Some(core) = &self.core {
-            let _ = core.pause();
-        }
         self.jobs = None;
+        if let Some(core) = &self.core
+            && core.pause().is_ok()
+        {
+            // pause() only asks the relay thread; give it a moment to apply
+            // and publish the stop before the process ends, without hanging
+            // the exit if the relay is stuck on I/O.
+            let deadline = Instant::now() + Duration::from_secs(2);
+            while Instant::now() < deadline && core.status().is_ok_and(|s| s.pause_requested) {
+                std::thread::sleep(Duration::from_millis(20));
+            }
+        }
     }
 }
