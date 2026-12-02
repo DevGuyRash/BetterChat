@@ -94,6 +94,11 @@ function ListPopup:setRows(rows)
 	if self.openedUp and self.anchorY then
 		self:setY(math.max(0, self.anchorY - self:getHeight()))
 	end
+	-- One that grew wider stays on screen, as openAt placed it.
+	local sw = getCore():getScreenWidth()
+	if self:getX() + self:getWidth() > sw then
+		self:setX(math.max(0, sw - self:getWidth()))
+	end
 	self:ensureVisible()
 end
 
