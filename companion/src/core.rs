@@ -236,8 +236,9 @@ mod tests {
                 Core::start_in(&alias, false, &data).err(),
                 Some("already_running")
             );
-            let alternate_case = root.join("EXCHANGE");
-            if alternate_case.try_exists().unwrap() {
+            #[cfg(any(windows, target_os = "macos"))]
+            if root.join("EXCHANGE").try_exists().unwrap() {
+                let alternate_case = root.join("EXCHANGE");
                 assert_eq!(
                     Core::start_in(&alternate_case, false, &data).err(),
                     Some("already_running")
@@ -264,6 +265,23 @@ mod tests {
             .output()
             .unwrap();
         assert!(child.status.success(), "{child:?}");
+        #[cfg(windows)]
+        {
+            // LockFileEx may release a terminated process's locks after wait returns.
+            let deadline = std::time::Instant::now() + Duration::from_secs(5);
+            loop {
+                match Core::start_in(&other, false, &data) {
+                    Err("already_running") if std::time::Instant::now() < deadline => {
+                        thread::sleep(Duration::from_millis(25));
+                    }
+                    result => {
+                        result.unwrap();
+                        break;
+                    }
+                }
+            }
+        }
+        #[cfg(not(windows))]
         Core::start_in(&other, false, &data).unwrap();
     }
 }
