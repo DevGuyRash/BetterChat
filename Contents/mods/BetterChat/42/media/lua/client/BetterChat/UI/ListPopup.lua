@@ -22,7 +22,9 @@ local function measure(font, text)
 end
 
 -- opts: rows, onPick(row), onClose(), minWidth, maxVisible, header (an
--- ISUIElement placed above the rows, e.g. a search box), headerHeight.
+-- ISUIElement placed above the rows, e.g. a search box), headerHeight, and
+-- noDefault (open with nothing selected, so Enter picks nothing until the
+-- player moves to a row).
 function ListPopup:new(opts)
 	local o = ISPanel.new(self, 0, 0, 10, 10)
 	o.rows = opts.rows or {}
@@ -33,6 +35,7 @@ function ListPopup:new(opts)
 	o.headerHeight = opts.headerHeight or 0
 	o.headerElement = opts.header
 	o.selected = 0
+	o.noDefault = opts.noDefault
 	o.scroll = 0
 	o.hovered = 0
 	o.moveWithMouse = false
@@ -82,7 +85,7 @@ function ListPopup:setRows(rows)
 			end
 		end
 	end
-	if self.selected == 0 then
+	if self.selected == 0 and not self.noDefault then
 		self.selected = self:firstPickable(1, 1)
 	end
 	self.scroll = 0
@@ -147,7 +150,7 @@ function ListPopup:openAt(ax, ay, _aw, ah, preferUp)
 	self:setY(y)
 	self.anchorY = ay
 	self.openedUp = y < ay
-	if self.selected == 0 then
+	if self.selected == 0 and not self.noDefault then
 		self.selected = self:firstPickable(1, 1)
 	end
 	self:addToUIManager()

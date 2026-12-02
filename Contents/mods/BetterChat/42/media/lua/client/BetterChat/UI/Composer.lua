@@ -192,20 +192,8 @@ local function closeSplits()
 	end
 end
 
-local function syncSplits()
-	local s = state
-	local comp = Port.composition()
-	local names = comp.splits
-	if not names or #names == 0 then
-		closeSplits()
-		return
-	end
-	local raw = comp.text or ""
-	if s.splits and s.splitsFor == raw then
-		return
-	end
-	closeSplits()
-	local rows = { { section = true, label = "Who is this whisper for?" } }
+local function splitRows(names, raw)
+	local rows = { { section = true, label = "Who is this whisper for? (Up/Down, then Enter)" } }
 	for _, name in ipairs(names) do
 		local body = string.sub(raw, #name + 2)
 		rows[#rows + 1] = {
@@ -214,15 +202,42 @@ local function syncSplits()
 			hint = body ~= "" and body or "(no message)",
 		}
 	end
-	local popup = ListPopup:new({
-		rows = rows,
+	return rows
+end
+
+-- force reopens a chooser the player closed (Enter on a still-ambiguous line).
+local function syncSplits(force)
+	local s = state
+	local comp = Port.composition()
+	local names = comp.splits
+	if not names or #names == 0 then
+		closeSplits()
+		return
+	end
+	local raw = comp.text or ""
+	local open = s.splits and s.splits:isOpen()
+	if open then
+		-- Same chooser, new text: keep it (and any selection) in place.
+		if s.splitsFor ~= raw then
+			s.splitsFor = raw
+			s.splits:setRows(splitRows(names, raw))
+		end
+		return
+	end
+	-- Closed by the player for this text: stay closed until asked again.
+	if s.splits and s.splitsFor == raw and not force then
+		return
+	end
+	closeSplits()
+	local popup
+	popup = ListPopup:new({
+		rows = splitRows(names, raw),
 		minWidth = 220,
+		-- Nothing preselected: Enter must not pick the shortest name by habit.
+		noDefault = true,
 		onPick = function(row)
-			Port.chooseRecipient(raw, row.key)
-		end,
-		onClose = function()
-			if state and state.splits == popup then
-				state.splits = nil
+			if state then
+				Port.chooseRecipient(state.splitsFor, row.key)
 			end
 		end,
 	})
@@ -239,6 +254,13 @@ local function routeKey(action)
 		return true
 	end
 	local popup = s.splits
+	if action == "enter" and not (popup and popup:isOpen()) then
+		local splits = Port.composition().splits
+		if splits and #splits > 0 then
+			syncSplits(true)
+			return true
+		end
+	end
 	if popup and popup:isOpen() then
 		if action == "up" then
 			popup:move(-1)
