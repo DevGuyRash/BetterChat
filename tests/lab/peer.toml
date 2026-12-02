@@ -1,6 +1,14 @@
 name = "Complete an online account and mark an incoming mention"
 keep_going = true
 
+# Both are ordinary accounts, named before the game's chat caches the name,
+# so the server accepts whispers from each on its own connection.
+[session]
+clients = [
+  { username = "Lab [50%] Friend", role = "user" },
+  { username = "labplayer1", role = "user" },
+]
+
 [[step]]
 name = "Verify the named account is connected"
 send = '''client0 bc-load'''
@@ -29,3 +37,20 @@ expect = "handed-to-game"
 name = "Find the mark on the received vanilla chat line"
 send = '''client0 bc-marked'''
 expect = "peer line marked"
+
+[[step]]
+name = "Wait out the server's 20-second slow mode"
+wait_s = 22
+
+[[step]]
+name = "Whisper the account whose name has spaces, brackets and a percent sign"
+send = '''client1 lua BetterChat.setComposition({stream="whisper",recipient="Lab [50%] Friend",message="peer whisper probe"}); local ok,result=BetterChat.send(); assert(ok,result); return result'''
+expect = "handed-to-game"
+
+[[step]]
+wait_s = 3
+
+[[step]]
+name = "The named account receives it as a whisper from the sender"
+send = '''client0 lua for _,r in ipairs(BetterChat.messages()) do if r.message=="peer whisper probe" and r.author=="labplayer1" then return "received type="..tostring(r.rawType) end end; return "missing"'''
+expect = "received type=whisper"
