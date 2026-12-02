@@ -407,6 +407,8 @@ verb("state", function(args)
     }
     local focusedText = focusedEntry()
     state.menu = tostring(widget("BCStreamChip"):isMenuOpen())
+    local chipMenu = widget("BCStreamChip").menu
+    state.selected = tostring(chipMenu and chipMenu.selected)
     state.caret = focusedText and tostring(focusedText:getCursorPos()) or "nil"
     state.len = focusedText and tostring(#focusedText:getInternalText()) or "nil"
     local text = string.format("stream=%s recipient=[%s] message=[%s] box=%s focused=%s chatfocus=%s name=[%s] ghost=[%s] raw=%s/%s/%s",

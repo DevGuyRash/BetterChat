@@ -305,6 +305,16 @@ local function pollPopupKeys(s)
 		return
 	end
 	local up, down = Keyboard.isKeyDown(Keyboard.KEY_UP), Keyboard.isKeyDown(Keyboard.KEY_DOWN)
+	if s.chip.debug and (up or down) and not (s.popupUp or s.popupDown) then
+		print(
+			"[BCDBG] popup key down: up="
+				.. tostring(up)
+				.. " down="
+				.. tostring(down)
+				.. " selected="
+				.. tostring(popup.selected)
+		)
+	end
 	if getTimestampMs() - (popup.movedAt or 0) > 300 then
 		if down and not s.popupDown then
 			popup:move(1)
