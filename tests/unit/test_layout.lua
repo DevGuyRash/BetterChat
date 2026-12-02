@@ -29,16 +29,17 @@ local tiny = L.row(160, { 117, 51, 31 }, 90, true)
 assert(tiny.level == 2 and tiny.chip == 31 and tiny.name == 90 and tiny.message == 160 - 31 - 3 - 90 - 3)
 assert(total(tiny) <= 160)
 
--- Large font metrics (wide letters: 18 px each, labels up to 9 letters, a
--- name box that needs 112 px to show three letters and an ellipsis) in a 200 px chat.
+-- The installed Large font's measures at 200 px: a name box that needs 159 px to
+-- show three letters and an ellipsis, a one-letter stream box 42 px wide. Nothing
+-- fits, so the name box takes what is left and the message box none: the row ends
+-- exactly at the edge instead of running past it.
 local large = { 9 * 18 + 24, 3 * 18 + 24, 18 + 24 }
-local big = L.row(196, large, 112, true)
-assert(big.level == 2 and big.chip == 42 and big.name == 112, big.level)
-assert(total(big) <= 196 and big.message == 196 - 42 - 3 - 112 - 3)
-
--- When nothing fits, the message box gets nothing rather than overflowing.
-local crushed = L.row(150, large, 112, true)
-assert(crushed.message == 0 and total(crushed) <= 150 and crushed.name == 150 - 42 - 3 - 3)
+local big = L.row(196, large, 159, true)
+assert(big.level == 2 and big.chip == 42 and big.message == 0 and big.name == 196 - 42 - 3 - 3, big.name)
+assert(total(big) == 196)
+-- With room for it, the minimum holds (112 px: three letters in a smaller font).
+local fits = L.row(300, large, 112, true)
+assert(fits.name >= 112 and total(fits) <= 300)
 
 -- The name box never goes under its minimum or over its maximum while there is room for it.
 for inner = 250, 900, 10 do

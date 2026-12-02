@@ -89,6 +89,41 @@ do
 	assert(entry.focusedFlag, "the guard took the keyboard from a visible, focused chat")
 	entry.text = ""
 end
+-- The Enter latch counts rendered frames, not reflows: after a handoff, one sampled
+-- release seen twice in one frame (a layout update and the prerender) is still one
+-- frame, so the next repeat is refused. Up on two distinct frames releases it.
+do
+	local Composer = require("BetterChat/UI/Composer")
+	local held = false
+	Keyboard.isKeyDown = function()
+		return held
+	end
+	assert(Composer.freshEnter() == true, "the press did not act")
+	held = false
+	Composer.reflow()
+	Composer.sampleEnter()
+	Composer.reflow()
+	assert(Composer.freshEnter() == false, "one frame with Enter up (and a reflow) released the latch")
+	Composer.sampleEnter()
+	Composer.reflow()
+	Composer.sampleEnter()
+	Composer.reflow()
+	assert(Composer.freshEnter() == true, "two frames with Enter up did not release the latch")
+	held = true
+	Composer.sampleEnter()
+	Composer.reflow()
+	Composer.sampleEnter()
+	Composer.reflow()
+	assert(Composer.freshEnter() == false, "a held Enter acted again")
+	held = false
+	Composer.sampleEnter()
+	Composer.reflow()
+	Composer.sampleEnter()
+	Composer.reflow()
+	Keyboard.isKeyDown = function()
+		return false
+	end
+end
 local function draft(stream, recipient, message)
 	assert(B.setComposition({ stream = stream, recipient = recipient, message = message }))
 end

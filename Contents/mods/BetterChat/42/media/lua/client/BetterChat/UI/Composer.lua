@@ -226,8 +226,8 @@ function Composer.freshEnter()
 	return true
 end
 
--- Called every frame: once Enter has been seen up in two frames in a row, or up
--- and quiet for a moment, the next Enter is a new press. One frame up is not
+-- Called once per rendered frame: once Enter has been seen up in two frames in a row, or up
+-- and quiet for a moment since the last Enter event, the next Enter is a new press. One frame up is not
 -- enough alone, because a held key's repeats can read as a brief release on some
 -- systems; two in a row is a real release, so a quick second press right after
 -- it still counts. (A lab step that sends two Enters in one instant passes
@@ -343,7 +343,6 @@ function Composer.reflow()
 	if not entry then
 		return
 	end
-	Composer.sampleEnter()
 	local inset = chat.inset or 2
 	local y, h = entry:getY(), entry:getHeight()
 	local right = chat:getWidth() - inset
@@ -384,7 +383,8 @@ function Composer.reflow()
 	end
 	-- Whatever is left, never past the chat's edge (a row too narrow for all three
 	-- boxes gives the message box nothing rather than overflowing).
-	local entryW = math.max(1, right - x)
+	x = math.min(x, right - 1)
+	local entryW = right - x
 	if entry:getWidth() ~= entryW then
 		-- UITextBox2 draws its frame as a separate UINineGrid child sized when
 		-- the box was created; it does not follow setWidth, so size it too.
@@ -515,7 +515,9 @@ function Composer.renderStatus()
 			end
 		end
 	end
-	if text then
+	-- Only when it fits inside the message box: in a row too narrow for it, it
+	-- would be drawn over the other boxes.
+	if text and getTextManager():MeasureStringX(font, text) + 6 <= entry:getWidth() then
 		chat:drawTextRight(text, x, y, color.r, color.g, color.b, alpha, font)
 	end
 end
@@ -824,6 +826,9 @@ function Composer.attach(chat, mode)
 	local prerender = chat.prerender
 	chat.prerender = function(self)
 		prerender(self)
+		-- Once per rendered frame: reflow also runs for layout updates, and those
+		-- must not count as frames the key was seen up in.
+		Composer.sampleEnter()
 		Composer.reflow()
 	end
 	local render = chat.render

@@ -90,7 +90,7 @@ function ISTextEntryBox:new(text, x, y, w, h)
 end
 
 local Port = require("BetterChat/UI/Port")
-local suggestions, chosen = {}, nil
+local suggestions, chosen, completed = {}, nil, nil
 Port.bind({
 	suggest = function(fragment)
 		local s = suggestions[fragment]
@@ -100,6 +100,13 @@ Port.bind({
 		return nil, false
 	end,
 	resetCompletion = function() end,
+	candidates = function(fragment)
+		return { "Bob Able", "Bob Baker" }, false
+	end,
+	complete = function(fragment, step, seed)
+		completed = { fragment, step, seed }
+		return seed or "Bob Able"
+	end,
 	setRecipient = function(name)
 		chosen = name
 	end,
@@ -179,3 +186,32 @@ big:setWidth(big:minWidth())
 big.entry:setText("WWWWHISPER")
 local shown = big:visibleName()
 assert(#shown > 3 and shown:sub(1, 2) == "WW", shown)
+
+-- The first Tab takes the suggestion that was last drawn, not the one an edit made
+-- since (which nobody has seen): Backspace, b, Tab before the next draw.
+suggestions["Bob"] = { "Bob Baker", false }
+suggestions["Bo"] = { "Bob Baker", false }
+local tabbed = field(300)
+type_(tabbed, "Bob")
+tabbed:prerender()
+assert(tabbed.drawnGhost == "Bob Baker")
+suggestions["Bob"] = { "Bob Able", false }
+type_(tabbed, "Bo")
+type_(tabbed, "Bob")
+assert(tabbed.ghost == "Bob Able" and tabbed.drawnGhost == "Bob Baker")
+completed = nil
+tabbed:tab()
+assert(completed and completed[3] == "Bob Baker", "Tab did not take the drawn suggestion")
+-- A drawn suggestion that no longer extends what is typed is not a seed.
+local diverged = field(300)
+suggestions["Bob"] = { "Bob Baker", false }
+type_(diverged, "Bob")
+diverged:prerender()
+type_(diverged, "Bob B")
+completed = nil
+diverged:tab()
+assert(completed and completed[3] == "Bob Baker", "Bob B is still a prefix of Bob Baker")
+type_(diverged, "Bx")
+completed = nil
+diverged:tab()
+assert(completed and completed[3] == nil, "a suggestion for another fragment seeded Tab")

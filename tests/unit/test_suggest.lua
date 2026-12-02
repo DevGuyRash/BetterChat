@@ -149,3 +149,13 @@ assert(B.confirmedCount(1000 + R.SCOREBOARD_FRESH_MS) == 1)
 assert(B.confirmedCount(1000 + R.SCOREBOARD_FRESH_MS + 1) == 0)
 B.snapshot("nearby", { Wil = 1 })
 assert(B.confirmedCount(10 ^ 9) == 1)
+
+-- The picker's section for a name whose scoreboard reply has gone stale: what
+-- remains of its evidence. Seen in chat stays "seen"; the scoreboard alone is "listed".
+BetterChatRoster = BetterChatRoster or R
+local Bind = require("BetterChat/UI/Bind")
+local onlyBoard = { sources = { scoreboard = 1000 } }
+local spoke = { sources = { scoreboard = 1000, author = 998 } }
+assert(Bind.sourceOf(onlyBoard, 1000) == "scoreboard" and Bind.sourceOf(spoke, 1000) == "scoreboard")
+assert(Bind.sourceOf(onlyBoard, 1000 + 46000) == "listed")
+assert(Bind.sourceOf(spoke, 1000 + 46000) == "seen")

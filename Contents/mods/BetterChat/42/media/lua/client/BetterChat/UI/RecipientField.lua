@@ -254,7 +254,11 @@ end
 function RecipientField:cycle(backwards)
 	local prefix = self.fragment or self.entry:getInternalText() or ""
 	-- The first Tab takes the suggestion on show, not a fresh ranking's first.
-	local pick = Port.complete(prefix, backwards and -1 or 1, not self.ghostLoose and self.ghost or nil)
+	local seed = self.drawnGhost
+	if seed and string.lower(string.sub(seed, 1, #prefix)) ~= string.lower(prefix) then
+		seed = nil
+	end
+	local pick = Port.complete(prefix, backwards and -1 or 1, seed)
 	if pick then
 		-- Keep the completion session alive: our own setText must not look
 		-- like typing, or the next Tab would start a new session.
@@ -407,9 +411,12 @@ function RecipientField:prerender()
 			Draw.text(self, shown, endX, ty, t.faint, font)
 			-- Only a suggestion drawn whole counts as seen.
 			self.shownSerial = shown == self.ghostRest and self.ghostSerial or nil
+			self.drawnGhost = not self.ghostLoose and self.ghost or nil
 		else
-			self.shownSerial = nil
+			self.shownSerial, self.drawnGhost = nil, nil
 		end
+	else
+		self.drawnGhost = nil
 	end
 	-- Clear button: only when there is a name to clear, and only when the
 	-- pointer is over the box or it has the keyboard.
