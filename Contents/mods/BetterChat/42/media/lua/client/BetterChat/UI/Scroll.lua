@@ -1,22 +1,84 @@
--- Jump-to-oldest and jump-to-newest buttons for the chat, and the keys that
--- scroll it while it has focus. The buttons are two small widgets on the chat
--- window, placed by ScrollNav.layout; they follow the chat's fade, the theme
--- and whichever tab is showing, and the text beside them is wrapped short of
--- them so they never cover a letter or the composer row.
+-- The chat's scroll bar and jump-to-oldest / jump-to-newest buttons, and the
+-- keys that scroll it while a chat text box has focus. Vanilla hides the
+-- chat's own scroll bar, so this draws a themed one (track and draggable
+-- thumb) with the two arrow buttons at its ends, or stacked at one end, or in
+-- the tab bar, as ScrollNav.layout places them. The widgets follow the chat's
+-- fade, the theme and whichever tab is showing, and the text is wrapped short
+-- of them so they never cover a letter or the composer row.
 --
--- Page Up, Page Down and Ctrl+Home / Ctrl+End never reach Lua as key events
--- while a text box has focus (the game's text entry takes them; only Escape
--- and Tab reach onOtherKey, and Lua's isKeyDown reads false), so they are
--- polled once a frame through Keyboard.isKeyDown, which reads the real key
--- state. The game does not act on them while a text box has focus.
+-- Page Up and Page Down (Ctrl for the oldest and newest line) never reach Lua
+-- as key events while a text box has focus (the game's text entry takes them;
+-- only Escape and Tab reach onOtherKey, and Lua's isKeyDown reads false), so
+-- they are polled once a frame through Keyboard.isKeyDown, which reads the real
+-- key state. The game moves the text caret for Home and End even with Ctrl held,
+-- so those keys are not used. The game does not act on the polled keys while a
+-- text box has focus, and they are ignored unless one does.
 require("ISUI/ISPanel")
 local Theme = require("BetterChat/UI/Theme")
 local Draw = require("BetterChat/UI/Draw")
 local ScrollNav = require("BetterChat/UI/ScrollNav")
 local History = require("BetterChat/UI/History")
-local Settings = require("BetterChat/UI/Settings")
 
 local Scroll = {}
+
+local state = {
+	chat = nil,
+	up = nil,
+	down = nil,
+	track = nil,
+	mode = "off",
+	bar = false,
+	shownButtons = false,
+	shownTrack = false,
+	layout = nil,
+	-- What the placed layout was computed from, so a frame with nothing
+	-- changed does no layout work and allocates nothing.
+	key = { mode = "", bar = false, tx = 0, ty = 0, tw = 0, th = 0, used = -1, bx = 0, by = 0, bw = 0, bh = 0 },
+	pageUp = {},
+	pageDown = {},
+}
+
+local function lineHeight(tab)
+	local font = tab.font or tab.defaultFont or UIFont.Small
+	return getTextManager():getFontFromEnum(font):getLineHeight()
+end
+
+-- Whether a chat text box (the message box or the recipient box) has focus.
+local function entryFocused(chat)
+	if chat.textEntry and chat.textEntry:isFocused() then
+		return true
+	end
+	for _, child in pairs(chat.children) do
+		if child.Type == "BCRecipientField" and child.entry and child.entry:isFocused() then
+			return true
+		end
+	end
+	return false
+end
+
+-- Scroll the tab on show: "top", "bottom", "pageUp" or "pageDown".
+function Scroll.act(action)
+	local chat = state.chat
+	local tab = chat and chat.chatText
+	if not tab then
+		return
+	end
+	if action == "top" then
+		History.revealAll(tab)
+	elseif action == "bottom" then
+		History.toBottom(tab)
+	end
+	tab:setYScroll(
+		ScrollNav.target(action, tab:getYScroll(), tab:getScrollHeight(), tab:getScrollAreaHeight(), lineHeight(tab))
+	)
+	if action == "pageUp" then
+		-- At the top of what is painted, paint older messages now so a held
+		-- key keeps going.
+		History.tick(chat)
+	end
+end
+
+-- The buttons ---------------------------------------------------------------
 
 local JumpButton = ISPanel:derive("BCJumpButton")
 
@@ -58,48 +120,98 @@ function JumpButton:onMouseUp(_x, _y)
 	return true
 end
 
-local state = {
-	chat = nil,
-	up = nil,
-	down = nil,
-	-- What the placed layout was computed from, so a frame with nothing
-	-- changed does no layout work and allocates nothing.
-	key = { mode = "", tx = 0, ty = 0, tw = 0, th = 0, bar = -1, bx = 0, by = 0, bw = 0, bh = 0 },
-	keys = { pageUp = {}, pageDown = {}, home = {}, ["end"] = {} },
-}
+-- The scroll bar --------------------------------------------------------------
 
-local function lineHeight(tab)
-	local font = tab.font or tab.defaultFont or UIFont.Small
-	return getTextManager():getFontFromEnum(font):getLineHeight()
+local Track = ISPanel:derive("BCScrollTrack")
+
+function Track:new()
+	local o = ISPanel.new(self, 0, 0, ScrollNav.TRACK_WIDTH, 40)
+	o.background = false
+	o.dragging = false
+	return o
 end
 
--- Scroll the tab on show: "top", "bottom", "pageUp" or "pageDown".
-function Scroll.act(action)
-	local chat = state.chat
-	local tab = chat and chat.chatText
-	if not tab then
+-- The thumb's top and height for the tab on show.
+function Track:thumb()
+	local tab = state.chat.chatText
+	return ScrollNav.thumb(self.height, tab:getScrollHeight(), tab:getScrollAreaHeight(), tab:getYScroll())
+end
+
+function Track:prerender()
+	local t = Theme.get()
+	Draw.fill(self, 0, 0, self.width, self.height, t.input)
+	Draw.frame(self, 0, 0, self.width, self.height, t.inputBorder)
+	local tab = state.chat.chatText
+	if not tab or not ScrollNav.scrollable(tab:getScrollHeight(), tab:getScrollAreaHeight()) then
 		return
 	end
-	if action == "top" then
-		History.revealAll(tab)
-	elseif action == "bottom" then
-		History.settle(tab)
+	local top, h = self:thumb()
+	local c = t.dim
+	if self.dragging then
+		c = t.accent
+	elseif self:isMouseOver() then
+		c = t.text
 	end
-	local to =
-		ScrollNav.target(action, tab:getYScroll(), tab:getScrollHeight(), tab:getScrollAreaHeight(), lineHeight(tab))
+	Draw.fill(self, 2, top + 1, self.width - 4, h - 2, c, 0.55)
+end
+
+function Track:onMouseDown(_x, y)
+	local tab = state.chat.chatText
+	if not tab or not ScrollNav.scrollable(tab:getScrollHeight(), tab:getScrollAreaHeight()) then
+		return true
+	end
+	local top, h = self:thumb()
+	if y >= top and y < top + h then
+		self.dragging, self.grab = true, y - top
+		self:setCapture(true)
+	elseif y < top then
+		Scroll.act("pageUp")
+	else
+		Scroll.act("pageDown")
+	end
+	return true
+end
+
+function Track:drag()
+	local tab = state.chat.chatText
+	local _, h = self:thumb()
+	local to = ScrollNav.offsetFromThumb(
+		self:getMouseY() - self.grab,
+		self.height,
+		h,
+		tab:getScrollHeight(),
+		tab:getScrollAreaHeight()
+	)
 	tab:setYScroll(to)
-	if action == "pageUp" then
-		-- At the top of what is painted, paint older messages now so a held
-		-- key keeps going.
-		History.tick(chat)
+end
+
+function Track:onMouseMove(_dx, _dy)
+	if self.dragging then
+		self:drag()
 	end
 end
 
-local function placeButton(button, at, size)
-	button:setX(at.x)
-	button:setY(at.y)
-	button:setWidth(size)
-	button:setHeight(size)
+function Track:onMouseMoveOutside(dx, dy)
+	self:onMouseMove(dx, dy)
+end
+
+function Track:onMouseUp(_x, _y)
+	self.dragging = false
+	self:setCapture(false)
+	return true
+end
+
+function Track:onMouseUpOutside(x, y)
+	self:onMouseUp(x, y)
+end
+
+-- Layout -------------------------------------------------------------------
+
+local function place(widget, x, y, w, h)
+	widget:setX(x)
+	widget:setY(y)
+	widget:setWidth(w)
+	widget:setHeight(h)
 end
 
 -- The width kept clear at the right of the text, per tab. Vanilla's own
@@ -113,7 +225,7 @@ local function applyReserve(tab, reserve)
 	end
 end
 
-local function layoutButtons(chat, tab, mode)
+local function layoutWidgets(chat, tab)
 	local key = state.key
 	local ax, ay = chat:getAbsoluteX(), chat:getAbsoluteY()
 	local tx, ty = tab:getAbsoluteX() - ax, tab:getAbsoluteY() - ay
@@ -126,12 +238,13 @@ local function layoutButtons(chat, tab, mode)
 		used = bx + 1 + panel:getWidthOfAllTabs()
 	end
 	if
-		key.mode == mode
+		key.mode == state.mode
+		and key.bar == state.bar
 		and key.tx == tx
 		and key.ty == ty
 		and key.tw == tw
 		and key.th == th
-		and key.bar == used
+		and key.used == used
 		and key.bx == bx
 		and key.by == by
 		and key.bw == bw
@@ -139,14 +252,20 @@ local function layoutButtons(chat, tab, mode)
 	then
 		return state.layout
 	end
-	key.mode, key.tx, key.ty, key.tw, key.th = mode, tx, ty, tw, th
-	key.bar, key.bx, key.by, key.bw, key.bh = used, bx, by, bw, bh
-	local bar = hasBar and { x = bx, y = by, w = bw, h = bh, used = used } or nil
-	local layout = ScrollNav.layout(mode, { x = tx, y = ty, w = tw, h = th }, bar)
+	key.mode, key.bar, key.tx, key.ty, key.tw, key.th = state.mode, state.bar, tx, ty, tw, th
+	key.used, key.bx, key.by, key.bw, key.bh = used, bx, by, bw, bh
+	local tabBar = hasBar and { x = bx, y = by, w = bw, h = bh, used = used } or nil
+	local layout = ScrollNav.layout(state.mode, state.bar, { x = tx, y = ty, w = tw, h = th }, tabBar)
 	state.layout = layout
 	if layout then
-		placeButton(state.up, layout.up, layout.size)
-		placeButton(state.down, layout.down, layout.size)
+		if layout.up then
+			place(state.up, layout.up.x, layout.up.y, layout.size, layout.size)
+			place(state.down, layout.down.x, layout.down.y, layout.size, layout.size)
+		end
+		if layout.track then
+			local t = layout.track
+			place(state.track, t.x, t.y, t.w, t.h)
+		end
 	end
 	for _, other in ipairs(chat.tabs or {}) do
 		applyReserve(other, layout and layout.reserve or 0)
@@ -154,62 +273,82 @@ local function layoutButtons(chat, tab, mode)
 	return layout
 end
 
-local function pollKeys()
+local function show(up, track)
+	if state.shownButtons ~= up then
+		state.up:setVisible(up)
+		state.down:setVisible(up)
+		state.shownButtons = up
+	end
+	if state.shownTrack ~= track then
+		state.track:setVisible(track)
+		state.shownTrack = track
+	end
+end
+
+-- Keys ---------------------------------------------------------------------
+
+local function poll(chat, keyState, name, code, ctrl, now)
+	if ScrollNav.keyStep(keyState, Keyboard.isKeyDown(code), now) and entryFocused(chat) then
+		Scroll.act(ScrollNav.keyAction(name, ctrl))
+	end
+end
+
+local function pollKeys(chat)
 	local now = getTimestampMs()
-	if not ISChat.focused then
-		for _, s in pairs(state.keys) do
-			ScrollNav.keyStep(s, false, now)
-		end
-		return
-	end
 	local ctrl = Keyboard.isKeyDown(Keyboard.KEY_LCONTROL) or Keyboard.isKeyDown(Keyboard.KEY_RCONTROL)
-	local keys = state.keys
-	local function poll(name, code)
-		if ScrollNav.keyStep(keys[name], Keyboard.isKeyDown(code), now) then
-			local action = ScrollNav.keyAction(name, ctrl)
-			if action then
-				Scroll.act(action)
-			end
-		end
-	end
-	poll("pageUp", Keyboard.KEY_PRIOR)
-	poll("pageDown", Keyboard.KEY_NEXT)
-	poll("home", Keyboard.KEY_HOME)
-	poll("end", Keyboard.KEY_END)
+	poll(chat, state.pageUp, "pageUp", Keyboard.KEY_PRIOR, ctrl, now)
+	poll(chat, state.pageDown, "pageDown", Keyboard.KEY_NEXT, ctrl, now)
 end
 
 local function tick(chat)
 	local tab = chat.chatText
 	if not tab or not chat:getIsVisible() then
-		state.up:setVisible(false)
-		state.down:setVisible(false)
+		show(false, false)
 		return
 	end
 	History.tick(chat)
-	pollKeys()
-	local mode = Settings.jumpButtons()
-	local layout = mode ~= "off" and layoutButtons(chat, tab, mode) or nil
-	if mode == "off" and state.key.mode ~= "off" then
-		state.key.mode = "off"
-		state.layout = nil
-		for _, other in ipairs(chat.tabs or {}) do
-			applyReserve(other, 0)
-		end
-	end
-	local alpha = chat:calcAlpha(ISChat.minControlOpaque, ISChat.maxGeneralOpaque, chat.fade:fraction())
-	local show = layout ~= nil and alpha > 0.02
-	state.up:setVisible(show)
-	state.down:setVisible(show)
-	if not show then
+	pollKeys(chat)
+	if state.mode == "off" and not state.bar then
+		show(false, false)
 		return
 	end
-	-- The tab beside a new one can have a different margin before the next
-	-- layout change; keep the one on show right.
-	applyReserve(tab, layout.reserve)
-	state.up.bcAlpha, state.down.bcAlpha = alpha, alpha
-	local y, scrollH, areaH = tab:getYScroll(), tab:getScrollHeight(), tab:getScrollAreaHeight()
-	state.up.disabled = ScrollNav.atTop(y) and #tab.chatTextLines >= #tab.chatMessages
-	state.down.disabled = ScrollNav.atBottom(y, scrollH, areaH)
+	local layout = layoutWidgets(chat, tab)
+	local alpha = layout and chat:calcAlpha(ISChat.minControlOpaque, ISChat.maxGeneralOpaque, chat.fade:fraction()) or 0
+	if not layout or alpha <= 0.02 then
+		show(false, false)
+		return
+	end
+	if layout.reserve and tab.marginRight ~= math.max(tab.bcBaseMargin or 0, layout.reserve) then
+		applyReserve(tab, layout.reserve)
+	end
+	local hasButtons, hasTrack = layout.up ~= nil, layout.track ~= nil
+	show(hasButtons, hasTrack)
+	local y, scrollH, area = tab:getYScroll(), tab:getScrollHeight(), tab:getScrollAreaHeight()
+	if hasButtons then
+		state.up.bcAlpha, state.down.bcAlpha = alpha, alpha
+		state.up.disabled = ScrollNav.atTop(y) and #tab.chatTextLines >= #tab.chatMessages
+		state.down.disabled = ScrollNav.atBottom(y, scrollH, area)
+	end
+	if hasTrack then
+		state.track.bcAlpha = alpha
+	end
+end
+
+-- Apply the settings: where the buttons go and whether the bar shows. The three
+-- modes that put the buttons at the bar's ends show the bar too.
+function Scroll.configure(mode, bar)
+	state.mode = mode
+	state.bar = bar or mode == "ends" or mode == "top" or mode == "bottom"
+	local chat = state.chat
+	if chat then
+		-- Wrap or unwrap the text now rather than at the next layout change.
+		state.key.mode = ""
+		if chat.chatText and mode == "off" and not state.bar then
+			for _, tab in ipairs(chat.tabs or {}) do
+				applyReserve(tab, 0)
+			end
+		end
+	end
 end
 
 function Scroll.attach(chat)
@@ -219,11 +358,12 @@ function Scroll.attach(chat)
 	state.chat = chat
 	state.up = JumpButton:new("up")
 	state.down = JumpButton:new("down")
-	for _, button in ipairs({ state.up, state.down }) do
-		button:initialise()
-		button:instantiate()
-		button:setVisible(false)
-		chat:addChild(button)
+	state.track = Track:new()
+	for _, widget in ipairs({ state.up, state.down, state.track }) do
+		widget:initialise()
+		widget:instantiate()
+		widget:setVisible(false)
+		chat:addChild(widget)
 	end
 	local prerender = chat.prerender
 	chat.prerender = function(self)

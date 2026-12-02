@@ -19,28 +19,52 @@ assert(N.atBottom(-800, 1000, 200) and N.atBottom(-799, 1000, 200) and not N.atB
 assert(N.atBottom(0, 150, 200), "text that fits is at its bottom")
 assert(N.scrollable(1000, 200) and not N.scrollable(200, 200))
 
--- Layouts for a 480 x 150 text area at (0, 40), 18 px buttons, 2 px apart.
+-- Layouts for a 480 x 150 text area at (0, 40), 18 px buttons 2 px apart and a
+-- 12 px track centred in the 18 px column (x = 462 + 3).
 local text = { x = 0, y = 40, w = 480, h = 150 }
 local function at(p)
 	return p.x .. "," .. p.y
 end
-local ends = N.layout("ends", text, nil)
+local function rect(r)
+	return r.x .. "," .. r.y .. "," .. r.w .. "," .. r.h
+end
+local ends = N.layout("ends", true, text, nil)
 assert(at(ends.up) == "462,40" and at(ends.down) == "462,172" and ends.reserve == 19)
-local top = N.layout("top", text, nil)
-assert(at(top.up) == "462,40" and at(top.down) == "462,60" and top.reserve == 19)
-local bottom = N.layout("bottom", text, nil)
-assert(at(bottom.up) == "462,152" and at(bottom.down) == "462,172" and bottom.reserve == 19)
-assert(N.layout("off", text, nil) == nil and N.layout(nil, text, nil) == nil)
+assert(rect(ends.track) == "465,60,12,110", "the track runs between the buttons")
+local top = N.layout("top", true, text, nil)
+assert(at(top.up) == "462,40" and at(top.down) == "462,60" and rect(top.track) == "465,80,12,110")
+local bottom = N.layout("bottom", true, text, nil)
+assert(at(bottom.up) == "462,152" and at(bottom.down) == "462,172" and rect(bottom.track) == "465,40,12,110")
+assert(N.layout("off", false, text, nil) == nil and N.layout(nil, false, text, nil) == nil)
+local barOnly = N.layout("off", true, text, nil)
+assert(barOnly.up == nil and barOnly.down == nil and rect(barOnly.track) == "465,40,12,150" and barOnly.reserve == 19)
 
 -- Beside the tabs: right-aligned in the bar, centred in its height, and
 -- nothing is drawn over a tab.
-local bar = { x = 0, y = 22, w = 480, h = 20, used = 100 }
-local tabs = N.layout("tabs", text, bar)
-assert(at(tabs.up) == "441,23" and at(tabs.down) == "461,23" and tabs.reserve == 0)
-assert(N.layout("tabs", text, { x = 0, y = 22, w = 480, h = 20, used = 450 }) == nil, "tabs fill the bar")
-assert(N.layout("tabs", text, { x = 0, y = 22, w = 480, h = 10, used = 100 }) == nil, "bar too short")
-local single = N.layout("tabs", text, nil)
-assert(at(single.up) == at(top.up) and at(single.down) == at(top.down), "no bar: the top of the text")
+local tabBar = { x = 0, y = 22, w = 480, h = 20, used = 100 }
+local tabs = N.layout("tabs", false, text, tabBar)
+assert(at(tabs.up) == "441,23" and at(tabs.down) == "461,23" and tabs.reserve == 0 and tabs.track == nil)
+local tabsBar = N.layout("tabs", true, text, tabBar)
+assert(at(tabsBar.up) == "441,23" and rect(tabsBar.track) == "465,40,12,150" and tabsBar.reserve == 19)
+local full = { x = 0, y = 22, w = 480, h = 20, used = 450 }
+assert(N.layout("tabs", false, text, full) == nil, "tabs fill the bar")
+assert(N.layout("tabs", true, text, full).up == nil and N.layout("tabs", true, text, full).track, "bar only")
+assert(N.layout("tabs", false, text, { x = 0, y = 22, w = 480, h = 10, used = 100 }) == nil, "bar too short")
+local single = N.layout("tabs", true, text, nil)
+assert(at(single.up) == at(top.up) and at(single.down) == at(top.down), "no tab bar: the top of the text")
+
+-- The thumb in a 110 px track for 1000 px of text in a 200 px area: 110 * 200 / 1000 = 22 px tall,
+-- at 0 for the oldest line, 88 (the free 110 - 22) for the newest, half way for half way.
+local function thumb(y, scrollH)
+	local t, h = N.thumb(110, scrollH or 1000, 200, y)
+	return t .. "," .. h
+end
+assert(thumb(0) == "0,22" and thumb(-800) == "88,22" and thumb(-400) == "44,22")
+assert(thumb(0, 100000) == "0,14", "a thumb is never thinner than 14 px")
+assert(thumb(0, 150) == "0,110", "text that fits fills the track")
+assert(N.offsetFromThumb(44, 110, 22, 1000, 200) == -400)
+assert(N.offsetFromThumb(-5, 110, 22, 1000, 200) == 0 and N.offsetFromThumb(200, 110, 22, 1000, 200) == -800)
+assert(N.offsetFromThumb(10, 22, 22, 1000, 200) == 0)
 
 -- Press, hold, repeat: fires on the press, again after 400 ms, then every 90.
 local s = {}
@@ -53,6 +77,6 @@ assert(N.keyStep(s, true, 490) == true)
 assert(N.keyStep(s, false, 500) == false)
 assert(N.keyStep(s, true, 501) == true, "a new press fires at once")
 
-assert(N.keyAction("pageUp", false) == "pageUp" and N.keyAction("pageDown", true) == "pageDown")
-assert(N.keyAction("home", false) == nil and N.keyAction("end", false) == nil, "plain Home and End stay with the text box")
-assert(N.keyAction("home", true) == "top" and N.keyAction("end", true) == "bottom")
+assert(N.keyAction("pageUp", false) == "pageUp" and N.keyAction("pageDown", false) == "pageDown")
+assert(N.keyAction("pageUp", true) == "top" and N.keyAction("pageDown", true) == "bottom")
+assert(N.keyAction("home", true) == nil and N.keyAction("end", true) == nil, "the game moves the caret for Home and End")

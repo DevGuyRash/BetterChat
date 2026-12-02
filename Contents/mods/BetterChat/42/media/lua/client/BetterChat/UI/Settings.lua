@@ -64,7 +64,7 @@ end
 
 -- How many chat lines each tab keeps (History.SIZES).
 function Settings.keptLines()
-	return History.SIZES[value("keptLines") or 1] or History.BASE
+	return History.SIZES[value("keptLines") or 1] or History.SIZES[1]
 end
 
 function Settings.flag(id)
@@ -138,10 +138,16 @@ function Settings.register()
 	end
 
 	options:addTitle("Chat window")
+	options:addTickBox(
+		"scrollBar",
+		"Show a scroll bar",
+		false,
+		"A themed scroll bar at the right of the chat text: drag the thumb or click the track to page. Vanilla hides it. The jump button placements below that sit at the bar's ends show it too."
+	)
 	local jump = options:addComboBox(
 		"jumpButtons",
 		"Jump to top/bottom buttons",
-		"Two small arrow buttons that scroll the chat to its oldest or newest line. They follow the chat's fade and theme. With a single chat tab there is no tab bar, so 'Beside the chat tabs' puts them at the top of the text; if the tabs fill the bar they are not shown.\nPage Up, Page Down, Ctrl+Home and Ctrl+End scroll the chat while you are typing in it, with or without the buttons."
+		"Two small arrow buttons that scroll the chat to its oldest or newest line. At both ends of the scroll bar, Bottom only and Top only put them in the bar's column and show the bar. Beside the chat tabs puts them in the tab bar; with a single tab there is no tab bar, so they go to the top of the text, and if the tabs fill the bar they are not shown.\nPage Up and Page Down scroll a page, and with Ctrl jump to the oldest or newest line, while you are typing in the chat, with or without the buttons."
 	)
 	jump:addItem("Off", true)
 	jump:addItem("At both ends of the scroll bar")
@@ -151,10 +157,10 @@ function Settings.register()
 	local kept = options:addComboBox(
 		"keptLines",
 		"Chat lines kept per tab",
-		"How far back you can scroll in each chat tab. 50 is the game's own limit. The chat only lays out the newest lines until you scroll up to the top, so reading new messages costs the same; scrolling back through 500 lines on a busy server costs more per message, and a jump to the top lays out all of them at once."
+		"How far back you can scroll in each chat tab. 50 is the game's own limit; 500 is the most offered (a choice: the game's chat text panel shows no more). A tab lays out only its newest lines until you scroll up to its top, so reading new messages costs what it always did; scrolling back through many lines on a busy server costs more, and a jump to the top lays out all of them at once. This also limits how many messages the chat holds for a timestamp, tag or font change to redraw: vanilla holds every message since you joined, this holds at most the size chosen here, even at 50."
 	)
 	for i, n in ipairs(History.SIZES) do
-		kept:addItem(n == History.BASE and (n .. " (game default)") or tostring(n), i == 1)
+		kept:addItem(n == History.SIZES[1] and (n .. " (game default)") or tostring(n), i == 1)
 	end
 
 	options:addTitle("Composer")

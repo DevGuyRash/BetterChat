@@ -44,6 +44,7 @@ local function applySettings()
 	if UI.attachedTo then
 		applyLayout()
 		History.setKept(UI.attachedTo, Settings.keptLines())
+		Scroll.configure(Settings.jumpButtons(), Settings.flag("scrollBar"))
 	end
 end
 

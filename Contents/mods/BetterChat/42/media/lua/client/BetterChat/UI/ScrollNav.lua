@@ -1,6 +1,6 @@
 -- Pure arithmetic for scrolling the chat: where a jump or a page lands, where
--- the jump buttons sit, and when a held key repeats. Plain numbers in, plain
--- numbers out; nothing here calls the game.
+-- the scroll bar, its thumb and the jump buttons sit, and when a held key
+-- repeats. Plain numbers in, plain numbers out; nothing here calls the game.
 --
 -- Scroll offsets follow the game's convention: 0 is the oldest line at the
 -- top and -(scrollHeight - areaHeight) is the newest at the bottom.
@@ -11,6 +11,8 @@ ScrollNav.MODES = { "off", "ends", "bottom", "top", "tabs" }
 
 ScrollNav.SIZE = 18
 ScrollNav.GAP = 2
+ScrollNav.TRACK_WIDTH = 12
+ScrollNav.MIN_THUMB = 14
 
 local function range(scrollH, areaH)
 	local r = scrollH - areaH
@@ -60,58 +62,103 @@ function ScrollNav.target(action, y, scrollH, areaH, lineH)
 	return to
 end
 
--- Where the two buttons go, in the chat window's own coordinates.
--- `text` is the text area { x, y, w, h }; `bar` is the tab bar
--- { x, y, w, h, used } (`used` is the right edge of the last tab), or nil
--- when the chat has a single tab and so no bar. Returns nil for "off" or when
--- the buttons would not fit, else { up = { x, y }, down = { x, y }, size,
--- reserve } where `reserve` is the width at the right of the text kept free
--- so the buttons never cover a letter.
-function ScrollNav.layout(mode, text, bar)
-	if mode == "off" or mode == nil then
-		return nil
+-- The scroll bar's thumb in a track `trackH` tall: its top and height. The
+-- thumb is as tall as the visible share of the text, never thinner than
+-- MIN_THUMB, and sits where the offset is within the scrollable range.
+function ScrollNav.thumb(trackH, scrollH, areaH, y)
+	local span = range(scrollH, areaH)
+	if span == 0 or trackH <= 0 then
+		return 0, trackH
 	end
+	local h = math.floor(trackH * areaH / scrollH)
+	if h < ScrollNav.MIN_THUMB then
+		h = ScrollNav.MIN_THUMB
+	end
+	if h > trackH then
+		h = trackH
+	end
+	local top = math.floor((trackH - h) * (-y / span) + 0.5)
+	return top, h
+end
+
+-- The offset for a thumb dragged so its top is at `top` in the track.
+function ScrollNav.offsetFromThumb(top, trackH, thumbH, scrollH, areaH)
+	local free = trackH - thumbH
+	if free <= 0 then
+		return 0
+	end
+	local share = top / free
+	if share < 0 then
+		share = 0
+	elseif share > 1 then
+		share = 1
+	end
+	return -share * range(scrollH, areaH)
+end
+
+-- Where the pieces go, in the chat window's own coordinates.
+-- `mode` is where the jump buttons sit (MODES) and `bar` whether the scroll
+-- bar is shown (the three modes that put the buttons at the bar's ends show
+-- it too). `text` is the text area { x, y, w, h}; `tabBar` is the tab bar
+-- { x, y, w, h, used } (`used` is the right edge of the last tab), or nil
+-- when the chat has a single tab and so no bar.
+--
+-- Returns nil when nothing is drawn, else { up = {x, y}|nil, down = {x, y}|nil,
+-- track = {x, y, w, h}|nil, size, reserve }, where `reserve` is the width at
+-- the right of the text kept free so nothing covers a letter.
+function ScrollNav.layout(mode, bar, text, tabBar)
+	mode = mode or "off"
 	local size, gap = ScrollNav.SIZE, ScrollNav.GAP
 	local right = text.x + text.w - size
+	local trackX = right + math.floor((size - ScrollNav.TRACK_WIDTH) / 2)
+	local out = { size = size, reserve = size + 1 }
+	local function track(from, to)
+		if to - from >= ScrollNav.MIN_THUMB then
+			out.track = { x = trackX, y = from, w = ScrollNav.TRACK_WIDTH, h = to - from }
+		end
+	end
+	local top, bottom = text.y, text.y + text.h
 	if mode == "tabs" then
-		if bar then
-			local down = bar.x + bar.w - size - 1
+		if tabBar then
+			local down = tabBar.x + tabBar.w - size - 1
 			local up = down - size - gap
 			-- Buttons that would sit on a tab are not drawn.
-			if bar.h < size or up - gap < bar.used then
+			if tabBar.h >= size and up - gap >= tabBar.used then
+				local y = tabBar.y + math.floor((tabBar.h - size) / 2)
+				out.up, out.down = { x = up, y = y }, { x = down, y = y }
+			end
+			if bar then
+				track(top, bottom)
+			else
+				out.reserve = 0
+			end
+			if not (bar or out.up) then
 				return nil
 			end
-			local y = bar.y + math.floor((bar.h - size) / 2)
-			return { up = { x = up, y = y }, down = { x = down, y = y }, size = size, reserve = 0 }
+			return out
 		end
 		-- A single tab has no bar to sit in: use the top of the text instead.
 		mode = "top"
 	end
-	local reserve = size + 1
 	if mode == "ends" then
-		return {
-			up = { x = right, y = text.y },
-			down = { x = right, y = text.y + text.h - size },
-			size = size,
-			reserve = reserve,
-		}
+		out.up = { x = right, y = top }
+		out.down = { x = right, y = bottom - size }
+		track(top + size + gap, bottom - size - gap)
 	elseif mode == "top" then
-		return {
-			up = { x = right, y = text.y },
-			down = { x = right, y = text.y + size + gap },
-			size = size,
-			reserve = reserve,
-		}
+		out.up = { x = right, y = top }
+		out.down = { x = right, y = top + size + gap }
+		track(top + 2 * size + 2 * gap, bottom)
 	elseif mode == "bottom" then
-		local down = text.y + text.h - size
-		return {
-			up = { x = right, y = down - size - gap },
-			down = { x = right, y = down },
-			size = size,
-			reserve = reserve,
-		}
+		local down = bottom - size
+		out.up = { x = right, y = down - size - gap }
+		out.down = { x = right, y = down }
+		track(top, down - size - 2 * gap)
+	elseif bar then
+		track(top, bottom)
+	else
+		return nil
 	end
-	return nil
+	return out
 end
 
 local REPEAT_DELAY_MS, REPEAT_EVERY_MS = 400, 90
@@ -135,18 +182,15 @@ function ScrollNav.keyStep(state, down, now)
 	return false
 end
 
--- Which action a polled key means: Page Up, Page Down, and Ctrl+Home or
--- Ctrl+End for the oldest and newest line. Plain Home and End stay with the
--- text box.
+-- Which action a polled key means: Page Up and Page Down scroll a page, and
+-- with Ctrl jump to the oldest and newest line. The game moves the caret for
+-- Home and End even with Ctrl held, so those keys are left alone.
 function ScrollNav.keyAction(key, ctrl)
-	if key == "pageUp" or key == "pageDown" then
-		return key
+	if key == "pageUp" then
+		return ctrl and "top" or "pageUp"
 	end
-	if ctrl and key == "home" then
-		return "top"
-	end
-	if ctrl and key == "end" then
-		return "bottom"
+	if key == "pageDown" then
+		return ctrl and "bottom" or "pageDown"
 	end
 	return nil
 end
