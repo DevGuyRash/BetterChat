@@ -19,10 +19,8 @@ local PAD = 4
 local BUTTON_W = 18
 -- The clear button (x) inside the name box, shown on hover or focus.
 local CLEAR_W = 14
-local MIN_W = 56
-local MAX_W = 220
--- The share of the room left of the message box that the name box takes.
-local SHARE = 0.34
+-- Layout.row decides the width; this is only the width before the first layout.
+local MIN_W = 90
 
 -- hooks: onSubmit() moves focus to the message, onEscape() returns to the
 -- message without closing the chat, onActivate() makes the chat take the
@@ -34,6 +32,8 @@ function RecipientField:new(x, y, h, hooks)
 	o.background = false
 	o.ghost = nil
 	o.ghostLoose = false
+	-- Counts every change of the suggestion; shownSerial is the one last drawn in full.
+	o.ghostSerial = 0
 	o.picker = nil
 	return o
 end
@@ -133,13 +133,6 @@ function RecipientField:textWidth()
 	return self.width - PAD - BUTTON_W - CLEAR_W - (self.inset or 2) * 2
 end
 
--- The width for a row with `room` pixels between the stream box and the right
--- edge: a fixed share of it, within limits. It never follows the name, so the
--- row does not move while Tab cycles through names.
-function RecipientField.widthFor(room)
-	return math.max(MIN_W, math.min(MAX_W, math.floor(room * SHARE)))
-end
-
 function RecipientField:setWidth(w)
 	ISPanel.setWidth(self, w)
 	if self.entry then
@@ -175,6 +168,7 @@ end
 function RecipientField:updateGhost()
 	local typed = self.entry:getInternalText() or ""
 	self.ghost, self.ghostLoose, self.ghostRest = nil, false, nil
+	self.ghostSerial, self.shownSerial = self.ghostSerial + 1, nil
 	if typed == "" then
 		return
 	end
@@ -217,10 +211,11 @@ function RecipientField:clear()
 	Port.resetCompletion()
 end
 
--- Take the suggestion, but only one that is drawn: Right must never accept a name
--- the player could not see.
+-- Take the suggestion, but only one that is drawn in full, as it stands now:
+-- Right must never accept a name the player could not see (an ellipsis is not
+-- the name) or one that changed since it was drawn. (Tab passes `any`.)
 function RecipientField:acceptGhost(any)
-	if self.ghost and (any or self.ghostShown) then
+	if self.ghost and (any or self.shownSerial == self.ghostSerial) then
 		self:setName(self.ghost)
 		return true
 	end
@@ -385,12 +380,15 @@ function RecipientField:prerender()
 		Draw.text(self, self:fitted("nameFit", font, name, room), PAD + self.inset, ty, accent, font)
 	end
 	local endX = PAD + self.inset + nameW
-	self.ghostShown = false
 	if self.ghost and focused and self.ghostRest then
 		local avail = PAD + self.inset + room - endX
 		if avail > 8 then
-			self.ghostShown = true
-			Draw.text(self, self:fitted("ghostFit", font, self.ghostRest, avail), endX, ty, t.faint, font)
+			local shown = self:fitted("ghostFit", font, self.ghostRest, avail)
+			Draw.text(self, shown, endX, ty, t.faint, font)
+			-- Only a suggestion drawn whole counts as seen.
+			self.shownSerial = shown == self.ghostRest and self.ghostSerial or nil
+		else
+			self.shownSerial = nil
 		end
 	end
 	-- Clear button: only when there is a name to clear, and only when the

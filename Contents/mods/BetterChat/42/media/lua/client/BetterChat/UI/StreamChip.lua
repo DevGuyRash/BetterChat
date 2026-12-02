@@ -149,9 +149,20 @@ function StreamChip:currentStream()
 	return streamById(comp.stream)
 end
 
+-- The label shown: the stream's name, or its first three letters when the row is
+-- too narrow for the whole word (see Layout.row).
+local SHORT_LETTERS = 3
 function StreamChip:label()
 	local s = self:currentStream()
-	return s and s.label or "..."
+	local label = s and s.label or "..."
+	if self.short then
+		return string.sub(label, 1, SHORT_LETTERS)
+	end
+	return label
+end
+
+function StreamChip:setShort(short)
+	self.short = short
 end
 
 -- The font of the chat's own font-size setting, not the theme's.
@@ -162,7 +173,7 @@ end
 -- Width the chip needs for its longest stream label, so it does not change
 -- width while Tab cycles streams. Recomputed only when the font or a label
 -- changes; the check itself builds nothing.
-function StreamChip:preferredWidth()
+function StreamChip:widths()
 	local font = self:font()
 	local list = Port.streams()
 	local labels = self.widthLabels
@@ -177,15 +188,18 @@ function StreamChip:preferredWidth()
 	end
 	if not same then
 		labels = {}
-		local widest = 0
+		local widest, widestShort = 0, 0
+		local tm = getTextManager()
 		for i = 1, #list do
 			labels[i] = list[i].label
-			widest = math.max(widest, getTextManager():MeasureStringX(font, list[i].label))
+			widest = math.max(widest, tm:MeasureStringX(font, list[i].label))
+			widestShort = math.max(widestShort, tm:MeasureStringX(font, string.sub(list[i].label, 1, SHORT_LETTERS)))
 		end
 		self.widthLabels, self.widthFont = labels, font
-		self.widthValue = widest + PAD * 2 + CARET * 2 + 4
+		self.widthFull = widest + PAD * 2 + CARET * 2 + 4
+		self.widthShort = widestShort + PAD * 2 + CARET * 2 + 4
 	end
-	return self.widthValue or 40
+	return self.widthFull or 40, self.widthShort or 40
 end
 
 function StreamChip:prerender()

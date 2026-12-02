@@ -55,7 +55,7 @@ local function commandFor(name)
 end
 
 -- The roster section for a name: the freshest observation's source.
-local function sourceOf(row)
+local function sourceOf(row, now)
 	local best, at = "author", -1
 	for source, t in pairs(row.sources or {}) do
 		if t > at then
@@ -63,6 +63,11 @@ local function sourceOf(row)
 		end
 	end
 	if best == "author" then
+		return "seen"
+	end
+	-- A name seen only in a scoreboard reply that has gone stale is not known
+	-- to be online: it is listed as seen, like a name from chat.
+	if not BetterChatRoster.confirmedOnline(row.sources, now) then
 		return "seen"
 	end
 	return best
@@ -212,7 +217,7 @@ function api.roster(query)
 	for _, r in ipairs(BetterChat.roster(query, "recent")) do
 		rows[#rows + 1] = {
 			username = r.name,
-			source = sourceOf(r),
+			source = sourceOf(r, now),
 			seenAgo = r.lastSeen and math.max(0, math.floor((now - r.lastSeen) / 1000)) or nil,
 			pinned = pinned[r.name] == true,
 			recent = recent[r.name] == true,

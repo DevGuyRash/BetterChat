@@ -108,3 +108,16 @@ end
 assert(left == 0, "the three candidates came out in turn")
 B.snapshot("nearby", { Bobby = 4 })
 assert(B.cycle("Bob", 1) == "Bobby")
+
+-- Suggesting never disturbs the Tab cycle's place.
+B.snapshot("nearby", { Bobby = 5, Bobbie = 5, Bobcat = 5, Zed = 5 })
+local one = B.cycle("Bob", 1)
+assert(B.suggest("Z") == "Zed" and B.suggest("Bobb") ~= nil and B.suggest("qq") == nil)
+local two = B.cycle("Bob", 1)
+assert(one ~= two, "suggesting restarted the Tab cycle")
+
+-- A name seen only in a scoreboard reply is online while the reply is fresh.
+assert(R.confirmedOnline({ scoreboard = 1000 }, 1000 + R.SCOREBOARD_FRESH_MS))
+assert(not R.confirmedOnline({ scoreboard = 1000 }, 1000 + R.SCOREBOARD_FRESH_MS + 1))
+assert(R.confirmedOnline({ nearby = 1, scoreboard = 1 }, 10 ^ 9))
+assert(not R.confirmedOnline({ author = 1000 }, 1000) and not R.confirmedOnline(nil, 0))

@@ -17,9 +17,6 @@ local rosterVersion = 0
 -- The game's clock, bound with the send gate; the pre-fill needs it to tell a
 -- fresh scoreboard reply from a stale one.
 local clock = nil
--- A scoreboard reply vouches for who is online for its refresh interval (30 s)
--- plus a margin; after that a name seen only there is not known to be online.
-local SCOREBOARD_FRESH_MS = 45000
 
 local function copyDraft(d)
 	local copy = { stream = d.stream, recipient = d.recipient, message = d.message }
@@ -136,7 +133,7 @@ function B.rosterVersion()
 end
 
 -- The most recent whisper partner, when confirmed online: in the nearby list as
--- of now, or in a scoreboard reply no older than SCOREBOARD_FRESH_MS. Otherwise
+-- of now, or in a scoreboard reply no older than BetterChatRoster.SCOREBOARD_FRESH_MS. Otherwise
 -- nil. Only whispers the game accepted from this player count, plus incoming
 -- ones once the engine classifies them (it does not yet, so none do).
 -- See BetterChatRoster.lastPartner.
@@ -151,7 +148,7 @@ function B.lastWhisperPartner()
 	if clock then
 		local now = clock()
 		for name, at in pairs(sources.scoreboard) do
-			if now - at <= SCOREBOARD_FRESH_MS then
+			if now - at <= BetterChatRoster.SCOREBOARD_FRESH_MS then
 				online[name] = true
 			end
 		end
@@ -197,6 +194,23 @@ function B.resetSession()
 	setDraft({ stream = "say", recipient = "", message = "" })
 end
 
+-- The ranked names starting with `prefix`, from every source and the whispers
+-- sent. A fresh lookup each time; the Tab cycle and the suggestion each keep
+-- their own copy so one never disturbs the other.
+local function completionRows(prefix)
+	local partners, attemptedAt = {}, {}
+	for i, attempt in ipairs(histories.whisper or {}) do
+		if attempt.outcome == "handed-to-game" then
+			partners[attempt.recipient] = i
+			attemptedAt[attempt.recipient] = attempt.at
+		end
+	end
+	B.refreshRoster()
+	local completionSources =
+		{ nearby = sources.nearby, scoreboard = sources.scoreboard, author = sources.author, partner = attemptedAt }
+	return BetterChatRoster.search(completionSources, prefix, "recent", partners)
+end
+
 local function matches(prefix)
 	local refresh = prefix ~= cycle.prefix or #cycle.rows == 0 or cycle.version ~= rosterVersion
 	if not refresh and cursor == 0 and cycle.rows[1].name ~= prefix then
@@ -211,21 +225,7 @@ local function matches(prefix)
 		-- A refresh because the roster changed keeps Tab where it is when the
 		-- name it stands on is still a candidate for the same prefix.
 		local standing = prefix == cycle.prefix and cursor > 0 and cycle.rows[cursor] and cycle.rows[cursor].name
-		local partners, attemptedAt = {}, {}
-		for i, attempt in ipairs(histories.whisper or {}) do
-			if attempt.outcome == "handed-to-game" then
-				partners[attempt.recipient] = i
-				attemptedAt[attempt.recipient] = attempt.at
-			end
-		end
-		B.refreshRoster()
-		local completionSources =
-			{ nearby = sources.nearby, scoreboard = sources.scoreboard, author = sources.author, partner = attemptedAt }
-		cycle = {
-			prefix = prefix,
-			rows = BetterChatRoster.search(completionSources, prefix, "recent", partners),
-			version = rosterVersion,
-		}
+		cycle = { prefix = prefix, rows = completionRows(prefix), version = rosterVersion }
 		cursor = 0
 		if standing then
 			for i, row in ipairs(cycle.rows) do
@@ -257,24 +257,33 @@ function B.suggest(fragment)
 	if fragment == "" then
 		return nil
 	end
-	local rows = matches(fragment)
-	if rows[1] then
-		return rows[1].name, false
-	end
-	-- Word-start matches are remembered per fragment (a few, until the names
-	-- change), so retyping or deleting a letter does not rescan the roster.
+	-- Remembered per fragment (a few, until the names change), so retyping or
+	-- deleting a letter does not rescan the roster.
 	if suggestionVersion ~= rosterVersion or suggestionCount >= 16 then
 		suggestions, suggestionCount, suggestionVersion = {}, 0, rosterVersion
 	end
 	local cached = suggestions[fragment]
 	if cached == nil then
-		B.refreshRoster()
-		local found = BetterChatRoster.search(sources, fragment, "recent", nil, true)
-		cached = found[1] and found[1].name or false
+		local rows = completionRows(fragment)
+		local loose = false
+		if not rows[1] then
+			rows = BetterChatRoster.search(
+				{ nearby = sources.nearby, scoreboard = sources.scoreboard, author = sources.author },
+				fragment,
+				"recent",
+				nil,
+				true
+			)
+			loose = true
+		end
+		cached = rows[1] and { name = rows[1].name, loose = loose } or false
 		suggestions[fragment] = cached
 		suggestionCount = suggestionCount + 1
 	end
-	return cached or nil, cached ~= false
+	if cached then
+		return cached.name, cached.loose
+	end
+	return nil, false
 end
 
 function B.cycle(prefix, step)
@@ -453,6 +462,10 @@ function B.bindSend(chatStreams, policyFor, dispatch, now, onLocalSend)
 		if ok then
 			if onLocalSend then
 				pcall(onLocalSend, d, body)
+			end
+			if d.stream == "whisper" then
+				-- A new partner changes how names rank, so cached suggestions are stale.
+				rosterVersion = rosterVersion + 1
 			end
 			B.setComposition({ stream = d.stream, recipient = d.recipient, message = "" })
 			return true, d.outcome, id

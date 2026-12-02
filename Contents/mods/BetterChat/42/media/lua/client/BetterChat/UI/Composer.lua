@@ -14,12 +14,11 @@ local RecipientField = require("BetterChat/UI/RecipientField")
 local ListPopup = require("BetterChat/UI/ListPopup")
 local Draw = require("BetterChat/UI/Draw")
 local Navigation = require("BetterChat/Navigation")
+local Layout = require("BetterChat/Layout")
 
 local Composer = {}
 
 local GAP = 3
--- The message box never gets narrower than this while the name box shares its row.
-local MIN_ENTRY = 120
 -- How often, while a box shows names, to ask who is online (the engine
 -- throttles the real work further).
 local ROSTER_MS = 1000
@@ -28,7 +27,7 @@ local ROSTER_MS = 1000
 -- there does not also move focus.
 local EDGE_FRAMES = 3
 -- Enter events closer together than this are a held key repeating.
-local ENTER_QUIET_MS = 150
+local ENTER_QUIET_MS = 60
 -- Widest message preview in the whisper chooser, so it fits small screens.
 local PREVIEW_W = 260
 
@@ -128,6 +127,7 @@ end
 -- name box, entered from the keyboard) selects the name so typing replaces it.
 function Composer.focusBox(which, caret)
 	local s = state
+	s.pendingMove = nil
 	ensureChatFocus()
 	-- An open picker's search box holds the keyboard; asking for a box closes it.
 	if s.recipient:isPickerOpen() then
@@ -202,6 +202,8 @@ local function pollArrows(s, which)
 			s.pendingMove, s.pendingFrom = -1, which
 		elseif right and not s.rightDown and s.endFrames >= EDGE_FRAMES then
 			s.pendingMove, s.pendingFrom = 1, which
+			-- Right at the end of a name means the suggestion as it stands now.
+			s.pendingSerial = s.recipient.ghostSerial
 		end
 	end
 	s.leftDown, s.rightDown = left, right
@@ -255,6 +257,7 @@ local function releaseBoxes()
 	if s.recipient:isPickerOpen() then
 		s.recipient.picker:close()
 	end
+	s.pendingMove = nil
 	s.chip:unfocus()
 	s.recipient:unfocus()
 end
@@ -325,19 +328,27 @@ function Composer.reflow()
 	local right = chat:getWidth() - inset
 	local x = inset
 	local showChip = s.mode ~= "classic"
+	local showRecipient = showChip and wantsRecipient()
+	-- How the row's width is shared (Layout.row): the stream box shrinks to a
+	-- short label before the name box is squeezed, so the start of the name is
+	-- always readable.
+	local fullW, shortW = 0, 0
+	if showChip then
+		fullW, shortW = s.chip:widths()
+	end
+	local plan = Layout.row(right - inset, math.floor(fullW), math.floor(shortW), showRecipient)
 	s.chip:setVisible(showChip)
 	if showChip then
+		s.chip:setShort(plan.short)
 		if s.chip:getY() ~= y then
 			s.chip:setY(y)
 		end
 		if s.chip:getHeight() ~= h then
 			s.chip:setHeight(h)
 		end
-		local cw = math.floor(s.chip:preferredWidth())
-		setIfChanged(s.chip, x, cw)
-		x = x + cw + GAP
+		setIfChanged(s.chip, x, plan.chip)
+		x = x + plan.chip + GAP
 	end
-	local showRecipient = showChip and wantsRecipient()
 	s.recipient:setVisible(showRecipient)
 	if showRecipient then
 		if s.recipient:getY() ~= y then
@@ -346,14 +357,8 @@ function Composer.reflow()
 		if s.recipient:getHeight() ~= h then
 			s.recipient:setHeight(h)
 		end
-		-- A share of the room left of the right edge, never the name's width,
-		-- so the row stays put while Tab cycles through names; the message
-		-- box keeps a usable width in a narrow window.
-		local room = right - x
-		local rw = RecipientField.widthFor(room)
-		rw = math.max(40, math.min(rw, room - GAP - MIN_ENTRY))
-		setIfChanged(s.recipient, x, rw)
-		x = x + rw + GAP
+		setIfChanged(s.recipient, x, plan.name)
+		x = x + plan.name + GAP
 	end
 	local entryW = math.max(20, right - x)
 	if entry:getWidth() ~= entryW then
@@ -424,7 +429,10 @@ function Composer.reflow()
 		if s.pendingMove then
 			local dir, from = s.pendingMove, s.pendingFrom
 			s.pendingMove = nil
-			if Composer.focusedBox() == from then
+			-- The suggestion changed since the key (typing in the same frame): the
+			-- key meant the old one, which is gone, so it does nothing.
+			local stale = from == "name" and dir > 0 and s.recipient.ghostSerial ~= s.pendingSerial
+			if Composer.focusedBox() == from and not stale then
 				stepBox(from, dir)
 			end
 		end
@@ -659,6 +667,7 @@ function Composer.attach(chat, mode)
 	chat.unfocus = function(self, ...)
 		unfocus(self, ...)
 		if state and state.chat == self then
+			state.pendingMove = nil
 			state.recipient:unfocus()
 			state.chip:unfocus()
 			Composer.closePopups()
@@ -793,8 +802,20 @@ function Composer.attach(chat, mode)
 		Events.OnTick.Add(function()
 			local s2 = state
 			if s2 and (not ISChat.focused or not s2.chat:getIsVisible()) then
-				if s2.chip:isFocused() or s2.recipient:isFocused() or s2.recipient:isPickerOpen() then
+				-- The game's own message box too: vanilla leaves it focused when the
+				-- window is closed or locked, and Enter would then send the draft from
+				-- a chat nobody can see. Unfocusing keeps the text (the draft).
+				local native = s2.chat.textEntry
+				if
+					s2.chip:isFocused()
+					or s2.recipient:isFocused()
+					or s2.recipient:isPickerOpen()
+					or native:isFocused()
+				then
 					releaseBoxes()
+					if native:isFocused() then
+						native:unfocus()
+					end
 				end
 			end
 		end)

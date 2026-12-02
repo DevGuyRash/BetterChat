@@ -30,6 +30,24 @@ local function mergeSort(rows, left, right, before, scratch)
 	end
 end
 
+-- A scoreboard reply vouches for who is online for its refresh interval (30 s)
+-- plus a margin; after that a name seen only there is not known to be online.
+R.SCOREBOARD_FRESH_MS = 45000
+
+-- Whether a roster row, given its `sources` (source name to observation time)
+-- and the current time, is confirmed online: in the nearby list (replaced on
+-- every refresh, so presence means now) or in a scoreboard reply that is fresh.
+function R.confirmedOnline(sources, now)
+	if not sources then
+		return false
+	end
+	if sources.nearby then
+		return true
+	end
+	local at = sources.scoreboard
+	return at ~= nil and now - at <= R.SCOREBOARD_FRESH_MS
+end
+
 -- Whether `fragment` (already lower-cased) starts a word of `folded`: it
 -- matches at the start of the name or right after a character that is not a
 -- letter or digit. Bytes from 128 up are treated as letters so UTF-8 names do

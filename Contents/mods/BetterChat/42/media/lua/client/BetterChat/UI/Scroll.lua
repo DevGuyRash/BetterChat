@@ -51,8 +51,14 @@ local function entryFocused(chat)
 		return true
 	end
 	for _, child in pairs(chat.children) do
-		if child.Type == "BCRecipientField" and child.entry and child.entry:isFocused() then
-			return true
+		if child.Type == "BCRecipientField" then
+			if child.entry and child.entry:isFocused() then
+				return true
+			end
+			local picker = child.picker
+			if picker and picker.search and picker.search:isFocused() then
+				return true
+			end
 		end
 		if child.Type == "BCStreamChip" and child.sink and child.sink:isFocused() then
 			return true
