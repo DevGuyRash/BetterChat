@@ -16,14 +16,24 @@ local readable = { ["inbound.log"] = true, ["outbox-0.log"] = true, ["outbox-1.l
 -- file grows after EOF. Java strips CR and LF from the line: replay the
 -- delimiter from the mark so both characters reach the decoder as written.
 -- A CRLF pair therefore costs two of the MAX_RECORDS + 2 line reads.
-local function lines(reader, size)
-	local pieces, remaining = {}, size
+-- known is an optional string already verified as ASCII by an earlier read; a
+-- line equal to the same span of it skips the allocation-heavy pattern check.
+local function lines(reader, size, known)
+	local pieces, remaining, position = {}, size, 1
 	for _ = 1, Wire.MAX_RECORDS + 2 do
 		reader:mark(remaining + 1)
 		local line = reader:readLine()
-		if not line or not string.find(line, "^[\1-\127%z]*$") then
+		if not line then
 			return nil
 		end
+		local length = #line
+		if
+			not (known and string.sub(known, position, position + length - 1) == line)
+			and not string.find(line, "^[\1-\127%z]*$")
+		then
+			return nil
+		end
+		position = position + length + 1
 		reader:reset()
 		reader:skip(#line)
 		pieces[#pieces + 1] = line
@@ -39,7 +49,7 @@ end
 -- UTF-16 unit can occupy up to three source bytes (four for the first of a
 -- surrogate pair's two units), so a file past the first window may cost the
 -- game reader up to 3 * (limit + 1) bytes before the ASCII check rejects it.
-local function readAscii(reader, limit)
+local function readAscii(reader, limit, known)
 	local probe = math.min(8191, math.floor(limit / 4))
 	reader:mark(probe + 1)
 	local size = reader:skip(probe)
@@ -60,14 +70,14 @@ local function readAscii(reader, limit)
 	reader:skip(size - 1)
 	local terminated = reader:read() == 10
 	reader:reset()
-	local bytes = terminated and lines(reader, size)
+	local bytes = terminated and lines(reader, size, known)
 	if not bytes then
 		return nil, "invalid_frame"
 	end
 	return bytes
 end
 
-function GameFiles.readBounded(name, limit)
+function GameFiles.readBounded(name, limit, known)
 	if
 		not readable[name]
 		or type(limit) ~= "number"
@@ -84,7 +94,7 @@ function GameFiles.readBounded(name, limit)
 	if not reader then
 		return nil, "missing"
 	end
-	local ok, bytes, reason = pcall(readAscii, reader, limit)
+	local ok, bytes, reason = pcall(readAscii, reader, limit, type(known) == "string" and known or nil)
 	local closed = pcall(function()
 		reader:close()
 	end)

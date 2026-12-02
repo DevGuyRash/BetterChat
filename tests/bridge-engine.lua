@@ -429,9 +429,40 @@ local function suite()
     getFileReader = previousReader
     equal(nonAscii, nil, "non-ASCII rejected")
     equal(readError, "invalid_frame", "non-ASCII category")
-    -- The snapshot is sized with one native skip of at most limit + 1 units.
+    -- Documented bound, worked by hand for limit 64: sizing advances at most
+    -- limit + 1 = 65 UTF-16 units, and each U+0800 unit is 3 source bytes, so
+    -- at most 3 * 65 = 195 source bytes (plus the decoder's fixed read-ahead,
+    -- which this stub does not model).
     equal(furthest <= 65, true, "unit budget holds before ASCII validation")
+    equal(furthest * 3 <= 3 * (64 + 1), true, "source byte budget holds before ASCII validation")
     equal(closedReader, true, "closed hostile input")
+
+    -- A known snapshot skips the pattern check for lines equal to it; any
+    -- difference is still checked.
+    local realFind, finds = string.find, 0
+    local function stubReader(text)
+        local at, held = 0, 0
+        return {mark = function() held = at end, reset = function() at = held end,
+            skip = function(_, n) local m = math.min(n, #text - at); at = at + m; return m end,
+            read = function() if at >= #text then return -1 end at = at + 1; return text:byte(at) end,
+            readLine = function()
+                if at >= #text then return nil end
+                local stop = realFind(text, "[\r\n]", at + 1) or #text + 1
+                local line = text:sub(at + 1, stop - 1); at = stop - 1; return line
+            end, close = function() end}
+    end
+    string.find = function(...) finds = finds + 1; return realFind(...) end
+    local frameText = "BCP\t2\nrecord\ntrailer\n"
+    local savedReader = getFileReader
+    getFileReader = function() return stubReader(frameText) end
+    equal(GameFiles.readBounded("inbound.log", 64), frameText, "unknown read")
+    equal(finds, 3, "unknown lines are pattern checked")
+    finds = 0
+    equal(GameFiles.readBounded("inbound.log", 64, frameText), frameText, "known read")
+    equal(finds, 0, "known lines skip pattern check")
+    equal(GameFiles.readBounded("inbound.log", 64, "BCP\t2\nrecord\nXXXXXXX\n"), frameText, "partly known read")
+    equal(finds, 1, "only the differing line is checked")
+    string.find, getFileReader = realFind, savedReader
 
     local previousWriter, opened, closed, written = getFileWriter, nil, 0, nil
     getFileWriter = function(name, create, append)
