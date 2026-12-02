@@ -292,7 +292,20 @@ local function layoutWidgets(chat, tab)
 	return layout
 end
 
+-- Let go of the thumb (the release can be missed when the chat or the bar is
+-- hidden while the button is down).
+local function releaseDrag()
+	if state.dragging then
+		state.dragging = false
+		state.track.dragging = false
+		state.track:setCapture(false)
+	end
+end
+
 local function show(up, track)
+	if not track then
+		releaseDrag()
+	end
 	if state.shownButtons ~= up then
 		state.up:setVisible(up)
 		state.down:setVisible(up)
@@ -318,16 +331,6 @@ local function pollKeys(chat)
 	local ctrl = Keyboard.isKeyDown(Keyboard.KEY_LCONTROL) or Keyboard.isKeyDown(Keyboard.KEY_RCONTROL)
 	poll(chat, state.pageUp, "pageUp", Keyboard.KEY_PRIOR, ctrl, now)
 	poll(chat, state.pageDown, "pageDown", Keyboard.KEY_NEXT, ctrl, now)
-end
-
--- Let go of the thumb when the mouse button is no longer down or the chat is
--- hidden (the release can be missed then).
-local function releaseDrag()
-	if state.dragging then
-		state.dragging = false
-		state.track.dragging = false
-		state.track:setCapture(false)
-	end
 end
 
 local function tick(chat)
@@ -413,6 +416,14 @@ function Scroll.attach(chat)
 	raise()
 	Events.OnTabAdded.Add(raise)
 	state.raise = raise
+	-- A hidden chat draws nothing, so nothing here runs to notice: let go when it is hidden.
+	local setVisible = chat.setVisible
+	chat.setVisible = function(self, visible, ...)
+		if not visible then
+			releaseDrag()
+		end
+		return setVisible(self, visible, ...)
+	end
 	local prerender = chat.prerender
 	chat.prerender = function(self)
 		prerender(self)

@@ -422,3 +422,43 @@ for i = 1, 10 do
 end
 H.revealAll(c)
 assert(#c.chatTextLines == 10 and not c.bcGrown, "nothing older than the paginator shows is painted")
+
+-- Vanilla's Clear empties the rows and keeps the messages: m1-m100, Clear, m101-m110. What is painted is
+-- what was added since; a jump to the oldest line shows all 110 in order, as before the identity bookkeeping.
+local q = newTab(14)
+chat.tabs[4] = q
+for i = 1, 100 do
+	deliver(q, i)
+end
+q.chatTextLines, q.text = {}, ""
+q:paginate()
+for i = 101, 110 do
+	deliver(q, i)
+end
+assert(q.bcOldest == q.chatMessages[101], "the boundary is the first message after the Clear")
+chat.chatText = q
+H.revealAll(q)
+assert(#q.chatTextLines == 110, "all 110 are painted: " .. #q.chatTextLines)
+for i = 1, 110 do
+	assert(q.chatTextLines[i] == "m" .. i .. " <LINE> ", "row " .. i .. " is " .. q.chatTextLines[i])
+end
+chat.tabs[4] = nil
+
+-- A prefix toggle with the reader 3 px into a row the paginator shows in part: 300 messages of 3 pieces;
+-- the oldest row shows 2 of its pieces (its mid first), and stays 3 px into it after the toggle.
+local pr = newTab(15)
+chat.tabs[4] = pr
+for i = 1, 300 do
+	deliver(pr, i, three(i))
+end
+chat.chatText = pr
+H.revealAll(pr)
+assert(#pr.chatTextLines == 167)
+pr.y = -3
+-- The pieces shown start with the last two of message 134 ("mid", "last") and then first135.
+assert(viewTop(pr) == "mid" and pr.laidPieces[2] == "last" and pr.laidPieces[3] == "first135")
+chat.updateChatPrefixSettings = ISChat.updateChatPrefixSettings
+chat:updateChatPrefixSettings()
+assert(#pr.chatTextLines == 167)
+assert(pr.y == -3 and viewTop(pr) == "mid" and pr.laidPieces[3] == "first135", "kept on the partly shown row: " .. pr.y)
+chat.tabs[4] = nil

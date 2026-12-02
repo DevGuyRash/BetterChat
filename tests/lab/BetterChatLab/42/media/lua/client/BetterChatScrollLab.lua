@@ -380,6 +380,14 @@ verb("scroll-key", function(args)
                 -- top is older than before (never a newer line: the view did not jump the wrong way).
                 assert(effect == "up" and hi * page >= room - 0.01, "grew after only " .. hi .. " pages held")
                 assert(probeAfter < probeBefore, "the view moved to newer text: " .. probeBefore .. " -> " .. probeAfter)
+                -- Where it lands: growing keeps the view on the old top's text (the first line painted before),
+                -- and only the pages held after reaching it move it further up, a page being page / line lines.
+                local oldTop = tonumber(tostring(before.first):match("scroll%-probe%-(%d+)"))
+                local need = math.ceil(room / page)
+                local extra = math.ceil(math.max(0, hi - need) * page / line)
+                assert(oldTop, "no probe number on the first line painted before")
+                assert(probeAfter <= oldTop and probeAfter >= oldTop - extra - 1,
+                    "landed on probe " .. probeAfter .. ", expected " .. (oldTop - extra - 1) .. " to " .. oldTop)
             elseif moved >= room - 0.01 then
                 assert(hi * page >= room - 0.01, "scrolled to the end with only " .. hi .. " pages held")
             else

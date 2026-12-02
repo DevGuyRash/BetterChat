@@ -346,6 +346,10 @@ end
 -- vanilla's own newest lines until it has been told otherwise.
 local function ensureOldest(tab)
 	local messages = tab.chatMessages
+	if #tab.chatTextLines == 0 then
+		tab.bcOldest = nil
+		return
+	end
 	if tab.bcOldest and indexOf(messages, tab.bcOldest) then
 		return
 	end
@@ -646,7 +650,12 @@ function History.onMessage(_, tabID)
 			ensureOldest(tab)
 		elseif messages[#messages] ~= tab.bcLast and tab.tabID == tabID then
 			-- A line was added. (A muted author's line is not: nothing to do.)
-			if #lines <= tab.bcN then
+			if #lines < tab.bcN then
+				-- The rows were emptied (vanilla's Clear keeps the messages and drops the
+				-- rows): what is painted is what was added since.
+				tab.bcGrown = false
+				tab.bcOldest = messages[math.max(1, #messages - #lines + 1)]
+			elseif #lines <= tab.bcN then
 				-- Vanilla dropped its oldest line, being past its limit.
 				if tab.bcGrown and tab.bcFirst then
 					-- A grown tab keeps it.
@@ -745,10 +754,17 @@ local function prefixToggle(chat, rebuild, ...)
 			tab.bcHold = false
 			local y
 			if info.common and info.oldCommon > 0 then
+				local top = tab.marginTop or 0
 				local newAbove = heightOf(tab, painted(rows, info.b, info.common - 1, info.kb))
 				local newCommon = heightOf(tab, slice(rows, info.common, info.sN))
-				local ys = math.max(0, -info.y - (tab.marginTop or 0) - info.oldAbove)
-				y = -((tab.marginTop or 0) + newAbove + ys * newCommon / info.oldCommon)
+				local pos = math.max(0, -info.y - top)
+				if pos < info.oldAbove then
+					-- In the rows above the first fully shown shared one (the first of them may show in
+					-- part): the same share of what stands above, before and after.
+					y = -(top + pos * newAbove / info.oldAbove)
+				else
+					y = -(top + newAbove + (pos - info.oldAbove) * newCommon / info.oldCommon)
+				end
 			end
 			layout(tab, join(rows))
 			if info.bottom then
