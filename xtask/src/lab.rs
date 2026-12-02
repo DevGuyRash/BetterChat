@@ -12,7 +12,7 @@ use std::{
 };
 
 type Result<T> = std::result::Result<T, Box<dyn Error>>;
-const PLAYER_SCENES: [&str; 11] = [
+const PLAYER_SCENES: [&str; 12] = [
     "composer",
     "stream-menu",
     "recipient-picker",
@@ -22,6 +22,7 @@ const PLAYER_SCENES: [&str; 11] = [
     "name-suggest",
     "name-selected",
     "name-long",
+    "name-200",
     "stream-focused",
     "picker-after-pick",
 ];

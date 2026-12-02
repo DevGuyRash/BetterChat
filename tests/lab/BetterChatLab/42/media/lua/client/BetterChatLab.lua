@@ -463,8 +463,10 @@ verb("geom", function()
         native:getAbsoluteY(), native:getHeight(), c:getHeight())
     assert(textBottom <= row[2], string.format("chat text bottom %d is below the row top %d", textBottom, row[2]) .. detail)
     assert(panelBottom <= row[2], string.format("chat panel bottom %d is below the row top %d", panelBottom, row[2]) .. detail)
-    geomBase.chip = geomBase.chip or chip:getWidth()
-    assert(chip:getWidth() == geomBase.chip, "the stream box changed width: " .. chip:getWidth() .. " vs " .. geomBase.chip)
+    -- The stream box keeps one width for a given chat width (it is shorter in a narrow chat).
+    local chipKey = "chip" .. c:getWidth()
+    geomBase[chipKey] = geomBase[chipKey] or chip:getWidth()
+    assert(chip:getWidth() == geomBase[chipKey], "the stream box changed width: " .. chip:getWidth() .. " vs " .. geomBase[chipKey])
     local nameW = "-"
     if field:getIsVisible() then
         local recipientBox = bounds(field)
@@ -472,6 +474,8 @@ verb("geom", function()
         geomBase[c:getWidth()] = geomBase[c:getWidth()] or field:getWidth()
         assert(field:getWidth() == geomBase[c:getWidth()], "the name box changed width: " .. field:getWidth())
         nameW = field:getWidth()
+        -- Never starved: at least the start of a name shows, however narrow the chat.
+        assert(nameW >= 90, "the name box is too narrow to read: " .. nameW)
     end
     return string.format("geometry ok stream=%s chip=%d name=%s message=%d..%d rowTop=%d textBottom=%d gap=%d",
         BetterChat.composition().stream, chip:getWidth(), tostring(nameW), row[1], row[3], row[2], textBottom, row[2] - textBottom)
@@ -512,6 +516,9 @@ local function point(which)
     elseif which == "lock" then
         return c.lockButton:getAbsoluteX() + math.floor(c.lockButton:getWidth() / 2),
             c.lockButton:getAbsoluteY() + math.floor(c.lockButton:getHeight() / 2)
+    elseif which == "close" then
+        return c.closeButton:getAbsoluteX() + math.floor(c.closeButton:getWidth() / 2),
+            c.closeButton:getAbsoluteY() + math.floor(c.closeButton:getHeight() / 2)
     elseif which == "clear" then
         return field:getAbsoluteX() + field:getWidth() - 18 - 7, field:getAbsoluteY() + math.floor(field:getHeight() / 2)
     end
