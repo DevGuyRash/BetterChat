@@ -17,11 +17,15 @@ A later run of the single-player suite (`cargo xtask lab player`, one ordinary c
 - The message box's frame now stays inside the chat window when the window is moved, narrowed and widened (the earlier bug is fixed).
 - An ordinary player had the expected streams on the main tab; after being made admin, the admin tab offered the Admin stream.
 - Screenshots of the composer, the stream drop-up and the player picker were captured.
-- The one failure was the probe's own expectation for the stream chip layout, written before that layout moved to the single-line row; the probe is corrected and awaits a re-run.
+- The one failure was the probe's own expectation for the stream chip layout, written before that layout moved to the single-line row. With the probe corrected, a re-run passed all 23 steps.
 
-The screenshots also showed two problems: the picker offered "Server" (server announcements were counted as players; fixed and covered by a unit test), and the recipient box draws its decorative quote marks a few pixels low, so they look like „low quotes„. The quote drawing is a known cosmetic bug, not yet fixed.
+The screenshots also showed two problems: the picker offered "Server" (server announcements were counted as players; fixed, covered by a unit test, and gone from the picker in the re-run's screenshot), and the recipient box drew its decorative quote marks a few pixels low, so they looked like „low quotes„ (the game's text box draws its text at the top, not centred; the box is now one line tall and centred, with the quotes on the same line).
 
-Not yet exercised in the game: a whisper between two players (including a name with a space), name completion against a live roster of several players, the recipient chooser, mention marks on real chat lines, the themes after their last changes, and the settings page. The two-player suite (`cargo xtask lab peer`) has not run yet because the shared lab slot was taken by other work.
+The two-player suite (`cargo xtask lab peer`, two ordinary clients on one server) passed all 7 steps: with both players in range, Tab completed a typed prefix of the other player's name from the live roster and quoted it; the other player sent a line containing the receiver's mention word, it was handed to the game, and the line the receiver's vanilla chat showed carried the mention mark.
+
+A further two-player run whispered `Lab [50%] Friend` from the other player through the composition. The server's chat log shows the request arriving with that name intact ("attempt to start whispering with 'Lab [50%] Friend'"), but the server then ignored it because the sender's chat had started under a placeholder account name ("Bob") before the lab fixture set the real one; the game's chat keeps the name it saw at start-up. Real logins set the account first, so this is a limit of the lab, not of the mod, and delivery stays unverified until the lab sets the account before chat starts.
+
+Not yet exercised in the game: a whisper delivered between two players (including a name with a space), completion among several online players, the recipient chooser, the themes after their last changes, and the settings page.
 
 ## Lua, outside the game
 
