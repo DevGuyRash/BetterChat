@@ -39,6 +39,11 @@ local function applyLayout()
 	end
 end
 
+-- Whether Enter keeps the chat open after a send, asked by the send path.
+BetterChat.keepOpen = function()
+	return Settings.keepOpenAfterSend()
+end
+
 local function applySettings()
 	BetterChat.setMentionWords(Settings.mentionWords())
 	if UI.attachedTo then
