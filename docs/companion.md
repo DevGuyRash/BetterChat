@@ -21,6 +21,8 @@ Choose **Set up relay for this folder** once. The relay always starts paused.
 
 Follow your service's own guide; this page doesn't repeat their screenshots. Keep the token page open; you need the token in step 3.
 
+**Close Project Zomboid before you copy a token.** Any mod you have installed can read your clipboard while the game runs, so a token copied then is exposed to all of them. After saving it in step 3, copy some other text so the token is no longer on the clipboard; if you use a clipboard manager, delete the token from its history too.
+
 **Discord**: [Discord's getting-started guide](https://docs.discord.com/developers/quick-start/getting-started). Create an application, add a bot, and copy its token. Then add the bot to a server you are in, so that you can send it a direct message. Direct messages, the default and recommended destination, need no privileged intents.
 
 **Slack**: [Slack's Socket Mode guide](https://docs.slack.dev/apis/events-api/using-socket-mode/). Create an app and turn on Socket Mode. Then:
@@ -36,8 +38,6 @@ Follow your service's own guide; this page doesn't repeat their screenshots. Kee
 In the companion, choose **Set up** on the service's card:
 
 1. Paste the token (two for Slack) and choose **Save and connect**. The field is masked. Tokens go straight to your credential store, and the field is cleared.
-
-   Do this with the game closed. Any mod you have installed can read your clipboard while the game runs, so a token left there is exposed to all of them. After saving, copy some other text so the token is no longer on the clipboard; if you use a clipboard manager, delete the token from its history too.
 2. Choose **Show my pairing code**, and send that code to your bot from your own account, as a direct message. This proves the account is yours. From then on, the companion only accepts replies from that account, never from anyone else in a shared channel, and never because a name matches.
 
 ## 4. Approve a server
