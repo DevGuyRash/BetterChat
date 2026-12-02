@@ -142,7 +142,12 @@ function api.setStream(id)
 	compose({ stream = id })
 end
 function api.setRecipient(name)
-	compose({ recipient = name or "" })
+	local d = BetterChat.composition()
+	d.recipient = name or ""
+	-- Naming the recipient settles a pending split: the whole pasted text
+	-- stays as the message, shown in the message box, and goes to that name.
+	d.recipientSplits = nil
+	BetterChat.setComposition(d)
 end
 function api.chooseRecipient(raw, name)
 	return BetterChat.chooseRecipient(raw, name)

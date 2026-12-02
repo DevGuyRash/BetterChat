@@ -176,13 +176,23 @@ end
 local function readSegmented(text, history)
 	local d = B.composition()
 	local command, focus
-	if text:sub(1, 1) == "/" or (history and text ~= "") then
+	-- A typed slash command never reaches the message (it is held as a local
+	-- command until parsed), so a message that starts with "/" is literal
+	-- text from a parsed line, e.g. `/w "Bob" /all ...`. Editing it must not
+	-- re-read it as a command and change where it goes.
+	local literal = not history
+		and not localCommand
+		and not d.recipientSplits
+		and d.message:sub(1, 1) == "/"
+		and text:sub(1, 1) == "/"
+	if not literal and (text:sub(1, 1) == "/" or (history and text ~= "")) then
 		local parsed = parseLine(text, fallback())
 		if parsed.stream == "command" or (not history and not text:find(" ", 1, true)) then
+			-- The command replaces the whole line, including a whisper whose
+			-- recipient was still to be chosen.
 			command = text
-			if not d.recipientSplits then
-				d.message = ""
-			end
+			d.message = ""
+			d.recipientSplits = nil
 		else
 			d = parsed
 			if not history and d.stream == "whisper" and d.editing then

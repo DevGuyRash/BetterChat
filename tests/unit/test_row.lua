@@ -581,6 +581,34 @@ local function exercise(existing)
 	local focus = c.focus
 	Events.OnGameStart.fire()
 	assert(c.focus == focus)
+	-- Editing an addressed whisper whose text starts with a slash keeps it a
+	-- whisper to the same player; it must never become a send to All.
+	c:focus()
+	B.setComposition({ stream = "say", recipient = "", message = "" })
+	typeText('/w "Bob" /all private detail')
+	assert(text == "/all private detail" and B.composition().stream == "whisper")
+	typeKeys("!")
+	local edited = B.composition()
+	assert(edited.stream == "whisper" and edited.recipient == "Bob" and edited.message == "/all private detail!")
+	-- Once the message is cleared, a typed slash command switches streams again.
+	typeText("")
+	typeKeys("/s ")
+	assert(B.composition().stream == "say")
+	B.snapshot("scoreboard", { Bob = 1, ["Bob meet"] = 2 })
+	-- A command typed over a whisper still waiting for its recipient replaces
+	-- the whole line, so no stale choice is left to intercept Enter.
+	typeText("/w Bob meet outside")
+	assert(table.concat(B.composition().recipientSplits, "|") == "Bob|Bob meet")
+	typeText("/help")
+	assert(B.composition().recipientSplits == nil)
+	-- Naming the recipient settles a split: the pasted text goes to that name.
+	typeText("")
+	typeText("/w Bob meet outside")
+	local pending = B.composition()
+	pending.recipient, pending.recipientSplits = "Carol", nil
+	assert(B.setComposition(pending))
+	local settled = B.composition()
+	assert(settled.recipient == "Carol" and settled.message == "Bob meet outside" and settled.recipientSplits == nil)
 end
 exercise(true)
 exercise(false)
