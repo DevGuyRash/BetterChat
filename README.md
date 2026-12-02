@@ -27,7 +27,7 @@ The game gives mods no network access, so a mod alone cannot reach Discord, Slac
 - **Tokens stay in the companion.** Your bot tokens are kept in your operating system's credential store, never in the game or its files.
 - **Replies are sent at most once.** If the game or the companion stops while a reply is being sent, BetterChat does not retry it. It tells you the outcome is unknown instead of risking a duplicate.
 
-In this version, relaying from the game stays switched off until it has been verified in a real game. Setting up services and pairing your account already work; approving a route and sending a test message need a game connection, so they wait for that too. See the [companion guide](docs/companion.md) for setup. It links to Discord's, Slack's and Telegram's own instructions for creating a bot.
+In this version, relaying from the game stays switched off until it has been verified in a real game. Setting up services and pairing your account already work; approving a route needs a game connection, and a test message needs an approved route, so both wait for that too. See the [companion guide](docs/companion.md) for setup. It links to Discord's, Slack's and Telegram's own instructions for creating a bot.
 
 ## Status
 
