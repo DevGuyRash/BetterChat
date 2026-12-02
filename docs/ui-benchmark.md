@@ -83,14 +83,14 @@ BetterChat keeps each tab's lines at vanilla's 51 and holds the older messages a
 
 | Case | CPU | Allocated |
 |---|---|---|
-| A message at the newest line, kept 50, 100, 200 or 500 | 5.9 to 6.7 ms (vanilla's own cost at 51 lines) | 5.1 MB |
-| The once-a-frame check | 3.0 to 5.8 us | 24 bytes |
-| A message in a second tab while the first is read back through 500 lines | 6.1 ms (vanilla's cost at 51 lines) | 5.2 MB |
-| A message while one tab is read back through 100, 200 or 500 lines | 0.3, 0.7 and 3.6 ms; layout waits | 0.7, 2.6 and 16 MB |
-| Getting back to the newest line from a 100, 200 or 500 line window | 6 to 12 ms, one layout of 51 lines | 5.3 MB |
-| Painting the whole window once (a jump to the oldest line, or the thumb dragged to the top) | 19 to 24 ms at 100, 31 to 34 ms at 200, 120 to 190 ms at 500 | 18, 66 and 392 MB |
+| A message at the newest line, kept 50, 100, 200 or 500 | 5.7 to 6.0 ms (vanilla's own cost at 51 lines) | 5.1 MB |
+| The once-a-frame check | 3.0 us | 24 bytes |
+| A message in a second tab while the first is read back through 500 lines | 5.7 to 5.8 ms (vanilla's cost at 51 lines) | 5.2 MB |
+| A message while one tab is read back through 100, 200 or 500 lines | 0.2 to 0.3, 0.5 and 2.5 to 3.0 ms; layout waits | 0.7, 2.6 and 16 MB |
+| Getting back to the newest line from a 100, 200 or 500 line window | 6 to 9 ms, one layout of 51 lines (two runs had a 15 to 34 ms outlier at 200 lines on a busy host) | 5.3 to 5.5 MB |
+| Painting the whole window once (a jump to the oldest line, or the thumb dragged to the top) | 19 to 20 ms at 100, 43 to 52 ms at 200, 94 to 121 ms at 500 | 18, 66 and 392 MB |
 
-What is left of the cost while reading back is vanilla's own join of the kept lines in `addLineInChat`, which runs before the mod can act; the mod no longer joins the text per message (it is joined when the tab is laid out). The jump's cost and allocation are the game's layout call over the whole window. The cap is 500, the chat text panel's own display limit (a Lua field the game sets; a choice, not an engine limit). Native text measuring and a real frame are not priced; a game session would be needed for that.
+What is left of the cost while reading back is vanilla's own join of the kept lines in `addLineInChat`, which runs before the mod can act; the mod no longer joins the text per message (it is joined when the tab is laid out). The jump's cost and allocation are the game's layout call over the whole window; when nothing expired or was cut it is laid out once (keeping the reader's place by a second layout of the added rows doubled the allocation to about 710 MB before that was avoided). The cap is 500, the chat text panel's own display limit (a Lua field the game sets; a choice, not an engine limit). Native text measuring and a real frame are not priced; a game session would be needed for that.
 
 Run it with `WORKLOAD=history-workload.lua tests/ui-bench/run.sh`.
 
