@@ -13,10 +13,22 @@ local StreamChip = require("BetterChat/UI/StreamChip")
 local RecipientField = require("BetterChat/UI/RecipientField")
 local ListPopup = require("BetterChat/UI/ListPopup")
 local Draw = require("BetterChat/UI/Draw")
+local Navigation = require("BetterChat/Navigation")
 
 local Composer = {}
 
 local GAP = 3
+-- The message box never gets narrower than this while the name box shares its row.
+local MIN_ENTRY = 120
+-- How often, while a box shows names, to ask who is online (the engine
+-- throttles the real work further).
+local ROSTER_MS = 1000
+-- A box must have had the caret at its edge for this many frames before an
+-- arrow key at that edge moves on, so the key press that brought the caret
+-- there does not also move focus.
+local EDGE_FRAMES = 3
+-- Enter events closer together than this are a held key repeating.
+local ENTER_QUIET_MS = 150
 -- Widest message preview in the whisper chooser, so it fits small screens.
 local PREVIEW_W = 260
 
@@ -73,11 +85,227 @@ function Composer.placeholder()
 	local comp = Port.composition()
 	if comp.stream == "whisper" then
 		if comp.recipient and comp.recipient ~= "" then
-			return 'Whisper to "' .. comp.recipient .. '"'
+			return "Whisper to " .. comp.recipient
 		end
 		return "Whisper"
 	end
 	return PLACEHOLDERS[comp.stream] or ""
+end
+
+-- The boxes the keyboard can move between, left to right.
+local function boxList()
+	if state.mode == "classic" then
+		return { "message" }
+	end
+	if wantsRecipient() then
+		return { "stream", "name", "message" }
+	end
+	return { "stream", "message" }
+end
+
+-- Which box has the keyboard: "stream", "name", "message", or nil.
+function Composer.focusedBox()
+	local s = state
+	if not s then
+		return nil
+	end
+	if s.chip:isFocused() then
+		return "stream"
+	end
+	if s.recipient:isFocused() then
+		return "name"
+	end
+	if s.chat.textEntry:isFocused() then
+		return "message"
+	end
+	return nil
+end
+
+-- Give the keyboard to exactly one box. Focusing a text entry from Lua does
+-- not release the one that had it (only a mouse click does), and every entry
+-- that still believes it has the keyboard draws a caret, so the others are
+-- released here first. `caret` ("start" or "end") places the caret; "all" (the
+-- name box, entered from the keyboard) selects the name so typing replaces it.
+function Composer.focusBox(which, caret)
+	local s = state
+	ensureChatFocus()
+	-- An open picker's search box holds the keyboard; asking for a box closes it.
+	if s.recipient:isPickerOpen() then
+		s.recipient.picker:close()
+	end
+	local entry = s.chat.textEntry
+	if which ~= "stream" then
+		s.chip:unfocus()
+	end
+	if which ~= "name" then
+		s.recipient:unfocus()
+	end
+	if which ~= "message" and entry:isFocused() then
+		entry:unfocus()
+	end
+	if which == "stream" then
+		s.chip:focus()
+	elseif which == "name" then
+		s.recipient:focus()
+		if caret == "all" then
+			s.recipient:selectAll()
+		elseif caret then
+			s.recipient:placeCaret(caret == "end")
+		end
+	else
+		entry:focus()
+		if caret then
+			entry:setCursorPos(caret == "start" and 0 or #(entry:getInternalText() or ""))
+		end
+	end
+	s.seenStream, s.seenName, s.seenMessage = s.chip:isFocused(), s.recipient:isFocused(), entry:isFocused()
+end
+
+-- Move to the next (dir > 0) or previous box. Right at the end of a name
+-- first takes a suggestion, if there is one.
+local function stepBox(which, dir)
+	local s = state
+	if which == "name" and dir > 0 and s.recipient:acceptGhost() then
+		return
+	end
+	local target = Navigation.neighbour(boxList(), which, dir)
+	if target then
+		Composer.focusBox(target, target == "name" and "all" or (dir > 0 and "start" or "end"))
+	end
+end
+
+-- Left at the start of a box and Right at its end move between boxes. The
+-- game gives Lua no hook for those keys, so they are read as key-down edges,
+-- and only while the caret has rested at that edge (see EDGE_FRAMES).
+local function pollArrows(s, which)
+	local entry = s.chat.textEntry
+	local pos, len
+	if which == "stream" then
+		pos, len = 0, 0
+	elseif which == "name" then
+		pos, len = s.recipient:caret()
+	else
+		pos, len = entry:getCursorPos(), #(entry:getInternalText() or "")
+	end
+	if which ~= s.arrowBox then
+		s.arrowBox, s.startFrames, s.endFrames = which, 0, 0
+	end
+	s.startFrames = pos == 0 and s.startFrames + 1 or 0
+	s.endFrames = pos >= len and s.endFrames + 1 or 0
+	local left, right = Keyboard.isKeyDown(Keyboard.KEY_LEFT), Keyboard.isKeyDown(Keyboard.KEY_RIGHT)
+	local shift = Keyboard.isKeyDown(Keyboard.KEY_LSHIFT) or Keyboard.isKeyDown(Keyboard.KEY_RSHIFT)
+	if not shift then
+		-- The key press is still queued for the box that has the keyboard (the game
+		-- delivers it after this frame is drawn), so the move waits for the next
+		-- frame: otherwise the same press would also act in the box it moves to.
+		if left and not s.leftDown and s.startFrames >= EDGE_FRAMES then
+			s.pendingMove, s.pendingFrom = -1, which
+		elseif right and not s.rightDown and s.endFrames >= EDGE_FRAMES then
+			s.pendingMove, s.pendingFrom = 1, which
+		end
+	end
+	s.leftDown, s.rightDown = left, right
+end
+
+-- Whether an Enter that just arrived is a new press. The first Enter of a press
+-- acts and marks the key held; the repeats of a held key are refused until it is
+-- released (see reflow), so one held press can never also send.
+function Composer.freshEnter()
+	local s = state
+	if not s then
+		return false
+	end
+	-- Every Enter event, repeats included, counts as the key still being active.
+	s.enterAt = getTimestampMs()
+	if s.enterHeld then
+		return false
+	end
+	s.enterHeld = true
+	return true
+end
+
+-- Called every frame: once Enter is up and has been quiet for a moment, the next
+-- Enter is a new press. The pause matters because a held key's repeats can read
+-- as brief releases on some systems; the repeats arrive far closer together.
+-- (A lab step that sends two Enters in one instant passes `released`.)
+function Composer.sampleEnter(released)
+	local s = state
+	if
+		s
+		and s.enterHeld
+		and (
+			released
+			or (
+				getTimestampMs() - (s.enterAt or 0) > ENTER_QUIET_MS
+				and not Keyboard.isKeyDown(Keyboard.KEY_RETURN)
+				and not Keyboard.isKeyDown(Keyboard.KEY_NUMPADENTER)
+			)
+		)
+	then
+		s.enterHeld = false
+	end
+end
+
+-- Let go of every BetterChat box so the keyboard returns to the game.
+local function releaseBoxes()
+	local s = state
+	if not s then
+		return
+	end
+	if s.recipient:isPickerOpen() then
+		s.recipient.picker:close()
+	end
+	s.chip:unfocus()
+	s.recipient:unfocus()
+end
+
+-- Only one box may hold the keyboard. When the game or another mod focuses a
+-- box behind our back, the newcomer wins and the rest are released.
+local function enforceOneCaret(s)
+	local entry = s.chat.textEntry
+	local a, b, c = s.chip:isFocused(), s.recipient:isFocused(), entry:isFocused()
+	-- The picker's search box owns the keyboard while it is open. A box focused
+	-- behind its back (the chat reopened, a click) closes it.
+	if c and s.recipient:isPickerOpen() then
+		Composer.focusBox("message")
+		return
+	end
+	local count = (a and 1 or 0) + (b and 1 or 0) + (c and 1 or 0)
+	if count > 1 then
+		local keep
+		if a and not s.seenStream then
+			keep = "stream"
+		elseif b and not s.seenName then
+			keep = "name"
+		else
+			keep = "message"
+		end
+		Composer.focusBox(keep)
+		return
+	end
+	s.seenStream, s.seenName, s.seenMessage = a, b, c
+end
+
+-- While names are on show (the name box has the keyboard, or the picker is
+-- open) follow players joining and leaving: ask who is online about once a
+-- second and, when the set of names changed, redo the suggestion and the
+-- picker's rows.
+local function followRoster(s, now)
+	if now - (s.rosterAt or 0) < ROSTER_MS then
+		return
+	end
+	s.rosterAt = now
+	local version = Port.rosterTick()
+	if version == s.rosterSeen then
+		return
+	end
+	s.rosterSeen = version
+	if s.recipient:isFocused() then
+		s.recipient:updateGhost()
+	end
+	if s.recipient:isPickerOpen() then
+		s.recipient.picker:refresh()
+	end
 end
 
 -- Reflow the row. Called every frame from the chat's prerender; only touches
@@ -91,6 +319,7 @@ function Composer.reflow()
 	if not entry then
 		return
 	end
+	Composer.sampleEnter()
 	local inset = chat.inset or 2
 	local y, h = entry:getY(), entry:getHeight()
 	local right = chat:getWidth() - inset
@@ -117,11 +346,16 @@ function Composer.reflow()
 		if s.recipient:getHeight() ~= h then
 			s.recipient:setHeight(h)
 		end
-		local rw = math.floor(s.recipient:preferredWidth())
+		-- A share of the room left of the right edge, never the name's width,
+		-- so the row stays put while Tab cycles through names; the message
+		-- box keeps a usable width in a narrow window.
+		local room = right - x
+		local rw = RecipientField.widthFor(room)
+		rw = math.max(40, math.min(rw, room - GAP - MIN_ENTRY))
 		setIfChanged(s.recipient, x, rw)
 		x = x + rw + GAP
 	end
-	local entryW = math.max(40, right - x)
+	local entryW = math.max(20, right - x)
 	if entry:getWidth() ~= entryW then
 		-- UITextBox2 draws its frame as a separate UINineGrid child sized when
 		-- the box was created; it does not follow setWidth, so size it too.
@@ -131,6 +365,52 @@ function Composer.reflow()
 		end
 	end
 	setIfChanged(entry, x, entryW)
+	-- Vanilla sizes a lone chat text panel from the panel's top (the title bar)
+	-- but places it `inset` lower, so it ends `inset` pixels inside the row and
+	-- the row covers the bottom of the last line. Keep the text above the row.
+	local text = chat.chatText
+	if chat.tabCnt == 1 and text then
+		local want = y - text:getY() - inset
+		if text:getHeight() ~= want and want > 0 then
+			text:setHeight(want)
+		end
+	end
+	local catching = not ISChat.focused and chat:getIsVisible()
+	-- Children are drawn and picked in the order they were added, last on top. The
+	-- chat adds its text panel when a tab arrives, which can be after this row was
+	-- built, and the panel (background off, so invisible) then takes the mouse
+	-- first. Re-adding a widget puts it last again. (bringToTop is not used: it
+	-- pushes the widget onto the game's top-level list, and the chat then stops
+	-- routing mouse events to it.)
+	local relayer = text ~= s.layerText or catching ~= s.catching or showRecipient ~= s.layerRecipient
+	if relayer then
+		s.layerText, s.layerRecipient = text, showRecipient
+		if showChip then
+			chat:removeChild(s.chip)
+			chat:addChild(s.chip)
+		end
+		if showRecipient then
+			chat:removeChild(s.recipient)
+			chat:addChild(s.recipient)
+		end
+	end
+	if catching ~= s.catching then
+		s.catching = catching
+		s.catcher:setVisible(catching)
+	end
+	if relayer and catching then
+		chat:removeChild(s.catcher)
+		chat:addChild(s.catcher)
+	end
+	if catching then
+		if s.catcher:getY() ~= y then
+			s.catcher:setY(y)
+		end
+		if s.catcher:getHeight() ~= h then
+			s.catcher:setHeight(h)
+		end
+		setIfChanged(s.catcher, inset, math.max(20, right - inset))
+	end
 	local alpha = chatAlpha(chat)
 	s.chip.bcAlpha = alpha
 	s.recipient.bcAlpha = alpha
@@ -138,6 +418,30 @@ function Composer.reflow()
 	if ph ~= s.placeholder then
 		s.placeholder = ph
 		entry:setPlaceholderText(ph)
+	end
+	if ISChat.focused then
+		-- A move decided last frame, after that frame's key reached the old box.
+		if s.pendingMove then
+			local dir, from = s.pendingMove, s.pendingFrom
+			s.pendingMove = nil
+			if Composer.focusedBox() == from then
+				stepBox(from, dir)
+			end
+		end
+		-- A hidden box must not keep the keyboard.
+		if (not showRecipient and s.recipient:isFocused()) or (not showChip and s.chip:isFocused()) then
+			Composer.focusBox("message")
+		end
+		enforceOneCaret(s)
+		local which = Composer.focusedBox()
+		if which then
+			pollArrows(s, which)
+		else
+			s.arrowBox = nil
+		end
+		if s.recipient:isFocused() or s.recipient:isPickerOpen() then
+			followRoster(s, getTimestampMs())
+		end
 	end
 end
 
@@ -296,6 +600,23 @@ local function wrap(entry, name, action)
 	end
 end
 
+-- Enter in the message box (and in the whisper chooser, which it drives) acts
+-- once per press, and never repeats into a send after another box's Enter.
+local function wrapEnter(entry)
+	local previous = entry.onCommandEntered
+	entry.onCommandEntered = function(self, ...)
+		if not Composer.freshEnter() then
+			return
+		end
+		if routeKey("enter") then
+			return
+		end
+		if previous then
+			return previous(self, ...)
+		end
+	end
+end
+
 local function wrapOtherKey(entry)
 	local previous = entry.onOtherKey
 	entry.onOtherKey = function(self, key, ...)
@@ -311,12 +632,10 @@ end
 -- Focus the segment that needs input next: the recipient when a whisper has
 -- none, otherwise the message.
 function Composer.focusNext()
-	local s = state
-	ensureChatFocus()
 	if wantsRecipient() and not Port.composition().recipient then
-		s.recipient:focus()
+		Composer.focusBox("name")
 	else
-		s.chat.textEntry:focus()
+		Composer.focusBox("message")
 	end
 end
 
@@ -341,12 +660,28 @@ function Composer.attach(chat, mode)
 		unfocus(self, ...)
 		if state and state.chat == self then
 			state.recipient:unfocus()
+			state.chip:unfocus()
 			Composer.closePopups()
 		end
 	end
 	local chip = StreamChip:new(0, entry:getY(), h, function()
 		Composer.focusNext()
+	end, function(action)
+		-- Keys that leave the stream box: Enter or Right, Escape (back to the
+		-- message, chat stays open), Tab (cycle streams) and a click.
+		if action == "next" then
+			stepBox("stream", 1)
+		elseif action == "escape" then
+			Composer.focusBox("message")
+		elseif action == "tab" or action == "back" then
+			state.chip:cycleStream(action == "back" and -1 or 1)
+		elseif action == "click" then
+			Composer.focusBox("stream")
+		end
 	end)
+	chip.freshEnter = function()
+		return Composer.freshEnter()
+	end
 	chip:initialise()
 	chip:instantiate()
 	chip:setAnchorTop(false)
@@ -354,18 +689,34 @@ function Composer.attach(chat, mode)
 	chat:addChild(chip)
 
 	local recipient = RecipientField:new(0, entry:getY(), h, {
+		-- Enter, a picked name or a complete name on Tab: on to the message.
 		onSubmit = function()
-			ensureChatFocus()
-			chat.textEntry:focus()
+			Composer.focusBox("message", "end")
+		end,
+		-- Escape leaves the name box for the message; the chat stays open.
+		onEscape = function()
+			Composer.focusBox("message")
+		end,
+		onCycleStream = function(dir)
+			state.chip:cycleStream(dir)
+		end,
+		onClick = function()
+			if not state.recipient:isFocused() then
+				Composer.focusBox("name")
+			end
 		end,
 		onActivate = ensureChatFocus,
-		onKey = function(key)
-			if key == Keyboard.KEY_ESCAPE then
-				if not routeKey("escape") then
-					-- The chat's unfocus only releases its own entry; release ours.
-					state.recipient:unfocus()
-					ISChat.instance:unfocus()
-				end
+		freshEnter = function()
+			return Composer.freshEnter()
+		end,
+		onBeforePicker = function()
+			-- The picker's search takes the keyboard; nothing else may keep it.
+			local e = chat.textEntry
+			ensureChatFocus()
+			state.chip:unfocus()
+			state.recipient:unfocus()
+			if e:isFocused() then
+				e:unfocus()
 			end
 		end,
 	})
@@ -375,11 +726,52 @@ function Composer.attach(chat, mode)
 	recipient:setAnchorBottom(true)
 	chat:addChild(recipient)
 
-	state = { chat = chat, chip = chip, recipient = recipient, mode = mode or "segmented" }
+	-- While the chat is unfocused (faded) the row is covered by this catcher,
+	-- which takes the click, opens the chat and gives the keyboard to the box
+	-- that was clicked. Without it a click on the message box falls through to
+	-- the world (the game's own entry is not editable until the chat is
+	-- focused) and a click on the name box would focus it without the chat.
+	local catcher = ISPanel:new(0, entry:getY(), 10, h)
+	catcher.background = false
+	catcher:initialise()
+	catcher:instantiate()
+	catcher:setAnchorTop(false)
+	catcher:setAnchorBottom(true)
+	catcher:setVisible(false)
+	catcher.onMouseDown = function(self, x, y)
+		local s2 = state
+		if not s2 then
+			return true
+		end
+		local cx = self:getX() + x
+		ensureChatFocus()
+		if s2.chip:getIsVisible() and cx >= s2.chip:getX() and cx < s2.chip:getX() + s2.chip:getWidth() then
+			s2.chip:onMouseDown(cx - s2.chip:getX(), y)
+		elseif
+			s2.recipient:getIsVisible()
+			and cx >= s2.recipient:getX()
+			and cx < s2.recipient:getX() + s2.recipient:getWidth()
+		then
+			s2.recipient:onMouseDown(cx - s2.recipient:getX(), y)
+		else
+			Composer.focusBox("message", "end")
+		end
+		return true
+	end
+	chat:addChild(catcher)
+
+	state = {
+		chat = chat,
+		chip = chip,
+		recipient = recipient,
+		catcher = catcher,
+		catching = false,
+		mode = mode or "segmented",
+	}
 
 	wrap(entry, "onPressUp", "up")
 	wrap(entry, "onPressDown", "down")
-	wrap(entry, "onCommandEntered", "enter")
+	wrapEnter(entry)
 	wrapOtherKey(entry)
 
 	local prerender = chat.prerender
@@ -395,6 +787,17 @@ function Composer.attach(chat, mode)
 
 	if not listening then
 		listening = true
+		-- When the chat is locked (vanilla flips ISChat.focused without unfocusing)
+		-- or hidden, no BetterChat box may keep the keyboard, or the game's keys
+		-- (movement) would go to a box nobody can see.
+		Events.OnTick.Add(function()
+			local s2 = state
+			if s2 and (not ISChat.focused or not s2.chat:getIsVisible()) then
+				if s2.chip:isFocused() or s2.recipient:isFocused() or s2.recipient:isPickerOpen() then
+					releaseBoxes()
+				end
+			end
+		end)
 		Port.onChange(function(what)
 			if not state then
 				return
@@ -406,12 +809,11 @@ function Composer.attach(chat, mode)
 				-- Lay out first: the recipient box only shows for whispers.
 				Composer.reflow()
 				if state.recipient:isVisible() then
-					state.recipient:focus()
+					Composer.focusBox("name")
 				end
 			end
 		end)
 	end
-	entry:bringToTop()
 	Composer.reflow()
 end
 
@@ -425,6 +827,14 @@ function Composer.setMode(mode)
 		state.chat.textEntry:setPlaceholderText("")
 	end
 	Composer.reflow()
+	-- A layout without the box that had the keyboard hands it to the message.
+	if ISChat.focused then
+		local which = Composer.focusedBox()
+		local boxes = boxList()
+		if which == "stream" and #boxes == 1 or which == "name" and #boxes < 3 then
+			Composer.focusBox("message")
+		end
+	end
 end
 
 function Composer.closePopups()

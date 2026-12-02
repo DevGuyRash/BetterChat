@@ -292,7 +292,8 @@ function B.setInputMode(nextMode)
 	return true
 end
 
-local function switch()
+-- Tab moves to the next stream (or name completion), Shift+Tab to the previous.
+local function switch(backwards)
 	if not chat or not ISChat.focused then
 		return
 	end
@@ -320,7 +321,7 @@ local function switch()
 		end
 	end
 	if mode == "classic" and d.stream == "whisper" and fragment and fragment ~= "" then
-		local name = B.cycle(fragment)
+		local name = B.cycle(fragment, backwards and -1 or 1)
 		if name then
 			B.setComposition({ stream = "whisper", recipient = name, message = d.message })
 			write(render(B.composition()))
@@ -334,10 +335,15 @@ local function switch()
 			start = i
 		end
 	end
+	local dir = backwards and -1 or 1
 	for offset = 1, #streams do
-		local s = streams[(start + offset - 1) % #streams + 1]
+		-- Kahlua's % keeps the sign of its left side, so wrap negatives by hand.
+		local s = streams[((start - 1 + dir * offset) % #streams + #streams) % #streams + 1]
 		if not unavailable(s) then
 			d.stream = s.name
+			if s.name == "whisper" then
+				B.prefillRecipient(d)
+			end
 			B.setComposition(d)
 			write(render(d))
 			return
@@ -388,12 +394,19 @@ local function enter()
 		return
 	end
 	local original = mode == "classic" and line:sub(1, 1) == "/" and line or C.render(d, streams)
+	-- The setting picks what Enter does after a send; Shift does the other.
+	local keepOpen = (B.keepOpen ~= nil and B.keepOpen() or false)
+		~= (Keyboard.isKeyDown(Keyboard.KEY_LSHIFT) or Keyboard.isKeyDown(Keyboard.KEY_RSHIFT))
 	local ok, reason = B.send()
 	if ok then
 		chat:logChatCommand(original)
-		chat:unfocus()
-		doKeyPress(false)
-		chat.timerTextEntry = 20
+		-- Only a send the game accepted may close the chat; a refused one
+		-- (slow mode, unavailable stream, ambiguous recipient) never does.
+		if not keepOpen then
+			chat:unfocus()
+			doKeyPress(false)
+			chat.timerTextEntry = 20
+		end
 	elseif reason == "wrong-tab" then
 		for _, stream in ipairs(streams) do
 			if stream.name == d.stream then
@@ -458,7 +471,7 @@ local function install()
 	local otherKey = entry.onOtherKey
 	entry.onOtherKey = function(self, key)
 		if key == Keyboard.KEY_TAB then
-			switch()
+			switch(Keyboard.isKeyDown(Keyboard.KEY_LSHIFT) or Keyboard.isKeyDown(Keyboard.KEY_RSHIFT))
 		else
 			otherKey(self, key)
 		end
