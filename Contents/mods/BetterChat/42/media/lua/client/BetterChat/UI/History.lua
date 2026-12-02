@@ -425,6 +425,8 @@ local function repaint(tab, older, keepFrom)
 		newRows[#newRows + 1] = cur[i]
 	end
 	local shift = nil
+	local h0 = tab:getScrollHeight()
+	local simple, appendedHeight = false, 0
 	if oldRows and keepFrom <= sN then
 		local a, ka = History.visibleFrom(pieceCounts(oldRows), limit)
 		local b, kb = History.visibleFrom(pieceCounts(newRows), limit)
@@ -437,13 +439,24 @@ local function repaint(tab, older, keepFrom)
 			keepFrom + (b + (partialNew and 1 or 0)) - #older - 1
 		)
 		if common <= sN then
-			local oldAbove = painted(oldRows, a, nDropped + common - 1, ka)
-			local newAbove = painted(newRows, b, #older + common - keepFrom, kb)
-			shift = heightOf(tab, newAbove) - heightOf(tab, oldAbove)
+			if nDropped == 0 and keepFrom == 1 and a == 1 and b == 1 and not partialOld and not partialNew then
+				-- Rows only added above, everything shown before and after: the picture
+				-- moves by the growth in height less the rows added below (which the old
+				-- picture lacks), so the added rows need no layout of their own.
+				simple = true
+				appendedHeight = heightOf(tab, painted(cur, sN + 1, #cur))
+			else
+				local oldAbove = painted(oldRows, a, nDropped + common - 1, ka)
+				local newAbove = painted(newRows, b, #older + common - keepFrom, kb)
+				shift = heightOf(tab, newAbove) - heightOf(tab, oldAbove)
+			end
 		end
 	end
 	tab.chatTextLines = newRows
 	layout(tab, join(newRows))
+	if simple then
+		shift = tab:getScrollHeight() - h0 - appendedHeight
+	end
 	if bottom0 then
 		tab:setYScroll(-10000)
 	elseif shift == nil then
