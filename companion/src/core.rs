@@ -4,26 +4,86 @@ use crate::{
     providers::Service,
     relay::{Relay, Status, now},
     service::ProviderWorker,
-    state::{Grant, Limits, PrivateState, SessionKey},
+    state::{Grant, Limits, PrivateState, SavedGrant, SessionKey},
 };
 use directories::ProjectDirs;
 use std::{
     fs::{self, File, OpenOptions},
     path::Path,
-    sync::{Arc, Mutex, MutexGuard, mpsc},
+    sync::{
+        Arc, Mutex, MutexGuard,
+        atomic::{AtomicBool, Ordering},
+        mpsc,
+    },
     thread,
-    time::Duration,
+    time::{Duration, Instant},
 };
 use uuid::Uuid;
 
 pub struct Core {
-    relay: Arc<Mutex<Relay>>,
-    stop: mpsc::Sender<()>,
+    shared: Arc<Shared>,
+    wake: Option<mpsc::SyncSender<()>>,
     thread: Option<thread::JoinHandle<()>>,
     setup: Mutex<()>,
     _lock: File,
 }
 type Result<T> = std::result::Result<T, &'static str>;
+
+struct View {
+    identity_fresh_until: Option<Instant>,
+    status: Status,
+    bindings: std::collections::HashMap<Service, crate::ControllerBinding>,
+    grants: Result<Vec<SavedGrant>>,
+}
+
+struct Shared {
+    relay: Mutex<Relay>,
+    view: Mutex<View>,
+    pause_requested: Arc<AtomicBool>,
+}
+
+impl Shared {
+    fn update<T>(&self, action: impl FnOnce(&mut Relay) -> Result<T>) -> Result<T> {
+        let mut relay = self.relay.lock().map_err(|_| "worker_failed")?;
+        let result = action(&mut relay);
+        self.publish_view(&mut relay, false)?;
+        result
+    }
+
+    fn poll(&self) -> Result<()> {
+        let mut relay = self.relay.lock().map_err(|_| "worker_failed")?;
+        let requested = self.pause_requested.load(Ordering::Acquire);
+        if requested {
+            relay.status.pause_error = relay.pause().err();
+        } else {
+            relay.poll();
+        }
+        self.publish_view(&mut relay, requested)
+    }
+
+    fn publish_view(&self, relay: &mut Relay, applied_pause: bool) -> Result<()> {
+        let (generation, retry_grants) = {
+            let view = self.view.lock().map_err(|_| "worker_failed")?;
+            (view.status.grants_generation, view.grants.is_err())
+        };
+        let grants = (retry_grants || generation != relay.status.grants_generation)
+            .then(|| relay.db.saved_grants().map_err(|_| "ledger"));
+        if retry_grants && grants.as_ref().is_some_and(|g| g.is_ok()) {
+            relay.status.grants_generation = relay.status.grants_generation.wrapping_add(1);
+        }
+        let mut view = self.view.lock().map_err(|_| "worker_failed")?;
+        view.identity_fresh_until = relay.identity_fresh_until;
+        view.status = relay.status.clone();
+        view.bindings.clone_from(&relay.bindings);
+        if let Some(grants) = grants {
+            view.grants = grants;
+        }
+        if applied_pause {
+            self.pause_requested.store(false, Ordering::Release);
+        }
+        Ok(())
+    }
+}
 
 impl Core {
     /// Initialize only during explicit first-time setup; reopening never creates a missing ledger.
@@ -79,23 +139,33 @@ impl Core {
         }
         .map_err(|_| "ledger_unavailable")?;
         let exchange = Exchange::open(&exchange).map_err(|_| "exchange_unavailable")?;
-        let relay = Arc::new(Mutex::new(Relay::new(
-            db,
-            exchange,
-            crate::relay::BUILD_EVIDENCE,
-        )));
-        let worker = relay.clone();
-        let (stop, rx) = mpsc::channel();
+        let relay = Relay::new(db, exchange, crate::relay::BUILD_EVIDENCE);
+        Self::start_worker(relay, lock)
+    }
+
+    fn start_worker(relay: Relay, lock: File) -> Result<Self> {
+        let view = View {
+            identity_fresh_until: relay.identity_fresh_until,
+            status: relay.status.clone(),
+            bindings: relay.bindings.clone(),
+            grants: relay.db.saved_grants().map_err(|_| "ledger"),
+        };
+        let shared = Arc::new(Shared {
+            pause_requested: relay.pause_requested.clone(),
+            relay: Mutex::new(relay),
+            view: Mutex::new(view),
+        });
+        let worker = shared.clone();
+        let (wake, rx) = mpsc::sync_channel(1);
         let thread = thread::Builder::new()
             .name("betterchat-relay".into())
             .spawn(move || {
                 loop {
-                    {
-                        let Ok(mut r) = worker.lock() else { break };
-                        r.poll();
+                    if worker.poll().is_err() {
+                        break;
                     }
                     if rx.recv_timeout(Duration::from_secs(1))
-                        != Err(mpsc::RecvTimeoutError::Timeout)
+                        == Err(mpsc::RecvTimeoutError::Disconnected)
                     {
                         break;
                     }
@@ -103,33 +173,67 @@ impl Core {
             })
             .map_err(|_| "worker_start")?;
         Ok(Self {
-            relay,
-            stop,
+            shared,
+            wake: Some(wake),
             thread: Some(thread),
             setup: Mutex::new(()),
             _lock: lock,
         })
     }
-    fn relay(&self) -> Result<MutexGuard<'_, Relay>> {
-        self.relay.lock().map_err(|_| "worker_failed")
+    fn view(&self) -> Result<MutexGuard<'_, View>> {
+        if self
+            .thread
+            .as_ref()
+            .is_none_or(|thread| thread.is_finished())
+        {
+            return Err("worker_failed");
+        }
+        self.shared.view.lock().map_err(|_| "worker_failed")
     }
     pub fn capabilities(&self) -> crate::Capabilities {
         crate::relay::BUILD_EVIDENCE
     }
     pub fn status(&self) -> Result<Status> {
-        Ok(self.relay()?.status.clone())
+        let view = self.view()?;
+        let mut status = view.status.clone();
+        status.identity_fresh = view
+            .identity_fresh_until
+            .is_some_and(|until| Instant::now() < until);
+        status.pause_requested = self.shared.pause_requested.load(Ordering::Acquire);
+        Ok(status)
     }
     pub fn command_status(&self, id: &str) -> Result<Option<crate::state::CommandStatus>> {
-        self.relay()?.db.status(id).map_err(|_| "ledger")
+        self.shared
+            .relay
+            .lock()
+            .map_err(|_| "worker_failed")?
+            .db
+            .status(id)
+            .map_err(|_| "ledger")
     }
     pub fn begin_pairing(&self, service: Service) -> Result<String> {
-        self.relay()?.begin_pairing(service)
+        self.shared.update(|r| r.begin_pairing(service))
     }
     pub fn controller_binding(&self, service: Service) -> Result<Option<crate::ControllerBinding>> {
-        Ok(self.relay()?.bindings.get(&service).cloned())
+        Ok(self.view()?.bindings.get(&service).cloned())
     }
     pub fn grants(&self, session: &SessionKey) -> Result<Vec<Grant>> {
-        self.relay()?.db.grants(session).map_err(|_| "ledger")
+        Ok(self
+            .saved_grants(session)?
+            .into_iter()
+            .map(|row| row.grant)
+            .collect())
+    }
+    pub fn saved_grants(&self, session: &SessionKey) -> Result<Vec<SavedGrant>> {
+        Ok(self
+            .view()?
+            .grants
+            .as_ref()
+            .map_err(|e| *e)?
+            .iter()
+            .filter(|row| &row.grant.session == session)
+            .cloned()
+            .collect())
     }
     pub fn confirm(&self, g: &Grant) -> Result<()> {
         self.confirm_route(g, false)
@@ -138,10 +242,10 @@ impl Core {
         self.confirm_route(g, true)
     }
     fn confirm_route(&self, g: &Grant, session_only: bool) -> Result<()> {
-        self.relay()?.confirm_route(g, session_only)
+        self.shared.update(|r| r.confirm_route(g, session_only))
     }
     pub fn revoke(&self, id: &str) -> Result<()> {
-        self.relay()?.revoke_grant(id)
+        self.shared.update(|r| r.revoke_grant(id))
     }
     pub fn store_credential(
         &self,
@@ -157,45 +261,54 @@ impl Core {
             CredentialKey::TelegramBot => Service::Telegram,
             CredentialKey::SlackBot | CredentialKey::SlackApp => Service::Slack,
         };
-        let mut r = self
-            .relay()
+        self.disconnect(service)
             .map_err(|_| crate::credentials::CredentialError::Unavailable)?;
-        if r.workers.contains_key(&service) {
-            r.revoke_attachment()
-                .map_err(|_| crate::credentials::CredentialError::Unavailable)?;
-            r.workers.remove(&service);
-            r.reset_pairing(service);
-        }
-        drop(r);
         OsCredentialStore.store(key, secret)
     }
     pub fn connect(&self, service: Service) -> Result<()> {
         let _setup = self.setup.lock().map_err(|_| "worker_failed")?;
-        {
-            let mut relay = self.relay()?;
-            if relay.workers.contains_key(&service) {
-                relay.revoke_attachment()?;
-                relay.workers.remove(&service);
-                relay.reset_pairing(service);
-            }
-        }
+        self.disconnect(service)?;
         let worker = ProviderWorker::start(service, &OsCredentialStore, now()).map_err(
             |error| match error {
                 crate::service::WorkerError::Credential { error, .. } => error.message(),
                 _ => "provider_setup_failed",
             },
         )?;
-        self.relay()?.workers.insert(service, worker);
-        Ok(())
+        self.shared.update(|r| {
+            r.workers.insert(service, worker);
+            Ok(())
+        })
+    }
+    fn disconnect(&self, service: Service) -> Result<()> {
+        self.shared.update(|r| {
+            if r.workers.contains_key(&service) {
+                r.revoke_attachment()?;
+                r.workers.remove(&service);
+                r.reset_pairing(service);
+            }
+            Ok(())
+        })
     }
     pub fn pause(&self) -> Result<()> {
-        self.relay()?.pause()
+        let wake = self.wake.as_ref().ok_or("worker_failed")?;
+        self.shared.pause_requested.store(true, Ordering::Release);
+        match wake.try_send(()) {
+            Ok(()) | Err(mpsc::TrySendError::Full(())) => Ok(()),
+            Err(mpsc::TrySendError::Disconnected(())) => Err("worker_failed"),
+        }
     }
     pub fn resume(&self) -> Result<()> {
-        self.relay()?.resume()
+        self.shared.update(|r| {
+            if self.shared.pause_requested.load(Ordering::Acquire) {
+                return Err("pause_pending");
+            }
+            r.resume()?;
+            r.status.pause_error = None;
+            Ok(())
+        })
     }
     pub fn test_message(&self, session: &SessionKey, grant_id: &str) -> Result<String> {
-        let mut r = self.relay()?;
+        let mut r = self.shared.relay.lock().map_err(|_| "worker_failed")?;
         let g =
             r.db.grants(session)
                 .map_err(|_| "ledger")?
@@ -207,12 +320,94 @@ impl Core {
 }
 impl Drop for Core {
     fn drop(&mut self) {
-        let _ = self.stop.send(());
+        self.shared.pause_requested.store(true, Ordering::Release);
+        self.wake.take();
         if let Some(t) = self.thread.take() {
             let _ = t.join();
         }
-        if let Ok(mut r) = self.relay.lock() {
+        if let Ok(mut r) = self.shared.relay.lock() {
             let _ = r.pause();
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::state::{ExportMode, GrantLifetime};
+
+    #[test]
+    fn window_can_poll_and_request_pause_while_the_relay_is_busy() {
+        let dir = tempfile::tempdir().unwrap();
+        let session = SessionKey {
+            server: "server".into(),
+            account: "account".into(),
+        };
+        let grant = Grant {
+            id: "name-session-is-arbitrary".into(),
+            session: session.clone(),
+            audience: Default::default(),
+            service: Service::Telegram,
+            installation: "7".into(),
+            controller: "9".into(),
+            conversation: "8".into(),
+            stream: "general".into(),
+            target: None,
+            mode: ExportMode::Notice,
+            speak: false,
+        };
+        let mut db =
+            PrivateState::initialize(&dir.path().join("ledger"), Limits::default()).unwrap();
+        db.approve_grant(&grant, now()).unwrap();
+        let relay = Relay::new(
+            db,
+            Exchange::open(dir.path()).unwrap(),
+            crate::relay::BUILD_EVIDENCE,
+        );
+        let core = Core::start_worker(relay, tempfile::tempfile().unwrap()).unwrap();
+        assert!(!core.status().unwrap().stop_pending);
+        core.resume().unwrap();
+        let ledger = rusqlite::Connection::open(dir.path().join("ledger")).unwrap();
+        ledger.execute_batch("BEGIN EXCLUSIVE").unwrap();
+        thread::scope(|scope| {
+            let core = &core;
+            let (entered, reading) = mpsc::channel();
+            scope.spawn(move || {
+                let relay = core.shared.relay.lock().unwrap();
+                entered.send(()).unwrap();
+                assert!(!relay.db.is_paused().unwrap());
+            });
+            reading.recv().unwrap();
+            let (done, ui) = mpsc::channel();
+            scope.spawn(move || {
+                core.pause().unwrap();
+                let status = core.status().unwrap();
+                assert!(status.pause_requested && !status.paused);
+                assert!(
+                    core.controller_binding(Service::Telegram)
+                        .unwrap()
+                        .is_none()
+                );
+                let rows = core.saved_grants(&session).unwrap();
+                assert_eq!(rows.len(), 1);
+                assert_eq!(rows[0].lifetime, GrantLifetime::Remembered);
+                assert_eq!(rows[0].grant, grant);
+                done.send(()).unwrap();
+            });
+            let completed_while_busy = ui.recv_timeout(Duration::from_secs(2));
+            ledger.execute_batch("ROLLBACK").unwrap();
+            completed_while_busy.unwrap();
+        });
+        let deadline = Instant::now() + Duration::from_secs(5);
+        loop {
+            let status = core.status().unwrap();
+            if !status.pause_requested {
+                assert!(status.identity.is_none() && status.paused && status.stop_pending);
+                assert!(!status.stop_acknowledged && status.pause_error.is_none());
+                break;
+            }
+            assert!(Instant::now() < deadline);
+            thread::yield_now();
         }
     }
 }

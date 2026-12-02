@@ -23,7 +23,7 @@ These supersede earlier proposals, including the first plan to paste tokens into
 
 ## Trust boundaries
 
-The shared Lua directory (`<LuaCacheDir>/BetterChat/`, normally `~/Zomboid/Lua/BetterChat/`) is an **untrusted message transport**. Every installed mod can read and write it. It is never a credential store, never the authority for where chat may go, and never proof that a record came from BetterChat.
+The shared Lua directory (`<LuaCacheDir>/BetterChat/`, normally `~/Zomboid/Lua/BetterChat/`) is an **untrusted message transport**. Every installed mod can read and write it. It is never a credential store, never the authority for where chat may go, and never proof that a record came from BetterChat. A current challenge echo establishes freshness for a game-reported server and account, but a mod that can read and write the exchange can impersonate that peer.
 
 | Where | What lives there |
 |---|---|

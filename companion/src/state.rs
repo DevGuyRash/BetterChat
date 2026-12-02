@@ -85,6 +85,31 @@ pub struct Grant {
     pub speak: bool,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum GrantLifetime {
+    Session,
+    Remembered,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SavedGrant {
+    pub grant: Grant,
+    pub lifetime: GrantLifetime,
+}
+
+impl Grant {
+    fn same_route(&self, other: &Self) -> bool {
+        self.session == other.session
+            && self.service == other.service
+            && self.installation == other.installation
+            && self.controller == other.controller
+            && self.audience == other.audience
+            && self.conversation == other.conversation
+            && self.stream == other.stream
+            && self.target == other.target
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Attachment {
     pub id: String,
@@ -179,6 +204,8 @@ pub enum StateError {
     UnknownCommand,
     InvalidTransition,
     OverlappingGrant,
+    GrantIdConflict,
+    GrantAbsent,
 }
 
 impl fmt::Display for StateError {
@@ -200,6 +227,8 @@ impl fmt::Display for StateError {
                 Self::Inactive => "attachment or permission inactive",
                 Self::UnknownCommand => "unknown command",
                 Self::InvalidTransition => "command transition refused",
+                Self::GrantIdConflict => "grant id belongs to another route or lifetime",
+                Self::GrantAbsent => "grant absent",
                 Self::OverlappingGrant => "overlapping destination grant; edit the existing grant",
             }
         )
@@ -266,7 +295,7 @@ impl PrivateState {
         tx.commit()?;
         sync_parent(path)?;
         db.execute_batch("CREATE TEMP TABLE session_grants(id TEXT PRIMARY KEY, data TEXT NOT NULL);
-            CREATE TEMP VIEW allowed_grants AS SELECT * FROM main.grants UNION ALL SELECT * FROM session_grants")?;
+            CREATE TEMP VIEW allowed_grants AS SELECT id,data,0 AS session_only FROM main.grants UNION ALL SELECT id,data,1 FROM session_grants")?;
         Ok(Self { db, limits })
     }
 
@@ -300,16 +329,15 @@ impl PrivateState {
         tx.execute("UPDATE meta SET value='1' WHERE key='paused'", [])?;
         tx.commit()?;
         db.execute_batch("CREATE TEMP TABLE session_grants(id TEXT PRIMARY KEY, data TEXT NOT NULL);
-            CREATE TEMP VIEW allowed_grants AS SELECT * FROM main.grants UNION ALL SELECT * FROM session_grants")?;
+            CREATE TEMP VIEW allowed_grants AS SELECT id,data,0 AS session_only FROM main.grants UNION ALL SELECT id,data,1 FROM session_grants")?;
         Ok(Self { db, limits })
     }
 
     pub fn approve_grant(&mut self, grant: &Grant, now: i64) -> Result<(), StateError> {
         self.save_grant(grant, now, false).map(|_| ())
     }
-    pub(crate) fn clear_session(&mut self) -> Result<(), StateError> {
-        self.db.execute("DELETE FROM session_grants", [])?;
-        Ok(())
+    pub(crate) fn clear_session(&mut self) -> Result<bool, StateError> {
+        Ok(self.db.execute("DELETE FROM session_grants", [])? != 0)
     }
     pub(crate) fn save_grant(
         &mut self,
@@ -321,13 +349,23 @@ impl PrivateState {
         let serialized = serde_json::to_string(grant).map_err(|_| StateError::Invalid)?;
         let tx = self.db.transaction()?;
         clock(&tx, now)?;
-        let old: Option<String> = tx
+        let old: Option<(String, bool)> = tx
             .query_row(
-                "SELECT data FROM allowed_grants WHERE id=?1",
+                "SELECT data,session_only FROM allowed_grants WHERE id=?1",
                 [&grant.id],
-                |r| r.get(0),
+                |r| Ok((r.get(0)?, r.get(1)?)),
             )
             .optional()?;
+        if let Some((data, temporary)) = &old {
+            let existing: Grant = serde_json::from_str(data).map_err(|_| StateError::Corrupt)?;
+            if *temporary != session_only || !existing.same_route(grant) {
+                return Err(StateError::GrantIdConflict);
+            }
+            if existing == *grant {
+                tx.commit()?;
+                return Ok(false);
+            }
+        }
         {
             let mut stmt = tx.prepare("SELECT data FROM allowed_grants WHERE id<>?1")?;
             let rows = stmt.query_map([&grant.id], |r| r.get::<_, String>(0))?;
@@ -357,30 +395,17 @@ impl PrivateState {
                 return Err(StateError::Capacity);
             }
         }
-        let rights_changed = old.as_deref() != Some(serialized.as_str());
-        if rights_changed {
-            retire_commands(&tx, None)?;
-            tx.execute("UPDATE attachment SET active=0", [])?;
-            tx.execute("DELETE FROM mappings", [])?;
-        }
-        let (other, insert) = if session_only {
-            (
-                "DELETE FROM grants WHERE id=?1",
-                "INSERT OR REPLACE INTO session_grants VALUES (?1,?2)",
-            )
+        retire_commands(&tx, None)?;
+        tx.execute("UPDATE attachment SET active=0", [])?;
+        tx.execute("DELETE FROM mappings", [])?;
+        let insert = if session_only {
+            "INSERT OR REPLACE INTO session_grants VALUES (?1,?2)"
         } else {
-            (
-                "DELETE FROM session_grants WHERE id=?1",
-                "INSERT OR REPLACE INTO grants VALUES (?1,?2)",
-            )
+            "INSERT OR REPLACE INTO grants VALUES (?1,?2)"
         };
-        if tx.execute(other, [&grant.id])? != 0 && session_only {
-            // The transaction rolls back so a temporary approval cannot erase a remembered grant.
-            return Err(StateError::OverlappingGrant);
-        }
         tx.execute(insert, params![grant.id, serialized])?;
         tx.commit()?;
-        Ok(rights_changed)
+        Ok(true)
     }
 
     pub fn revoke_grant(&mut self, id: &str, now: i64) -> Result<(), StateError> {
@@ -389,7 +414,7 @@ impl PrivateState {
         let removed = tx.execute("DELETE FROM grants WHERE id=?1", [id])?
             + tx.execute("DELETE FROM session_grants WHERE id=?1", [id])?;
         if removed == 0 {
-            return Err(StateError::Invalid);
+            return Err(StateError::GrantAbsent);
         }
         retire_commands(&tx, None)?;
         tx.execute("UPDATE attachment SET active=0", [])?;
@@ -399,16 +424,32 @@ impl PrivateState {
     }
 
     pub fn grants(&self, session: &SessionKey) -> Result<Vec<Grant>, StateError> {
+        Ok(self
+            .saved_grants()?
+            .into_iter()
+            .map(|row| row.grant)
+            .filter(|grant| &grant.session == session)
+            .collect())
+    }
+
+    pub(crate) fn saved_grants(&self) -> Result<Vec<SavedGrant>, StateError> {
         let mut stmt = self
             .db
-            .prepare("SELECT data FROM allowed_grants ORDER BY id")?;
+            .prepare("SELECT data,session_only FROM allowed_grants ORDER BY id")?;
         let mut result = Vec::new();
-        for row in stmt.query_map([], |r| r.get::<_, String>(0))? {
-            let grant: Grant = serde_json::from_str(&row?).map_err(|_| StateError::Corrupt)?;
+        let rows = stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, bool>(1)?)))?;
+        for row in rows {
+            let (data, temporary) = row?;
+            let grant: Grant = serde_json::from_str(&data).map_err(|_| StateError::Corrupt)?;
             validate_grant(&grant).map_err(|_| StateError::Corrupt)?;
-            if &grant.session == session {
-                result.push(grant);
-            }
+            result.push(SavedGrant {
+                grant,
+                lifetime: if temporary {
+                    GrantLifetime::Session
+                } else {
+                    GrantLifetime::Remembered
+                },
+            });
         }
         Ok(result)
     }

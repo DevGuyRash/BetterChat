@@ -8,6 +8,10 @@ use crate::{
 };
 use std::{
     collections::HashMap,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 use uuid::Uuid;
@@ -30,8 +34,13 @@ fn fields(values: &[&str]) -> Record {
 pub struct Status {
     pub phase: &'static str,
     pub identity: Option<SessionKey>,
+    pub identity_fresh: bool,
     pub paused: bool,
     pub stop_acknowledged: bool,
+    pub stop_pending: bool,
+    pub pause_requested: bool,
+    pub pause_error: Option<&'static str>,
+    pub grants_generation: u64,
     pub game_drops: u64,
     pub companion_drops: u64,
     pub recent_transfers: std::collections::VecDeque<(Service, String, &'static str)>,
@@ -82,6 +91,7 @@ struct Posting {
 
 pub(crate) struct Relay {
     pub db: PrivateState,
+    pub pause_requested: Arc<AtomicBool>,
     exchange: Exchange,
     pub workers: HashMap<Service, ProviderWorker>,
     pub status: Status,
@@ -94,6 +104,7 @@ pub(crate) struct Relay {
     publish_failures: u8,
     heartbeat: u32,
     peer: Option<Peer>,
+    pub identity_fresh_until: Option<Instant>,
     active: Option<Active>,
     acks: [Option<Record>; 2],
     ingested_generations: [u32; 2],
@@ -105,6 +116,7 @@ impl Relay {
     pub fn new(db: PrivateState, exchange: Exchange, evidence: Capabilities) -> Self {
         Self {
             db,
+            pause_requested: Arc::default(),
             exchange,
             workers: HashMap::new(),
             status: Status {
@@ -121,6 +133,7 @@ impl Relay {
             publish_failures: 0,
             heartbeat: 0,
             peer: None,
+            identity_fresh_until: None,
             active: None,
             acks: [None, None],
             ingested_generations: [0; 2],
@@ -131,9 +144,12 @@ impl Relay {
     }
 
     pub fn cut(&mut self) -> Result<()> {
+        self.status.identity_fresh = false;
+        self.identity_fresh_until = None;
         self.epoch = self.epoch.checked_add(1).ok_or("epoch_exhausted")?;
         self.challenge = format!("{}-{}", self.process, self.epoch);
         self.heartbeat = 0;
+        self.status.stop_pending |= self.status.paused && self.status.stop_acknowledged;
         self.status.stop_acknowledged = false;
         self.acks = [None, None];
         self.ingested_generations = [0; 2];
@@ -161,17 +177,17 @@ impl Relay {
     pub fn revoke_attachment(&mut self) -> Result<()> {
         let retired = self.cut();
         self.status.phase = "stop_requested";
+        self.status.stop_pending = true;
         let published = self.publish_stop();
         retired.and(published)
     }
     pub fn pause(&mut self) -> Result<()> {
-        if self.status.paused
-            && matches!(self.status.phase, "stop_requested" | "game_sending_stopped")
-        {
+        if self.status.paused && (self.status.stop_pending || self.status.stop_acknowledged) {
             return self.db.pause(now()).map_err(|_| "ledger");
         }
         self.status.paused = true;
         self.status.phase = "stop_requested";
+        self.status.stop_pending = true;
         let retired = self.cut();
         let published = self.publish_stop();
         let saved = self.db.pause(now()).map_err(|_| "ledger");
@@ -184,6 +200,7 @@ impl Relay {
         self.cut()?;
         self.db.resume().map_err(|_| "ledger")?;
         self.status.paused = false;
+        self.status.stop_pending = false;
         self.status.error = None;
         self.status.phase = "awaiting_game";
         Ok(())
@@ -230,23 +247,67 @@ impl Relay {
             }
             _ => {}
         }
-        if session_only && !self.live_session(&g.session) {
+        if !self.live_session(&g.session) {
             return Err("session_changed");
+        }
+        if self
+            .identity_fresh_until
+            .is_none_or(|until| Instant::now() >= until)
+        {
+            return Err("identity_unverified");
         }
         if self
             .db
             .save_grant(g, now(), session_only)
-            .map_err(|_| "grant_rejected")?
+            .map_err(|error| match error {
+                crate::state::StateError::OverlappingGrant => "grant_overlap",
+                crate::state::StateError::Capacity => "grant_capacity",
+                crate::state::StateError::GrantIdConflict => "grant_id_conflict",
+                crate::state::StateError::Storage | crate::state::StateError::ClockRollback => {
+                    "ledger"
+                }
+                _ => "grant_rejected",
+            })?
         {
-            self.revoke_attachment()?;
+            self.grant_changed()
+                .map_err(|_| "grant_saved_stop_failed")?;
         }
         Ok(())
     }
     pub fn revoke_grant(&mut self, id: &str) -> Result<()> {
         self.db
             .revoke_grant(id, now())
-            .map_err(|_| "revoke_rejected")?;
-        self.revoke_attachment()
+            .map_err(|error| match error {
+                crate::state::StateError::GrantAbsent => "grant_absent",
+                _ => "ledger",
+            })?;
+        self.grant_changed()
+            .map_err(|_| "grant_revoked_stop_failed")
+    }
+
+    fn grant_changed(&mut self) -> Result<()> {
+        self.status.grants_generation = self.status.grants_generation.wrapping_add(1);
+        // The grant transaction already retired this attachment and its commands.
+        if self.active.take().is_none() {
+            // No game attachment to retire. Invalidate outstanding provider jobs
+            // without rotating a live challenge between approvals in the same form.
+            for worker in self.workers.values() {
+                let _ = worker.set_paused(true);
+            }
+            return Ok(());
+        }
+        self.status.stop_pending = true;
+        self.status.phase = "stop_requested";
+        self.cut()?;
+        self.publish(Vec::new())
+            .inspect_err(|reason| self.status.error = Some(*reason))
+    }
+
+    fn clear_session_grants(&mut self) -> Result<()> {
+        if self.db.clear_session().map_err(|_| "ledger")? {
+            self.status.grants_generation = self.status.grants_generation.wrapping_add(1);
+        }
+        Ok(())
     }
     pub fn live_session(&self, session: &SessionKey) -> bool {
         self.peer.as_ref().is_some_and(|p| {
@@ -279,8 +340,10 @@ impl Relay {
             .as_ref()
             .is_some_and(|p| p.seen.elapsed() > Duration::from_secs(5))
         {
+            self.identity_fresh_until = None;
+            self.status.identity_fresh = false;
             self.cut()?;
-            self.db.clear_session().map_err(|_| "ledger")?;
+            self.clear_session_grants()?;
             self.peer = None;
             self.status.phase = "heartbeat_lost";
             self.status.identity = None;
@@ -350,6 +413,9 @@ impl Relay {
                 }
             }
         }
+        if self.pause_requested.load(Ordering::Acquire) {
+            return Ok(());
+        }
         self.publish(records)?;
         self.published_command = publishing;
         Ok(())
@@ -371,8 +437,10 @@ impl Relay {
             .active
             .as_ref()
             .is_some_and(|a| a.selection != h.selection);
+        self.identity_fresh_until = None;
+        self.status.identity_fresh = false;
         if replaced {
-            self.db.clear_session().map_err(|_| "ledger")?;
+            self.clear_session_grants()?;
         }
         if replaced || changed {
             self.cut()?;
@@ -380,9 +448,17 @@ impl Relay {
         self.status.identity = Some(h.session.clone());
         self.status.game_drops = h.drops;
         if h.challenge == self.challenge {
-            if self.status.paused || self.status.phase == "stop_requested" {
+            self.status.identity_fresh = true;
+            self.identity_fresh_until = Some(Instant::now() + Duration::from_secs(5));
+            if self.status.stop_acknowledged && !h.attachment.is_empty() {
+                self.status.stop_acknowledged = false;
+                self.status.stop_pending = true;
+                self.status.phase = "stop_requested";
+            }
+            if self.status.paused || self.status.stop_pending {
                 if h.attachment.is_empty() {
                     self.status.stop_acknowledged = true;
+                    self.status.stop_pending = false;
                     self.status.phase = "game_sending_stopped";
                 }
             } else if !self.evidence.identity_and_bounded_read {
@@ -455,6 +531,7 @@ impl Relay {
                         confirmed: false,
                     });
                     self.status.phase = "awaiting_attachment_ack";
+                    self.status.stop_acknowledged = false;
                 }
             }
         }
@@ -631,12 +708,8 @@ impl Relay {
             expires_unix,
             message,
         };
-        if while_paused {
-            w.submit_control_message(job)
-        } else {
-            w.try_submit(job)
-        }
-        .is_ok()
+        w.submit(job, while_paused, Some(self.pause_requested.clone()))
+            .is_ok()
     }
     fn feedback(&self, g: &Grant, id: &str, outcome: &str) {
         self.send(
@@ -648,7 +721,7 @@ impl Relay {
         );
     }
     pub fn test_post(&mut self, g: &Grant) -> Result<String> {
-        if self.status.paused {
+        if self.status.paused || self.pause_requested.load(Ordering::Acquire) {
             return Err("paused");
         }
         if !self.workers.contains_key(&g.service) {
@@ -756,7 +829,7 @@ impl Relay {
                     AcceptDecision::Rejected(
                         "message content unavailable; mention the bot or use a confirmed DM",
                     )
-                } else if paused {
+                } else if paused || self.pause_requested.load(Ordering::Acquire) {
                     AcceptDecision::Rejected("paused")
                 } else {
                     self.db.accept_action(&reply, now()).map_err(|_| "ledger")?
