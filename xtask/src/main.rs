@@ -35,6 +35,8 @@ fn main() -> Result<(), Box<dyn Error>> {
             fs::create_dir_all(out)?;
             run("unzip", &["-q", &zip, "-d", out.to_str().unwrap()])?;
             fs::copy("workshop/workshop.txt", out.join("workshop.txt"))?;
+            // The game's uploader shows this image on the Workshop page.
+            fs::copy("workshop/preview.png", out.join("preview.png"))?;
             Ok(())
         }
         _ => Err("usage: cargo xtask <lint|test|package|lab [player|peer]>".into()),
