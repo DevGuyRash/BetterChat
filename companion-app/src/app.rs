@@ -212,9 +212,11 @@ enum Done {
     Paired(Service, Result<String, &'static str>),
     Tested(String, Result<String, &'static str>),
     Revoked(Result<(), &'static str>),
+    /// One result for the whole approval: the core saves it all or nothing.
     Approved {
         service: Service,
-        results: Vec<(&'static str, Result<(), &'static str>)>,
+        labels: Vec<&'static str>,
+        result: Result<(), &'static str>,
     },
     Looked(Result<Option<CommandStatus>, &'static str>),
 }
@@ -272,20 +274,21 @@ fn worker(
                 service,
                 session_only,
                 rows,
-            } => Done::Approved {
-                service,
-                results: rows
-                    .into_iter()
-                    .map(|(label, grant)| {
-                        let result = if session_only {
-                            core.confirm_session(&grant)
-                        } else {
-                            core.confirm(&grant)
-                        };
-                        (label, result)
-                    })
-                    .collect(),
-            },
+            } => {
+                // One batch: one transaction and one freshness check, so a
+                // multi-stream approval can't stop after its first row.
+                let (labels, grants): (Vec<_>, Vec<_>) = rows.into_iter().unzip();
+                let lifetime = if session_only {
+                    GrantLifetime::Session
+                } else {
+                    GrantLifetime::Remembered
+                };
+                Done::Approved {
+                    service,
+                    labels,
+                    result: core.confirm_batch(&grants, lifetime),
+                }
+            }
             Job::Lookup(id) => Done::Looked(core.command_status(&id)),
             Job::CheckCredentials => Done::Credentials(
                 SERVICES
@@ -576,9 +579,13 @@ impl CompanionApp {
                     }
                     self.grants_dirty = true;
                 }
-                Done::Approved { service, results } => {
+                Done::Approved {
+                    service,
+                    labels,
+                    result,
+                } => {
                     self.grant_job = None;
-                    self.finish_approval(service, results);
+                    self.finish_approval(service, labels, result);
                 }
                 Done::Looked(result) => {
                     self.lookup_result = Some(match result {
@@ -1540,54 +1547,39 @@ impl CompanionApp {
     fn finish_approval(
         &mut self,
         service: Service,
-        results: Vec<(&'static str, Result<(), &'static str>)>,
+        labels: Vec<&'static str>,
+        result: Result<(), &'static str>,
     ) {
-        let mut approved: Vec<&str> = Vec::new();
-        let mut failed: Vec<String> = Vec::new();
-        let mut stop_failed = false;
-        for (label, result) in results {
-            match result {
-                Ok(()) => approved.push(label),
-                Err("grant_saved_stop_failed") => {
-                    approved.push(label);
-                    stop_failed = true;
-                }
-                Err("ledger" | "ledger_unavailable") => failed.push(format!(
-                    "{label} (the relay's private records couldn't be written)"
-                )),
-                Err(e) => failed.push(format!("{label} ({})", explain(e))),
-            }
-        }
-        match (approved.is_empty(), failed.is_empty()) {
-            (true, true) => {}
-            (false, true) => {
-                self.say(format!("Approved: {}.", approved.join(", ")), true);
+        let names = labels.join(", ");
+        match result {
+            Ok(()) | Err("grant_saved_stop_failed") => {
+                self.say(format!("Approved: {names}."), true);
                 let keep_session = self.approval.for_session.clone();
                 self.approval = Approval {
                     for_session: keep_session,
                     service: Some(service),
                     ..Approval::default()
                 };
+                if result.is_err() {
+                    self.say(
+                        format!(
+                            "Approved: {names}. {}",
+                            explain("grant_saved_stop_failed")
+                        ),
+                        false,
+                    );
+                }
             }
-            (true, false) => self.say(format!("Not approved: {}.", failed.join("; ")), false),
-            (false, false) => self.say(
+            Err("ledger" | "ledger_unavailable") => self.say(
                 format!(
-                    "Approved: {}. Not approved: {}.",
-                    approved.join(", "),
-                    failed.join("; ")
+                    "Nothing was approved: the relay's private records couldn't be written ({names})."
                 ),
                 false,
             ),
-        }
-        if stop_failed {
-            let text = self
-                .notice
-                .as_ref()
-                .map_or(String::new(), |n| format!("{} ", n.text));
-            self.say(
-                format!("{text}{}", explain("grant_saved_stop_failed")),
+            Err(e) => self.say(
+                format!("Nothing was approved ({names}): {}", explain(e)),
                 false,
-            );
+            ),
         }
         self.grants_dirty = true;
         self.last_poll = None;
