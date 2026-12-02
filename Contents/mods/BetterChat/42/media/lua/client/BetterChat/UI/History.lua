@@ -785,11 +785,12 @@ local function prefixToggle(chat, rebuild, ...)
 							local shownOld = i == a and ka or pieces(oldRows[i])
 							local shownNew = info.rowS == b and kb or pieces(cur[info.rowS])
 							-- The part of the row that shows before and after is its last `kept` pieces.
-							local kept = math.min(shownOld, shownNew)
-							local hidden = shownOld > kept and heightOf(tab, { firstPieces(row, shownOld - kept) }) or 0
+							local stays = math.min(shownOld, shownNew)
+							local hidden = shownOld > stays and heightOf(tab, { firstPieces(row, shownOld - stays) })
+								or 0
 							info.portion = h - hidden
 							info.portionAt = math.max(0, pos - acc - hidden)
-							info.kept = kept
+							info.stays = stays
 							break
 						end
 						acc = acc + h
