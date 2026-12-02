@@ -62,10 +62,13 @@ pub fn card() -> egui::Frame {
         .inner_margin(egui::Margin::same(12))
 }
 
-/// A coloured state pill, e.g. "Relaying" or "Paused".
+/// A coloured state pill, e.g. "Relaying" or "Paused". The tint is light so
+/// the text keeps at least 4.5:1 over it; FAINT is too dim for that, so faint
+/// pills are drawn in DIM.
 pub fn pill(ui: &mut egui::Ui, text: &str, color: Color32) {
+    let color = if color == FAINT { DIM } else { color };
     egui::Frame::new()
-        .fill(color.linear_multiply(0.18))
+        .fill(color.linear_multiply(0.08))
         .stroke(Stroke::new(1.0, color))
         .corner_radius(CornerRadius::same(10))
         .inner_margin(egui::Margin::symmetric(10, 3))
