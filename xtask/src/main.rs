@@ -1,3 +1,5 @@
+mod lab;
+
 use std::{env, error::Error, fs, path::Path, process::Command};
 
 fn run(program: &str, args: &[&str]) -> Result<(), Box<dyn Error>> {
@@ -11,6 +13,7 @@ fn run(program: &str, args: &[&str]) -> Result<(), Box<dyn Error>> {
 fn main() -> Result<(), Box<dyn Error>> {
     env::set_current_dir(Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap())?;
     match env::args().nth(1).as_deref() {
+        Some("lab") => lab::run(env::args().nth(2).as_deref()),
         Some("lint") => {
             run("stagehand", &["std"])?;
             run("stagehand", &["lint"])?;
@@ -34,6 +37,6 @@ fn main() -> Result<(), Box<dyn Error>> {
             fs::copy("workshop/workshop.txt", out.join("workshop.txt"))?;
             Ok(())
         }
-        _ => Err("usage: cargo xtask <lint|test|package>".into()),
+        _ => Err("usage: cargo xtask <lint|test|package|lab [player|peer]>".into()),
     }
 }

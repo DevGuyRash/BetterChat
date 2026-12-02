@@ -1,0 +1,110 @@
+name = "BetterChat player and admin UI"
+keep_going = true
+
+[[step]]
+name = "Load the engine and attach the UI to vanilla chat"
+send = '''client0 bc-load'''
+expect = "attached"
+
+[[step]]
+name = "Segmented layout"
+send = '''client0 bc-layout 1'''
+expect = "layout matched"
+
+[[step]]
+name = "Stream chip layout"
+send = '''client0 bc-layout 2'''
+expect = "layout matched"
+
+[[step]]
+name = "Classic layout"
+send = '''client0 bc-layout 3'''
+expect = "layout matched"
+
+[[step]]
+name = "Apply mention words from Options and replace them"
+send = '''client0 bc-settings'''
+expect = "terms applied"
+
+[[step]]
+name = "Restore the focused whisper draft"
+send = '''client0 bc-draft'''
+expect = "draft restored"
+
+[[step]]
+name = "Ordinary ungrouped player on the main chat tab"
+send = '''client0 bc-streams player'''
+expect = "role matched"
+
+[[step]]
+name = "Render the configured character count at the limit"
+send = '''client0 bc-limit'''
+expect = "64/64"
+
+[[step]]
+name = "Reject a second Enter and draw the countdown"
+send = '''client0 bc-slow'''
+
+[[step]]
+name = "Draw initial chat rectangle"
+send = '''client0 bc-place 20 40 500 200'''
+expect = "drawn"
+
+[[step]]
+name = "Measure initial segments and native frame"
+send = '''client0 bc-bounds 20 40 500 200'''
+expect = "contained"
+
+[[step]]
+name = "Draw moved chat rectangle"
+send = '''client0 bc-place 115 130 500 200'''
+expect = "drawn"
+
+[[step]]
+name = "Measure moved segments and native frame"
+send = '''client0 bc-bounds 115 130 500 200'''
+expect = "contained"
+
+[[step]]
+name = "Draw narrow chat rectangle"
+send = '''client0 bc-place 115 130 360 245'''
+expect = "drawn"
+
+[[step]]
+name = "Measure narrow segments and native frame"
+send = '''client0 bc-bounds 115 130 360 245'''
+expect = "contained"
+
+[[step]]
+name = "Draw wide chat rectangle"
+send = '''client0 bc-place 40 80 620 205'''
+expect = "drawn"
+
+[[step]]
+name = "Measure wide segments and native frame"
+send = '''client0 bc-bounds 40 80 620 205'''
+expect = "contained"
+
+[[step]]
+name = "Capture composer"
+send = '''client0 bc-shot composer'''
+expect = "captured"
+
+[[step]]
+name = "Capture stream-menu"
+send = '''client0 bc-shot stream-menu'''
+expect = "captured"
+
+[[step]]
+name = "Capture recipient-picker"
+send = '''client0 bc-shot recipient-picker'''
+expect = "captured"
+
+[[step]]
+name = "Grant the disposable player admin access"
+console = '''setaccesslevel "Lab [50%] Friend" admin'''
+
+[[step]]
+name = "Switch to the real admin tab and verify stream availability"
+send = '''client0 bc-streams admin'''
+expect = "role matched"
