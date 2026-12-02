@@ -434,8 +434,10 @@ verb("reset", function(args)
     c:focus()
     draft(args[1] or "say", "", "")
     Composer.focusBox("message")
+    -- The arrow keys act once the caret has rested a few frames at an edge.
+    local target = frames + 8
     return later(function()
-        if frames >= 6 then return "ready" end
+        if frames >= target then return "ready" end
     end)
 end)
 
