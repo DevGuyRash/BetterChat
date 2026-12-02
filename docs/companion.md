@@ -49,8 +49,8 @@ Start Project Zomboid and join a server that lists BetterChat. The server appear
   - Replying from inside a shared channel can need permissions the setup above doesn't include: Discord's Message Content intent, or Slack's `channels:history` scope and `message.channels` event. Replies always work from your direct messages with the bot.
 - **For each stream, choose what may leave the game**: Off, Notify only or Full text.
 - **Reply as me**: tick it for each stream you want to be able to reply to.
-- **Whispers**: limit to one exact name, or allow everyone.
-- **Faction and safehouse**: these always need the exact group's name.
+- **Whispers**: limited to one exact name unless you choose to allow everyone.
+- **Which streams**: whispers, All, Say, Shout and Admin. Faction and safehouse chat aren't offered yet.
 - **Approve for this session only**, or **Remember for this server**. A remembered approval is per server and account, so a new server always asks again.
 
 Choose **Resume relay**. **Send test** on an approved route checks that messages arrive.
