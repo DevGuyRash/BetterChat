@@ -64,11 +64,17 @@ function StreamChip:createChildren()
 		end
 	end
 	sink.onPressDown = function()
+		if chip.debug then
+			print("[BCDBG] stream box Down, menu open: " .. tostring(chip:isMenuOpen()))
+		end
 		if not chip:menuKey("down") then
 			chip:move(1)
 		end
 	end
 	sink.onCommandEntered = function()
+		if chip.debug then
+			print("[BCDBG] stream box Enter, menu open: " .. tostring(chip:isMenuOpen()))
+		end
 		-- A held Enter repeats; only the press itself acts.
 		if chip.freshEnter and not chip.freshEnter() then
 			return

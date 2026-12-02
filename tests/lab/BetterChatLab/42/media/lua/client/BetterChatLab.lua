@@ -364,7 +364,10 @@ verb("type", function(args)
             entry:setText(before .. text)
         end
         entry:onTextChange()
-        return "typed through the widget (the box held [" .. tostring(got) .. "] after the real keys; the player did not move)"
+        local jo = entry.javaObject
+        return "typed through the widget (the box held [" .. tostring(got) .. "] after the real keys; the player did not move;"
+            .. " max length " .. tostring(jo:getMaxTextLength()) .. ", editable " .. tostring(jo:isEditable())
+            .. ", visible " .. tostring(entry:getIsVisible()) .. ")"
     end)
 end)
 
@@ -430,6 +433,8 @@ verb("roster", function()
 end)
 
 verb("reset", function(args)
+    -- Debug prints in the stream box (see StreamChip) while a lab diagnosis is open.
+    widget("BCStreamChip").debug = true
     layout(tonumber(args[2]) or 1)
     local c = ISChat.instance
     c:focus()
