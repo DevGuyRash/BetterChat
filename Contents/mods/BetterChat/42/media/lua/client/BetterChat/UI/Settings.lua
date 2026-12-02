@@ -3,6 +3,8 @@
 -- every mod can read, so relay credentials never appear on this page (they
 -- are entered in the companion), and nothing here grants the relay anything.
 local Theme = require("BetterChat/UI/Theme")
+local ScrollNav = require("BetterChat/UI/ScrollNav")
+local History = require("BetterChat/UI/History")
 
 local Settings = {}
 
@@ -53,6 +55,16 @@ end
 
 function Settings.layout()
 	return LAYOUTS[value("layout") or 1] or "segmented"
+end
+
+-- Where the jump-to-oldest and jump-to-newest buttons go (ScrollNav.MODES).
+function Settings.jumpButtons()
+	return ScrollNav.MODES[value("jumpButtons") or 1] or "off"
+end
+
+-- How many chat lines each tab keeps (History.SIZES).
+function Settings.keptLines()
+	return History.SIZES[value("keptLines") or 1] or History.BASE
 end
 
 function Settings.flag(id)
@@ -123,6 +135,26 @@ function Settings.register()
 	local theme = options:addComboBox("theme", "Theme", "How the chat window, menus and composer look.")
 	for i, id in ipairs(Theme.order) do
 		theme:addItem(Theme.themes[id].name, i == 1)
+	end
+
+	options:addTitle("Chat window")
+	local jump = options:addComboBox(
+		"jumpButtons",
+		"Jump to top/bottom buttons",
+		"Two small arrow buttons that scroll the chat to its oldest or newest line. They follow the chat's fade and theme. With a single chat tab there is no tab bar, so 'Beside the chat tabs' puts them at the top of the text; if the tabs fill the bar they are not shown.\nPage Up, Page Down, Ctrl+Home and Ctrl+End scroll the chat while you are typing in it, with or without the buttons."
+	)
+	jump:addItem("Off", true)
+	jump:addItem("At both ends of the scroll bar")
+	jump:addItem("Bottom only")
+	jump:addItem("Top only")
+	jump:addItem("Beside the chat tabs")
+	local kept = options:addComboBox(
+		"keptLines",
+		"Chat lines kept per tab",
+		"How far back you can scroll in each chat tab. 50 is the game's own limit. The chat only lays out the newest lines until you scroll up to the top, so reading new messages costs the same; scrolling back through 500 lines on a busy server costs more per message, and a jump to the top lays out all of them at once."
+	)
+	for i, n in ipairs(History.SIZES) do
+		kept:addItem(n == History.BASE and (n .. " (game default)") or tostring(n), i == 1)
 	end
 
 	options:addTitle("Composer")

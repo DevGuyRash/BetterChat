@@ -10,6 +10,8 @@ local ChatSkin = require("BetterChat/UI/ChatSkin")
 local Toast = require("BetterChat/UI/Toast")
 local Conversations = require("BetterChat/UI/Conversations")
 local Mentions = require("BetterChat/UI/Mentions")
+local History = require("BetterChat/UI/History")
+local Scroll = require("BetterChat/UI/Scroll")
 
 local UI = { attachedTo = nil, cursor = 0 }
 BetterChatUI = UI
@@ -41,6 +43,7 @@ local function applySettings()
 	BetterChat.setMentionWords(Settings.mentionWords())
 	if UI.attachedTo then
 		applyLayout()
+		History.setKept(UI.attachedTo, Settings.keptLines())
 	end
 end
 
@@ -57,7 +60,12 @@ local function attach()
 	-- so the widgets never claim a layout the engine refused.
 	Composer.attach(chat, "classic")
 	-- Registered after vanilla's own handler, so it runs after the line exists.
+	-- History first: its wrappers sit inside Mentions', which re-marks lines
+	-- after the history has been cut to its window.
+	History.setDecorator(Mentions.decorate)
+	History.install()
 	Mentions.install()
+	Scroll.attach(chat)
 	applySettings()
 	local focus = chat.focus
 	chat.focus = function(self)
