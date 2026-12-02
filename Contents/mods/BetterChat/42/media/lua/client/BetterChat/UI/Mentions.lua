@@ -11,27 +11,9 @@ local Theme = require("BetterChat/UI/Theme")
 local Mentions = {}
 
 local installed = false
--- Messages marked as mentions, so a vanilla rebuild of the lines (timestamp,
--- tag or font toggles) can mark them again. The game's Lua ignores weak
--- tables, so the set is capped by hand: the oldest marks are forgotten once
--- more are kept than any chat tab can show.
-local MAX_MARKS = 256
--- A ring of the marked messages in arrival order: slots head..tail are live.
-local marked, ring, head, tail = {}, {}, 1, 0
-
-local function remember(message)
-	if marked[message] then
-		return
-	end
-	marked[message] = true
-	tail = tail + 1
-	ring[tail] = message
-	if tail - head + 1 > MAX_MARKS then
-		marked[ring[head]] = nil
-		ring[head] = nil
-		head = head + 1
-	end
-end
+-- Vanilla's chat text keeps at most this many lines, so a rebuild never
+-- shows older messages than the newest this many of a tab.
+local REMARK_MAX = 500
 
 local function marker()
 	return Theme.rgbTag(Theme.get().warn) .. "@ "
@@ -72,7 +54,6 @@ local function onMessage(message, tabID)
 				local vscroll = tab.vscroll
 				local atBottom = tab:getScrollHeight() <= tab:getHeight() or (vscroll and vscroll.pos == 1)
 				lines[#lines] = marker() .. last
-				remember(message)
 				rebuild(tab)
 				if atBottom then
 					tab:setYScroll(-10000)
@@ -84,15 +65,17 @@ local function onMessage(message, tabID)
 end
 
 -- Vanilla's rebuild writes one line per retained message, in order; mark the
--- ones that were mentions again. This runs only when the player toggles a
--- chat display option.
+-- mentions again by the same match rather than remembering marks (the game's
+-- Lua ignores weak tables, so remembered marks need a cap that can evict a
+-- line still shown). This runs only when the player toggles a chat display
+-- option, over at most REMARK_MAX messages per tab.
 local function remark(chat)
 	for _, tab in ipairs(chat.tabs or {}) do
 		local any = false
 		local lines, messages = tab.chatTextLines, tab.chatMessages
 		if #lines == #messages then
-			for i = 1, #messages do
-				if marked[messages[i]] then
+			for i = math.max(1, #messages - REMARK_MAX + 1), #messages do
+				if mentionsMe(messages[i]) then
 					lines[i] = marker() .. lines[i]
 					any = true
 				end
