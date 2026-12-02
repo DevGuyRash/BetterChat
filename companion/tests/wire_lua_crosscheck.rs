@@ -35,7 +35,7 @@ impl Rng {
 fn escape(field: &[u8]) -> Vec<u8> {
     let mut out = Vec::new();
     for &byte in field {
-        if byte < 32 || byte >= 127 || byte == 37 {
+        if !(32..127).contains(&byte) || byte == 37 {
             out.extend(format!("%{byte:02X}").bytes());
         } else {
             out.push(byte);
@@ -61,7 +61,11 @@ fn encode(frame: &Frame) -> Vec<u8> {
         payload.push(b'\n');
     }
     let count = frame.records.len() as u32;
-    let last = if count == 0 { 0 } else { frame.first + count - 1 };
+    let last = if count == 0 {
+        0
+    } else {
+        frame.first + count - 1
+    };
     let metadata = format!(
         "1\t{}\t{}\t{}\t{last}\t{count}\t{}\t{:08x}\n",
         frame.attachment,
@@ -109,7 +113,11 @@ fn make_frames() -> Vec<Frame> {
             size += line;
             records.push(fields);
         }
-        let first = if records.is_empty() { 0 } else { rng.range(1, 1_000_000) as u32 };
+        let first = if records.is_empty() {
+            0
+        } else {
+            rng.range(1, 1_000_000) as u32
+        };
         frames.push(Frame {
             attachment: format!("att-{number}_X"),
             generation: number as u32 + 1,
@@ -135,7 +143,15 @@ fn lua_wire_codec_matches_independent_encoder() {
     let data = scratch.path().join("frames.txt");
     let mut text = String::new();
     for (frame, wire) in frames.iter().zip(&expected) {
-        writeln!(text, "{} {} {} {}", frame.attachment, frame.generation, frame.first, frame.records.len()).unwrap();
+        writeln!(
+            text,
+            "{} {} {} {}",
+            frame.attachment,
+            frame.generation,
+            frame.first,
+            frame.records.len()
+        )
+        .unwrap();
         for record in &frame.records {
             let fields: Vec<String> = record.iter().map(|f| hex(f)).collect();
             writeln!(text, "{}", fields.join(",")).unwrap();
@@ -146,7 +162,12 @@ fn lua_wire_codec_matches_independent_encoder() {
 
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
     let driver = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/support/wire_crosscheck.lua");
-    let output = match Command::new("lua5.1").arg(&driver).arg(root).arg(&data).output() {
+    let output = match Command::new("lua5.1")
+        .arg(&driver)
+        .arg(root)
+        .arg(&data)
+        .output()
+    {
         Ok(output) => output,
         Err(e)
             if e.kind() == std::io::ErrorKind::NotFound
@@ -157,7 +178,11 @@ fn lua_wire_codec_matches_independent_encoder() {
         }
         Err(e) => panic!("cannot start lua5.1: {e}"),
     };
-    assert!(output.status.success(), "lua failed: {}", String::from_utf8_lossy(&output.stderr));
+    assert!(
+        output.status.success(),
+        "lua failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
     let stdout = String::from_utf8(output.stdout).unwrap();
     let lines: Vec<&str> = stdout.lines().collect();
     assert_eq!(lines.len(), FRAMES, "Lua produced {} frames", lines.len());
@@ -169,6 +194,10 @@ fn lua_wire_codec_matches_independent_encoder() {
             .iter()
             .map(|r| r.iter().map(|f| hex(f)).collect::<Vec<_>>().join(","))
             .collect();
-        assert_eq!(decoded, want.join(";"), "frame {number}: decoded fields differ");
+        assert_eq!(
+            decoded,
+            want.join(";"),
+            "frame {number}: decoded fields differ"
+        );
     }
 }
