@@ -330,7 +330,8 @@ verb("scroll-key", function(args)
             local moved = (effect == "up") and (now.y - before.y) or (before.y - now.y)
             local room = (effect == "up") and -before.y or (before.scrollHeight - before.area + before.y)
             local pages = moved / page
-            assert(math.abs(pages - math.floor(pages + 0.5)) < 0.01 or moved >= room - 0.01,
+            local grew = now.lines > before.lines
+            assert(grew or math.abs(pages - math.floor(pages + 0.5)) < 0.01 or moved >= room - 0.01,
                 "not a whole number of pages: " .. before.y .. " to " .. now.y .. ", page " .. page)
             -- The spec: one page on the frame that sees the key go down; then, while it stays down,
             -- another once 400 ms have passed and at most every 90 ms after, however slow the frames.
@@ -349,7 +350,11 @@ verb("scroll-key", function(args)
             end
             local lo, hi = expected(430, 120), expected(370, 60)
             local got = math.floor(pages + 0.5)
-            if moved >= room - 0.01 then
+            if grew then
+                -- Paged to the top of what was painted, where older lines were painted and the view
+                -- kept in place (not a page count): that needs enough pages to get there.
+                assert(effect == "up" and hi * page >= room - 0.01, "grew after only " .. hi .. " pages held")
+            elseif moved >= room - 0.01 then
                 assert(hi * page >= room - 0.01, "scrolled to the end with only " .. hi .. " pages held")
             else
                 assert(got >= lo and got <= hi, "held key gave " .. got .. " pages, expected " .. lo .. " to " .. hi)
