@@ -28,6 +28,7 @@ local REASONS = {
 	["slow-mode"] = "Slow mode",
 	["parser-rejected"] = "The game couldn't read that name",
 	["invalid-intent"] = "Couldn't send that",
+	["invalid-command"] = "Commands must be one line",
 	["outcome-unknown"] = "Not sure it was sent; check before sending again",
 	["permission-revoked"] = "Relaying that was switched off",
 }

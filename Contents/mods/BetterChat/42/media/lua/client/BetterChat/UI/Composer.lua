@@ -238,6 +238,17 @@ function Composer.attach(chat, mode)
 	end
 	local entry = chat.textEntry
 	local h = entry:getHeight()
+	-- The game unfocuses the chat (a click in the world, Escape) through
+	-- ISChat:unfocus, which only releases its own entry. Release ours too, or
+	-- a faded chat would keep taking keystrokes in the recipient or search box.
+	local unfocus = chat.unfocus
+	chat.unfocus = function(self, ...)
+		unfocus(self, ...)
+		if state and state.chat == self then
+			state.recipient:unfocus()
+			Composer.closePopups()
+		end
+	end
 	local chip = StreamChip:new(0, entry:getY(), h, function()
 		Composer.focusNext()
 	end)
