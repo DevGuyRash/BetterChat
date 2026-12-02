@@ -1,9 +1,33 @@
-//! CI provides a disposable Mac keychain or a Windows runner account.
-#![cfg(any(windows, target_os = "macos"))]
+//! CI provisions a private Secret Service, a disposable Mac keychain or a Windows runner account.
+#![cfg(any(windows, target_os = "macos", target_os = "linux"))]
 
 use betterchat_companion::credentials::{
     CredentialError, CredentialKey, CredentialState, CredentialStore, OsCredentialStore, Secret,
 };
+
+#[cfg(target_os = "macos")]
+fn disposable_default_keychain() -> std::path::PathBuf {
+    let path = std::path::PathBuf::from(std::env::var_os("BETTERCHAT_TEST_KEYCHAIN").unwrap())
+        .canonicalize()
+        .unwrap();
+    assert_eq!(path.file_name().unwrap(), "betterchat-ci.keychain-db");
+    let actual = std::process::Command::new("/usr/bin/security")
+        .args(["default-keychain", "-d", "user"])
+        .output()
+        .unwrap();
+    assert!(actual.status.success());
+    let actual = std::str::from_utf8(&actual.stdout).unwrap().trim();
+    let actual = actual
+        .strip_prefix('"')
+        .and_then(|s| s.strip_suffix('"'))
+        .unwrap();
+    assert_eq!(
+        std::fs::canonicalize(actual).unwrap(),
+        path,
+        "expected the disposable default keychain"
+    );
+    path
+}
 
 #[test]
 #[ignore = "CI provisions an isolated credential store"]
@@ -15,6 +39,35 @@ fn native_credential_lifecycle() {
     #[cfg(target_os = "macos")]
     let _no_dialogs =
         security_framework::os::macos::keychain::SecKeychain::disable_user_interaction().unwrap();
+    #[cfg(target_os = "macos")]
+    let path = disposable_default_keychain();
+    #[cfg(target_os = "linux")]
+    {
+        let pid: u32 = std::env::var("BETTERCHAT_TEST_SECRET_SERVICE_PID")
+            .unwrap()
+            .parse()
+            .unwrap();
+        let owner = std::process::Command::new("gdbus")
+            .args([
+                "call",
+                "--session",
+                "--dest",
+                "org.freedesktop.DBus",
+                "--object-path",
+                "/org/freedesktop/DBus",
+                "--method",
+                "org.freedesktop.DBus.GetConnectionUnixProcessID",
+                "org.freedesktop.secrets",
+            ])
+            .output()
+            .unwrap();
+        assert!(owner.status.success());
+        assert_eq!(
+            std::str::from_utf8(&owner.stdout).unwrap().trim(),
+            format!("(uint32 {pid},)"),
+            "unexpected Secret Service owner"
+        );
+    }
     let store = OsCredentialStore;
     let key = CredentialKey::TelegramBot;
     assert_eq!(store.load(key).unwrap_err(), CredentialError::Missing);
@@ -26,7 +79,6 @@ fn native_credential_lifecycle() {
     #[cfg(target_os = "macos")]
     {
         use std::process::Command;
-        let path = std::env::var_os("BETTERCHAT_TEST_KEYCHAIN").unwrap();
         assert!(
             Command::new("/usr/bin/security")
                 .arg("lock-keychain")

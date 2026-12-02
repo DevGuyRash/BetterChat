@@ -32,7 +32,7 @@ jobs:
       - name: Linux build dependencies
         if: runner.os == 'Linux'
         run: |
-          sudo apt-get update && sudo apt-get install -y --no-install-recommends pkg-config libdbus-1-dev lua5.1
+          sudo apt-get update && sudo apt-get install -y --no-install-recommends pkg-config libdbus-1-dev lua5.1 gnome-keyring dbus-daemon libglib2.0-bin
           # The relay round trip runs the mod's Lua; on Linux it must not skip.
           echo "BETTERCHAT_REQUIRE_LUA=1" >> "$GITHUB_ENV"
       - name: Formatting
@@ -43,18 +43,13 @@ jobs:
       - name: Tests
         run: cargo test --workspace --locked -- --test-threads=1
 
-      - name: Mac keychain lifecycle and lock
-        if: runner.os == 'macOS'
+      - name: Linux Secret Service lifecycle
+        if: runner.os == 'Linux'
         shell: bash
         run: |
-          original=$(security default-keychain -d user | sed -E 's/^[[:space:]]*"([^"]+)"$/\1/')
-          export BETTERCHAT_TEST_KEYCHAIN="$RUNNER_TEMP/betterchat-ci.keychain-db"
-          security create-keychain -p ci-fixture "$BETTERCHAT_TEST_KEYCHAIN"
-          trap 'security default-keychain -d user -s "$original"; security delete-keychain "$BETTERCHAT_TEST_KEYCHAIN"' EXIT
-          security default-keychain -d user -s "$BETTERCHAT_TEST_KEYCHAIN"
-          security unlock-keychain -p ci-fixture "$BETTERCHAT_TEST_KEYCHAIN"
-          BETTERCHAT_TEST_VAULT=disposable cargo test --locked -p betterchat-companion --test native_credentials -- --ignored --exact native_credential_lifecycle
-      - name: Mac account without a default keychain
+          probe=$(cargo test --locked -p betterchat-companion --test native_credentials --no-run --message-format=json | jq -er 'select(.target.name == "native_credentials" and .executable != null) | .executable')
+          bash .github/scripts/test-secret-service.sh "$probe"
+      - name: Mac keychain lifecycle, lock and unavailable store
         if: runner.os == 'macOS'
         shell: bash
         run: |
@@ -63,7 +58,17 @@ jobs:
           trap 'rm -f "$scratch/probe"; rmdir "$scratch"' EXIT
           install -m 755 "$probe" "$scratch/probe"
           chmod 755 "$scratch"
-          sudo -n -H -u nobody "$scratch/probe" --ignored --exact missing_default_keychain
+          original=$(security default-keychain -d user | sed -E 's/^[[:space:]]*"([^"]+)"$/\1/')
+          export BETTERCHAT_TEST_KEYCHAIN="$RUNNER_TEMP/betterchat-ci.keychain-db"
+          security create-keychain -p ci-fixture "$BETTERCHAT_TEST_KEYCHAIN"
+          trap 'security default-keychain -d user -s "$original"; security delete-keychain "$BETTERCHAT_TEST_KEYCHAIN"; rm -f "$scratch/probe"; rmdir "$scratch"' EXIT
+          security default-keychain -d user -s "$BETTERCHAT_TEST_KEYCHAIN"
+          security unlock-keychain -p ci-fixture "$BETTERCHAT_TEST_KEYCHAIN"
+          expect_one() {
+            "$@" | awk '{print} /^test result: ok\. 1 passed;/ {passed=1} END {exit !passed}'
+          }
+          BETTERCHAT_TEST_VAULT=disposable expect_one "$probe" --ignored --exact native_credential_lifecycle
+          expect_one sudo -n -H -u nobody "$scratch/probe" --ignored --exact missing_default_keychain
       - name: Windows credential lifecycle and unavailable network session
         if: runner.os == 'Windows'
         shell: pwsh

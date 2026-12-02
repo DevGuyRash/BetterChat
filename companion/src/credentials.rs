@@ -208,7 +208,8 @@ mod tests {
         );
         let denied = keyring::Error::NoStorageAccess(Box::new(std::io::Error::other(value)));
         let error = redact_error(denied);
-
+        #[cfg(target_os = "linux")]
+        assert_eq!(error.state(), CredentialState::LockedOrDenied);
         assert!(!format!("{error:?} {error}").contains(value));
         assert_eq!(
             redact_error(keyring::Error::NoEntry),
@@ -221,6 +222,39 @@ mod tests {
         assert_eq!(
             redact_error(keyring::Error::BadEncoding(value.as_bytes().to_vec())),
             CredentialError::Invalid
+        );
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn macos_keychain_status_codes_preserve_the_reason_for_failure() {
+        use CredentialError::{LockedOrDenied, Unavailable};
+        use security_framework::base::Error;
+        // Security.framework OSStatus values carried by the pinned keyring backend.
+        for (code, expected) in [
+            (-25293, LockedOrDenied), // errSecAuthFailed
+            (-25308, LockedOrDenied), // errSecInteractionNotAllowed
+            (-128, LockedOrDenied),   // userCanceledErr
+            (-25291, Unavailable),    // errSecNotAvailable
+            (-25294, Unavailable),    // errSecNoSuchKeychain
+            (-25295, Unavailable),    // errSecInvalidKeychain
+        ] {
+            let cause = Error::from_code(code);
+            for error in [
+                keyring::Error::NoStorageAccess(Box::new(cause)),
+                keyring::Error::PlatformFailure(Box::new(cause)),
+            ] {
+                assert_eq!(redact_error(error), expected, "OSStatus {code}");
+            }
+        }
+        let cause = Error::from_code(-25292); // errSecReadOnly
+        assert_eq!(
+            redact_error(keyring::Error::NoStorageAccess(Box::new(cause))),
+            LockedOrDenied
+        );
+        assert_eq!(
+            redact_error(keyring::Error::PlatformFailure(Box::new(cause))),
+            Unavailable
         );
     }
 
