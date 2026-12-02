@@ -423,25 +423,63 @@ end
 H.revealAll(c)
 assert(#c.chatTextLines == 10 and not c.bcGrown, "nothing older than the paginator shows is painted")
 
--- Vanilla's Clear empties the rows and keeps the messages: m1-m100, Clear, m101-m110. What is painted is
--- what was added since; a jump to the oldest line shows all 110 in order, as before the identity bookkeeping.
+-- Clear means cleared. Vanilla's Clear empties the rows and keeps the messages; here everything before the
+-- clear is forgotten for that tab: the messages go, nothing older is offered, and a jump right after
+-- the Clear has nothing to show (and the button nothing to do). m1-m100, Clear, m101-m110.
+local function clear(tab)
+	tab.chatTextLines, tab.text = {}, ""
+	tab:paginate()
+end
 local q = newTab(14)
 chat.tabs[4] = q
 for i = 1, 100 do
 	deliver(q, i)
 end
-q.chatTextLines, q.text = {}, ""
-q:paginate()
+chat.chatText = q
+clear(q)
+H.revealAll(q)
+assert(#q.chatMessages == 0 and #q.chatTextLines == 0, "a jump right after a Clear shows and keeps nothing")
+assert(not H.hasOlder(q), "and the button has nothing to do")
 for i = 101, 110 do
 	deliver(q, i)
 end
-assert(q.bcOldest == q.chatMessages[101], "the boundary is the first message after the Clear")
-chat.chatText = q
+assert(#q.chatMessages == 10 and q.bcOldest == q.chatMessages[1])
 H.revealAll(q)
-assert(#q.chatTextLines == 110, "all 110 are painted: " .. #q.chatTextLines)
-for i = 1, 110 do
-	assert(q.chatTextLines[i] == "m" .. i .. " <LINE> ", "row " .. i .. " is " .. q.chatTextLines[i])
+assert(#q.chatTextLines == 10 and q.chatTextLines[1] == "m101 <LINE> " and q.chatTextLines[10] == "m110 <LINE> ")
+assert(not H.hasOlder(q), "no line from before the clear is offered")
+chat.tabs[4] = nil
+
+-- A message on another tab between the Clear and the first new row is noticed too.
+local q2 = newTab(16)
+chat.tabs[4] = q2
+for i = 1, 100 do
+	deliver(q2, i)
 end
+clear(q2)
+deliver(b, 999)
+for i = 101, 110 do
+	deliver(q2, i)
+end
+chat.chatText = q2
+H.revealAll(q2)
+assert(#q2.chatMessages == 10 and #q2.chatTextLines == 10 and q2.chatTextLines[1] == "m101 <LINE> ")
+chat.tabs[4] = nil
+
+-- A Clear with a few rows left (say a mod kept the newest 5): those are what is kept.
+local q3 = newTab(17)
+chat.tabs[4] = q3
+for i = 1, 100 do
+	deliver(q3, i)
+end
+do
+	local kept5 = {}
+	for i = 47, 51 do
+		kept5[#kept5 + 1] = q3.chatTextLines[i]
+	end
+	q3.chatTextLines = kept5
+end
+H.tick({ tabs = chat.tabs, chatText = q3 }, 24000, false)
+assert(#q3.chatMessages == 5 and q3.chatMessages[1].getTextWithPrefix() == "m96" and q3.bcOldest == q3.chatMessages[1])
 chat.tabs[4] = nil
 
 -- A prefix toggle with the reader 3 px into a row the paginator shows in part: 300 messages of 3 pieces;
@@ -461,4 +499,25 @@ chat.updateChatPrefixSettings = ISChat.updateChatPrefixSettings
 chat:updateChatPrefixSettings()
 assert(#pr.chatTextLines == 167)
 assert(pr.y == -3 and viewTop(pr) == "mid" and pr.laidPieces[3] == "first135", "kept on the partly shown row: " .. pr.y)
+chat.tabs[4] = nil
+
+-- A prefix toggle after a message arrived while reading back: 300 messages of 3 pieces, the reader 3 px
+-- into the second piece of message 135 (28 px for the 2 shown pieces of 134, 14 for first135, 3 into mid135).
+-- One more message arrives held; the paginator's cutoff then moves into message 135 (it shows 2 of 3), and
+-- after the toggle the reader is still 3 px into mid135, now the first piece shown.
+local rr = newTab(18)
+chat.tabs[4] = rr
+for i = 1, 300 do
+	deliver(rr, i, three(i))
+end
+chat.chatText = rr
+H.revealAll(rr)
+rr.y = -(28 + 14 + 3)
+assert(viewTop(rr) == "mid" and rr.laidPieces[3] == "first135")
+H.tick(chat, 25000, false)
+assert(rr.bcHold == true)
+deliver(rr, 301, three(301))
+chat.updateChatPrefixSettings = ISChat.updateChatPrefixSettings
+chat:updateChatPrefixSettings()
+assert(rr.y == -3 and viewTop(rr) == "mid" and rr.laidPieces[3] == "first136", "kept 3 px into mid135: " .. rr.y)
 chat.tabs[4] = nil

@@ -377,6 +377,35 @@ local function remember(tab)
 	end
 end
 
+-- Whether someone emptied a tab's rows (vanilla's ISChat:onContextClear, which
+-- the game never calls but another mod can): its row count fell since the mod
+-- last looked, which nothing the mod does makes happen.
+local function cleared(tab)
+	return tab.bcN ~= nil and #tab.chatTextLines < tab.bcN
+end
+
+-- Clear means cleared: forget what came before the rows that are left. The held
+-- messages before them go too (so a toggle or a jump cannot bring them back),
+-- and the oldest painted message is the first of those that remain.
+local function forget(tab)
+	local messages = tab.chatMessages
+	local drop = #messages - #tab.chatTextLines
+	if drop > 0 then
+		local total = #messages
+		for i = 1, total - drop do
+			messages[i] = messages[i + drop]
+		end
+		for i = total, total - drop + 1, -1 do
+			messages[i] = nil
+		end
+	end
+	tab.bcGrown, tab.bcHold, tab.bcStale = false, false, false
+	tab.bcDropped, tab.bcLost, tab.bcAppended = nil, false, 0
+	tab.bcOldest = messages[1]
+	tab.bcReachKey = nil
+	remember(tab)
+end
+
 -- Where the reader is, in the coordinates of what is laid out now (which can
 -- be a snapshot older than the rows), and whether it is the newest line.
 local function reader(tab)
@@ -541,6 +570,9 @@ end
 -- Jump to the oldest line: paint everything the paginator can show, and lay
 -- out anything still waiting so the view is the real one.
 function History.revealAll(tab)
+	if cleared(tab) then
+		forget(tab)
+	end
 	local reach = math.min(#tab.chatMessages, reachOf(tab))
 	if paintedCount(tab) < reach then
 		grow(tab, reach)
@@ -564,6 +596,9 @@ function History.tick(chat, now, dragging)
 		return
 	end
 	installHold(tab)
+	if cleared(tab) then
+		forget(tab)
+	end
 	local y, scrollH, area = tab:getYScroll(), tab:getScrollHeight(), tab:getScrollAreaHeight()
 	local scrollable = ScrollNav.scrollable(scrollH, area)
 	local atBottom = ScrollNav.atBottom(y, scrollH, area)
@@ -595,6 +630,9 @@ function History.setKept(chat, n)
 	kept = clamp(n)
 	for _, tab in ipairs(chat and chat.tabs or {}) do
 		installHold(tab)
+		if cleared(tab) then
+			forget(tab)
+		end
 		ensureOldest(tab)
 		local limit = cap(tab)
 		local messages = tab.chatMessages
@@ -641,6 +679,10 @@ function History.onMessage(_, tabID)
 		return
 	end
 	for _, tab in ipairs(chat.tabs or {}) do
+		-- Every tab, whichever one the message is for: a Clear is noticed here.
+		if cleared(tab) then
+			forget(tab)
+		end
 		local messages = tab.chatMessages
 		local lines = tab.chatTextLines
 		local changed = false
@@ -650,12 +692,7 @@ function History.onMessage(_, tabID)
 			ensureOldest(tab)
 		elseif messages[#messages] ~= tab.bcLast and tab.tabID == tabID then
 			-- A line was added. (A muted author's line is not: nothing to do.)
-			if #lines < tab.bcN then
-				-- The rows were emptied (vanilla's Clear keeps the messages and drops the
-				-- rows): what is painted is what was added since.
-				tab.bcGrown = false
-				tab.bcOldest = messages[math.max(1, #messages - #lines + 1)]
-			elseif #lines <= tab.bcN then
+			if #lines <= tab.bcN then
 				-- Vanilla dropped its oldest line, being past its limit.
 				if tab.bcGrown and tab.bcFirst then
 					-- A grown tab keeps it.
@@ -739,6 +776,22 @@ local function prefixToggle(chat, rebuild, ...)
 				info.common, info.sN, info.b, info.kb = common, sN, b, kb
 				info.oldAbove = heightOf(tab, painted(oldRows, a, nDropped + common - 1, ka))
 				info.oldCommon = content - info.oldAbove
+				-- A reader inside the rows above: which row, and how far into it. (Measured now, with the old prefixes.)
+				local pos = math.max(0, -y0 - (tab.marginTop or 0))
+				if pos < info.oldAbove then
+					local acc = 0
+					for i = a, nDropped + common - 1 do
+						local row = i == a and trimTop(oldRows[i], ka) or oldRows[i]
+						local h = heightOf(tab, { row })
+						if pos < acc + h or i == nDropped + common - 1 then
+							info.rowS = i - nDropped
+							info.rowShown = i == a and ka or pieces(oldRows[i])
+							info.rowOffset, info.rowHeight = pos - acc, h
+							break
+						end
+						acc = acc + h
+					end
+				end
 			end
 		end
 		before[tab] = info
@@ -758,9 +811,29 @@ local function prefixToggle(chat, rebuild, ...)
 				local newAbove = heightOf(tab, painted(rows, info.b, info.common - 1, info.kb))
 				local newCommon = heightOf(tab, slice(rows, info.common, info.sN))
 				local pos = math.max(0, -info.y - top)
-				if pos < info.oldAbove then
-					-- In the rows above the first fully shown shared one (the first of them may show in
-					-- part): the same share of what stands above, before and after.
+				if info.rowS then
+					-- In a row above the first fully shown shared one: the same row, the same
+					-- distance from its end, which is the part that shows both before and after
+					-- (or the same share of it when the same pieces show).
+					if info.rowS < info.b then
+						y = 0
+					else
+						local acc = 0
+						for i = info.b, info.rowS - 1 do
+							acc = acc + heightOf(tab, { i == info.b and trimTop(rows[i], info.kb) or rows[i] })
+						end
+						local newShown = info.rowS == info.b and info.kb or pieces(rows[info.rowS])
+						local row = info.rowS == info.b and trimTop(rows[info.rowS], info.kb) or rows[info.rowS]
+						local h = heightOf(tab, { row })
+						local into
+						if newShown == info.rowShown then
+							into = info.rowHeight > 0 and info.rowOffset * h / info.rowHeight or 0
+						else
+							into = math.max(0, h - (info.rowHeight - info.rowOffset))
+						end
+						y = -(top + acc + into)
+					end
+				elseif pos < info.oldAbove then
 					y = -(top + pos * newAbove / info.oldAbove)
 				else
 					y = -(top + newAbove + (pos - info.oldAbove) * newCommon / info.oldCommon)

@@ -386,8 +386,9 @@ verb("scroll-key", function(args)
                 local need = math.ceil(room / page)
                 local extra = math.ceil(math.max(0, hi - need) * page / line)
                 assert(oldTop, "no probe number on the first line painted before")
-                assert(probeAfter <= oldTop and probeAfter >= oldTop - extra - 1,
-                    "landed on probe " .. probeAfter .. ", expected " .. (oldTop - extra - 1) .. " to " .. oldTop)
+                local least = math.floor(math.max(0, lo - need) * page / line)
+                assert(probeAfter <= oldTop - least + 1 and probeAfter >= oldTop - extra - 1,
+                    "landed on probe " .. probeAfter .. ", expected " .. (oldTop - extra - 1) .. " to " .. (oldTop - least + 1))
             elseif moved >= room - 0.01 then
                 assert(hi * page >= room - 0.01, "scrolled to the end with only " .. hi .. " pages held")
             else
