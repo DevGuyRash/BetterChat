@@ -9,7 +9,7 @@
 
 use std::collections::HashMap;
 use std::path::PathBuf;
-use std::sync::{Arc, mpsc};
+use std::sync::{Arc, Weak, mpsc};
 use std::time::{Duration, Instant};
 
 use betterchat_companion::credentials::{
@@ -17,10 +17,12 @@ use betterchat_companion::credentials::{
 };
 use betterchat_companion::providers::Service;
 use betterchat_companion::service::ServiceStatus;
-use betterchat_companion::state::{Audience, CommandStatus, ExportMode, Grant, SessionKey};
+use betterchat_companion::state::{
+    Audience, CommandStatus, ExportMode, Grant, GrantLifetime, SavedGrant, SessionKey,
+};
 use betterchat_companion::{ControllerBinding, Core, Status};
 use eframe::egui::{self, RichText, text_edit::TextEditState};
-use zeroize::Zeroizing;
+use zeroize::{Zeroize, Zeroizing};
 
 use crate::style;
 use crate::tray::{self, Tray};
@@ -31,69 +33,33 @@ const PAIRING_TTL: Duration = Duration::from_secs(300);
 const SERVICES: [Service; 3] = [Service::Discord, Service::Slack, Service::Telegram];
 
 /// A stream the window offers routes for, by the core's own stream names.
+/// Only the streams the mod's settings page can allow are offered: a route
+/// the game can never select would show as approved and never relay.
 struct StreamRow {
     id: &'static str,
     label: &'static str,
-    /// Whether a phone reply can go back into this stream.
-    speakable: bool,
-    /// Faction and safehouse always need the exact group.
-    needs_group: bool,
 }
 
-const STREAMS: [StreamRow; 9] = [
+const STREAMS: [StreamRow; 5] = [
     StreamRow {
         id: "whisper",
         label: "Whispers",
-        speakable: true,
-        needs_group: false,
     },
     StreamRow {
         id: "general",
         label: "All",
-        speakable: true,
-        needs_group: false,
     },
     StreamRow {
         id: "say",
         label: "Say",
-        speakable: true,
-        needs_group: false,
     },
     StreamRow {
         id: "shout",
         label: "Shout",
-        speakable: true,
-        needs_group: false,
-    },
-    StreamRow {
-        id: "faction",
-        label: "Faction",
-        speakable: true,
-        needs_group: true,
-    },
-    StreamRow {
-        id: "safehouse",
-        label: "Safehouse",
-        speakable: true,
-        needs_group: true,
     },
     StreamRow {
         id: "admin",
         label: "Admin",
-        speakable: true,
-        needs_group: false,
-    },
-    StreamRow {
-        id: "radio",
-        label: "Radio",
-        speakable: false,
-        needs_group: false,
-    },
-    StreamRow {
-        id: "server",
-        label: "Server messages",
-        speakable: false,
-        needs_group: false,
     },
 ];
 
@@ -164,7 +130,7 @@ fn command_status_text(s: CommandStatus) -> &'static str {
         CommandStatus::Queued => "Waiting to be sent in the game",
         CommandStatus::Rejected => "Rejected (not allowed, or no longer valid)",
         CommandStatus::Expired => "Expired before it could be sent",
-        CommandStatus::HandedToGame => "Handed to the game (sent once)",
+        CommandStatus::HandedToGame => "Handed to the game (not retried)",
         CommandStatus::OutcomeUnknown => {
             "Outcome unknown: it may or may not have been sent. Check in game before sending again."
         }
@@ -184,12 +150,20 @@ fn explain(code: &str) -> String {
         "unconfirmed_destination" => "Approve a destination before sending a test.".into(),
         "shared_destination_required" => "A shared channel needs its own channel ID; your direct-message chat is personal.".into(),
         "personal_destination_requires_pairing" => "Pair the service before sending to your direct messages.".into(),
-        "revoke_rejected" => "That route was already gone.".into(),
+        "grant_absent" => "That route was already gone.".into(),
+        "grant_revoked_stop_failed" => "Revoked, but telling the game to stop that route failed; the header shows when it stops.".into(),
+        "grant_saved_stop_failed" => "Saved, but stopping the route it replaced failed; the header shows when the game stops it.".into(),
+        "grant_overlap" => "an approval already covers this; revoke it first to change it (for example to remember a session-only route)".into(),
+        "grant_capacity" => "too many approved routes; revoke some first".into(),
+        "grant_id_conflict" => "a different approval already uses this name; revoke it and approve again".into(),
+        "identity_unverified" => "The game hasn't confirmed this server yet; wait a moment and try again.".into(),
+        "pause_pending" => "Still stopping; try again in a moment.".into(),
         "provider_setup_failed" => "Could not start the connection. Check the token and try again.".into(),
         "invalid_grant" => "That route isn't valid (check the stream and its name or group).".into(),
         "grant_rejected" => "The relay refused that route.".into(),
         "session_changed" => "The game connected to a different server or account; approve again for it.".into(),
         "controller_binding_changed" => "Your pairing changed; pair again, then approve.".into(),
+        "paused" => "The relay is paused. Resume it to send a test.".into(),
         "test_rejected" => "The test message was refused; check the route and the service connection.".into(),
         "provider offline" | "provider_offline" => "The service isn't connected yet.".into(),
         "worker_failed" | "worker_stopped" => "The relay's background worker stopped; restart the program.".into(),
@@ -210,6 +184,8 @@ enum Job {
     Connect(Service),
     Forget(Service),
     CheckCredentials,
+    /// Resume takes the relay lock and can wait on file or ledger I/O.
+    Resume,
 }
 
 enum Done {
@@ -217,15 +193,20 @@ enum Done {
     Connected(Service, Result<(), &'static str>),
     Forgot(Service, Result<(), String>),
     Credentials(Vec<(CredentialKey, CredentialState)>),
+    Resumed(Result<(), &'static str>),
 }
 
+/// The worker holds the core weakly, so the window stays its owner: when the
+/// window exits, the core is dropped there (pausing and joining its workers)
+/// rather than on this thread after the process has gone.
 fn worker(
-    core: Arc<Core>,
+    core: Weak<Core>,
     jobs: mpsc::Receiver<Job>,
     done: mpsc::Sender<Done>,
     ctx: egui::Context,
 ) {
     for job in jobs {
+        let Some(core) = core.upgrade() else { break };
         let result = match job {
             Job::Store(service, items) => {
                 let mut outcome = Ok(());
@@ -258,6 +239,7 @@ fn worker(
                 let _ = core.connect(service);
                 Done::Forgot(service, outcome)
             }
+            Job::Resume => Done::Resumed(core.resume()),
             Job::CheckCredentials => Done::Credentials(
                 SERVICES
                     .iter()
@@ -315,7 +297,8 @@ impl Default for Approval {
             service: None,
             personal: true,
             shared_conversation: String::new(),
-            whisper_scope: WhisperScope::Everyone,
+            // The narrowest choice by default: everyone has to be chosen.
+            whisper_scope: WhisperScope::One,
             routes: vec![Route::default(); STREAMS.len()],
         }
     }
@@ -325,7 +308,6 @@ impl Default for Approval {
 struct Setup {
     open: Option<Service>,
     buffers: Vec<Zeroizing<String>>,
-    reveal: Vec<bool>,
     /// Salts the token fields' ids so a fresh setup never meets old state.
     generation: u64,
     pairing: Option<(Service, String, Instant)>,
@@ -339,9 +321,10 @@ pub struct CompanionApp {
     status: Option<Status>,
     poll_error: Option<&'static str>,
     bindings: HashMap<Service, ControllerBinding>,
-    grants: Vec<Grant>,
+    grants: Vec<SavedGrant>,
     grants_error: Option<&'static str>,
-    grants_for: Option<SessionKey>,
+    /// The identity and generation the cached grants were read for.
+    grants_for: Option<(SessionKey, u64)>,
     grants_dirty: bool,
     credentials: HashMap<CredentialKey, CredentialState>,
     busy: HashMap<Service, &'static str>,
@@ -403,7 +386,7 @@ impl CompanionApp {
     fn attach_core(&mut self, core: Arc<Core>, ctx: &egui::Context) {
         let (job_tx, job_rx) = mpsc::channel();
         let (done_tx, done_rx) = mpsc::channel();
-        let worker_core = core.clone();
+        let worker_core = Arc::downgrade(&core);
         let worker_ctx = ctx.clone();
         std::thread::Builder::new()
             .name("betterchat-window-worker".into())
@@ -446,8 +429,19 @@ impl CompanionApp {
                     self.say("Saved to your credential store. Connecting.", true);
                 }
                 Done::Stored(service, Err(msg)) => {
+                    // Saving stops the service's connection and pairing
+                    // first, so neither is valid any more; a partial Slack
+                    // save may have stored one of its two tokens.
                     self.busy.remove(&service);
-                    self.say(format!("Not saved: {msg}"), false);
+                    self.clear_pairing(service);
+                    self.say(
+                        format!(
+                            "Not saved: {msg}. The {} connection was stopped; check the token and save again, or forget what was saved.",
+                            service_name(service)
+                        ),
+                        false,
+                    );
+                    self.submit(Job::CheckCredentials);
                 }
                 Done::Connected(service, result) => {
                     self.busy.remove(&service);
@@ -466,6 +460,7 @@ impl CompanionApp {
                     }
                     self.submit(Job::CheckCredentials);
                 }
+                Done::Resumed(result) => self.report(result, "Resuming."),
                 Done::Credentials(states) => {
                     self.credentials = states.into_iter().collect();
                 }
@@ -487,14 +482,18 @@ impl CompanionApp {
                 if let Some(tray) = &self.tray {
                     tray.set_paused(status.paused);
                 }
-                // Grants are read when the server changes or after an
-                // action, not every poll: the list grows with remembered
-                // servers.
-                if status.identity != self.grants_for || self.grants_dirty {
-                    self.grants_for = status.identity.clone();
+                // Grants are re-read when the server, or the core's grant
+                // generation, changes (that includes session approvals the
+                // core expired when the game restarted), or after an action.
+                let key = status
+                    .identity
+                    .clone()
+                    .map(|s| (s, status.grants_generation));
+                if key != self.grants_for || self.grants_dirty {
+                    self.grants_for = key;
                     self.grants_dirty = false;
                     match &status.identity {
-                        Some(session) => match core.grants(session) {
+                        Some(session) => match core.saved_grants(session) {
                             Ok(g) => {
                                 self.grants = g;
                                 self.grants_error = None;
@@ -533,10 +532,17 @@ impl CompanionApp {
     }
 
     fn toggle_pause(&mut self) {
-        let Some(core) = &self.core else { return };
+        let Some(core) = self.core.clone() else {
+            return;
+        };
         let paused = self.status.as_ref().is_none_or(|s| s.paused);
-        let result = if paused { core.resume() } else { core.pause() };
-        self.report(result, if paused { "Resuming." } else { "Stopping..." });
+        if paused {
+            self.submit(Job::Resume);
+        } else {
+            // Pause never waits on I/O, so it runs here, at once.
+            let result = core.pause();
+            self.report(result, "Stopping...");
+        }
         self.last_poll = None;
     }
 
@@ -599,8 +605,8 @@ impl CompanionApp {
         }
     }
 
-    /// Forget everything a setup held: buffers (zeroised on drop), reveal
-    /// toggles, and egui's per-field state.
+    /// Forget everything a setup held: buffers (zeroised on drop) and egui's
+    /// per-field state.
     fn close_setup(&mut self, ctx: &egui::Context) {
         if let Some(service) = self.setup.open {
             for i in 0..service_keys(service).len() {
@@ -609,7 +615,6 @@ impl CompanionApp {
             }
         }
         self.setup.buffers.clear();
-        self.setup.reveal.clear();
         self.setup.generation += 1;
         self.setup.open = None;
         self.setup.confirm_reconnect = None;
@@ -645,8 +650,16 @@ impl CompanionApp {
                 }
             });
         });
+        let fresh = self.status.as_ref().is_some_and(|s| s.identity_fresh);
         let game = match self.status.as_ref().and_then(|s| s.identity.as_ref()) {
-            Some(s) => format!("Game: connected to server {} as {}", s.server, s.account),
+            Some(s) if fresh => format!(
+                "Game: reported by the game as server {} and account {}",
+                s.server, s.account
+            ),
+            Some(s) => format!(
+                "Game: server {} and account {} (waiting for the game to confirm)",
+                s.server, s.account
+            ),
             None => "Game: not connected (start Project Zomboid and join a server with BetterChat)"
                 .into(),
         };
@@ -675,15 +688,30 @@ impl CompanionApp {
         if let Some(e) = s.error {
             return (format!("Needs attention: {}", explain(e)), style::BAD);
         }
+        if let Some(e) = s.pause_error {
+            return (format!("Pause failed: {}", explain(e)), style::BAD);
+        }
+        if s.pause_requested {
+            return ("Stopping...".into(), style::WARN);
+        }
         if s.paused {
-            return match (s.identity.is_some(), s.stop_acknowledged) {
-                (true, true) => ("Paused".into(), style::WARN),
-                (true, false) => (
-                    "Stopping: waiting for the game to confirm".into(),
+            return if s.stop_pending {
+                // Includes a stop owed to a game that is not connected now.
+                (
+                    "Paused here; waiting for the game to confirm it stopped".into(),
                     style::WARN,
-                ),
-                (false, _) => ("Paused (no game connected)".into(), style::WARN),
+                )
+            } else if s.identity.is_none() {
+                ("Paused (no game connected)".into(), style::WARN)
+            } else {
+                ("Paused".into(), style::WARN)
             };
+        }
+        if s.stop_pending {
+            return (
+                "Stopping a revoked route; waiting for the game".into(),
+                style::WARN,
+            );
         }
         // "Relaying" only when the core says so; every other phase is named.
         match s.phase {
@@ -699,7 +727,9 @@ impl CompanionApp {
             ),
             "heartbeat_lost" => ("The game stopped responding".into(), style::WARN),
             "stop_requested" => ("Stopping...".into(), style::WARN),
-            "game_sending_stopped" => ("Paused".into(), style::WARN),
+            // Not paused: the game stopped a revoked route and the
+            // remaining routes may reattach.
+            "game_sending_stopped" => ("Updating routes".into(), style::WARN),
             "too_many_effective_selections" => (
                 "Needs attention: too many routes for this server".into(),
                 style::BAD,
@@ -766,6 +796,21 @@ impl CompanionApp {
         overall
     }
 
+    /// Whether any key of the service has an entry, valid or not.
+    fn anything_saved(&self, service: Service) -> bool {
+        service_keys(service).iter().any(|(key, _)| {
+            matches!(
+                self.credentials.get(key),
+                Some(
+                    CredentialState::Present
+                        | CredentialState::Invalid
+                        | CredentialState::Ambiguous
+                        | CredentialState::LockedOrDenied
+                )
+            )
+        })
+    }
+
     fn service_state(&self, service: Service) -> (String, egui::Color32) {
         if let Some(busy) = self.busy.get(&service) {
             return ((*busy).into(), style::WARN);
@@ -809,6 +854,7 @@ impl CompanionApp {
         );
         let has_worker = self.provider_status(service).is_some();
         let token_saved = self.token_state(service) == Some(CredentialState::Present);
+        let anything_saved = self.anything_saved(service);
         let busy = self.busy.contains_key(&service);
         style::card().show(ui, |ui| {
             ui.set_width(ui.available_width());
@@ -855,7 +901,7 @@ impl CompanionApp {
             }
             if open {
                 ui.separator();
-                self.setup_steps(ui, service, binding.is_some(), connected, token_saved);
+                self.setup_steps(ui, service, binding.is_some(), connected, token_saved, anything_saved);
             }
         });
     }
@@ -867,13 +913,13 @@ impl CompanionApp {
         paired: bool,
         connected: bool,
         token_saved: bool,
+        anything_saved: bool,
     ) {
         let keys = service_keys(service);
         if self.setup.buffers.len() != keys.len() {
             self.setup.buffers = (0..keys.len())
                 .map(|_| Zeroizing::new(String::new()))
                 .collect();
-            self.setup.reveal = vec![false; keys.len()];
         }
         let (guide, url) = service_guide(service);
         ui.label(RichText::new("1. Create your bot").strong());
@@ -891,18 +937,13 @@ impl CompanionApp {
         for (i, (_, label)) in keys.iter().enumerate() {
             let id = self.token_id(service, i);
             let name = ui.label(RichText::new(*label).color(style::DIM));
-            ui.horizontal(|ui| {
-                let field = egui::TextEdit::singleline(&mut *self.setup.buffers[i])
-                    .id(id)
-                    .password(!self.setup.reveal[i])
-                    .desired_width(ui.available_width() - 70.0);
-                let response = ui.add(field).labelled_by(name.id);
-                // A revealed token hides again as soon as its field loses focus.
-                if response.lost_focus() {
-                    self.setup.reveal[i] = false;
-                }
-                ui.checkbox(&mut self.setup.reveal[i], "Show");
-            });
+            // Always masked: a revealed token could be selected, and on Linux
+            // selecting text publishes it to the primary selection.
+            let field = egui::TextEdit::singleline(&mut *self.setup.buffers[i])
+                .id(id)
+                .password(true)
+                .desired_width(ui.available_width());
+            ui.add(field).labelled_by(name.id);
             Self::scrub_token_state(&ctx, id);
         }
         ui.horizontal(|ui| {
@@ -922,7 +963,9 @@ impl CompanionApp {
                 self.close_setup(&ctx);
                 self.setup.open = Some(service);
             }
-            if token_saved
+            // Offered for any stored entry, including a half-saved, invalid
+            // or ambiguous one, so the player can always start over.
+            if anything_saved
                 && ui
                     .add_enabled(!busy, egui::Button::new("Forget saved token"))
                     .clicked()
@@ -1006,6 +1049,7 @@ impl CompanionApp {
         style::card().show(ui, |ui| {
             ui.set_width(ui.available_width());
             ui.label(RichText::new(format!("{}  ·  {}", session.server, session.account)).strong());
+            style::faint(ui, "Reported by the game. Check this is the server and account you joined: another installed mod could report a different one.");
             if let Some(e) = self.grants_error {
                 ui.label(RichText::new(format!("Couldn't read this server's approvals: {}", explain(e))).color(style::BAD));
             } else if self.grants.is_empty() {
@@ -1027,7 +1071,8 @@ impl CompanionApp {
 
     fn granted(&mut self, ui: &mut egui::Ui, session: &SessionKey) {
         let grants = self.grants.clone();
-        for g in grants {
+        for saved in grants {
+            let g = saved.grant;
             ui.horizontal_wrapped(|ui| {
                 let mode = match g.mode {
                     ExportMode::Off => "replies only",
@@ -1038,7 +1083,10 @@ impl CompanionApp {
                     Audience::Personal => "your DMs".to_string(),
                     Audience::Shared => format!("shared channel {}", g.conversation),
                 };
-                let lifetime = if g.id.contains("-session-") { "this session" } else { "remembered" };
+                let lifetime = match saved.lifetime {
+                    GrantLifetime::Session => "this session",
+                    GrantLifetime::Remembered => "remembered",
+                };
                 ui.label(format!(
                     "{} → {} {where_to} ({mode}{}, {lifetime})",
                     stream_label(&g.stream),
@@ -1053,7 +1101,15 @@ impl CompanionApp {
                 {
                     match core.test_message(session, &g.id) {
                         Ok(job) => {
-                            self.tests.insert(job, format!("Test to {}", stream_label(&g.stream)));
+                            if self.tests.len() >= 64
+                                && let Some(status) = &self.status
+                            {
+                                let shown: std::collections::HashSet<&String> =
+                                    status.recent_transfers.iter().map(|(_, id, _)| id).collect();
+                                self.tests.retain(|id, _| shown.contains(id));
+                            }
+                            let to = g.target.as_deref().map_or(String::new(), |t| format!(" ({t})"));
+                            self.tests.insert(job, format!("Test to {}{to}", stream_label(&g.stream)));
                             self.say("Test message queued; watch Activity.", true);
                         }
                         Err(e) => self.say(explain(e), false),
@@ -1064,8 +1120,14 @@ impl CompanionApp {
                 {
                     match core.revoke(&g.id) {
                         Ok(()) => self.say("Revoked. Stopping that route; the header shows when the game confirms.", true),
-                        Err("revoke_rejected") => self.say(explain("revoke_rejected"), true),
-                        Err(e) => self.say(format!("Not revoked: {}", explain(e)), false),
+                        Err("grant_absent") => self.say(explain("grant_absent"), true),
+                        Err("grant_revoked_stop_failed") => {
+                            self.say(explain("grant_revoked_stop_failed"), false)
+                        }
+                        Err(e) => self.say(
+                            format!("Not revoked, the route is still approved: {}", explain(e)),
+                            false,
+                        ),
                     }
                     self.grants_dirty = true;
                     self.last_poll = None;
@@ -1169,19 +1231,8 @@ impl CompanionApp {
                         })
                         .response
                         .labelled_by(name.id);
-                    if row.speakable {
-                        ui.checkbox(&mut route.speak, format!("Reply to {}", row.label));
-                    } else {
-                        ui.label(RichText::new("relay only").color(style::FAINT));
-                    }
-                    if row.needs_group {
-                        ui.add(
-                            egui::TextEdit::singleline(&mut route.target)
-                                .hint_text("exact group name (required)")
-                                .desired_width(170.0),
-                        )
-                        .labelled_by(name.id);
-                    } else if row.id == "whisper" {
+                    ui.checkbox(&mut route.speak, format!("Reply to {}", row.label));
+                    if row.id == "whisper" {
                         ui.horizontal(|ui| {
                             ui.radio_value(
                                 &mut self.approval.whisper_scope,
@@ -1213,10 +1264,7 @@ impl CompanionApp {
             .routes
             .iter()
             .zip(STREAMS.iter())
-            .any(|(r, row)| {
-                r.mode != ExportMode::Off
-                    && matches!(row.id, "whisper" | "faction" | "safehouse" | "admin")
-            });
+            .any(|(r, row)| r.mode != ExportMode::Off && matches!(row.id, "whisper" | "admin"));
         if private_on {
             ui.label(RichText::new("Private streams relay other players' words outside the game. Follow your server's rules.").color(style::WARN));
         }
@@ -1247,14 +1295,30 @@ impl CompanionApp {
                 ),
             );
         }
+        let fresh = self.status.as_ref().is_some_and(|s| s.identity_fresh);
         ui.horizontal(|ui| {
-            if ui.button("Approve for this session only").clicked() {
+            let hint = "Waiting for the game to confirm this server.";
+            if ui
+                .add_enabled(fresh, egui::Button::new("Approve for this session only"))
+                .on_disabled_hover_text(hint)
+                .clicked()
+            {
                 self.approve(session, true);
             }
-            if ui.button("Remember for this server").clicked() {
+            if ui
+                .add_enabled(fresh, egui::Button::new("Remember for this server"))
+                .on_disabled_hover_text(hint)
+                .clicked()
+            {
                 self.approve(session, false);
             }
         });
+        if !fresh {
+            style::faint(
+                ui,
+                "Approval opens once the game confirms this server (a few seconds).",
+            );
+        }
     }
 
     fn approve(&mut self, session: &SessionKey, session_only: bool) {
@@ -1277,9 +1341,10 @@ impl CompanionApp {
         };
         let mut approved: Vec<&str> = Vec::new();
         let mut failed: Vec<String> = Vec::new();
+        let mut stop_failed = false;
         for (i, row) in STREAMS.iter().enumerate() {
             let route = self.approval.routes[i].clone();
-            let speak = route.speak && row.speakable;
+            let speak = route.speak;
             if route.mode == ExportMode::Off && !speak {
                 continue;
             }
@@ -1287,10 +1352,6 @@ impl CompanionApp {
                 ("whisper", WhisperScope::Everyone) => String::new(),
                 _ => route.target.trim().to_string(),
             };
-            if row.needs_group && target.is_empty() {
-                failed.push(format!("{} (needs the exact group name)", row.label));
-                continue;
-            }
             if row.id == "whisper"
                 && self.approval.whisper_scope == WhisperScope::One
                 && target.is_empty()
@@ -1310,6 +1371,8 @@ impl CompanionApp {
                     row.id,
                     session,
                     audience,
+                    &binding.installation,
+                    &binding.controller,
                     &conversation,
                     &target,
                     session_only,
@@ -1335,6 +1398,10 @@ impl CompanionApp {
             };
             match result {
                 Ok(()) => approved.push(row.label),
+                Err("grant_saved_stop_failed") => {
+                    approved.push(row.label);
+                    stop_failed = true;
+                }
                 Err(e) => failed.push(format!("{} ({})", row.label, explain(e))),
             }
         }
@@ -1358,6 +1425,16 @@ impl CompanionApp {
                 ),
                 false,
             ),
+        }
+        if stop_failed {
+            let text = self
+                .notice
+                .as_ref()
+                .map_or(String::new(), |n| format!("{} ", n.text));
+            self.say(
+                format!("{text}{}", explain("grant_saved_stop_failed")),
+                false,
+            );
         }
         self.grants_dirty = true;
         self.last_poll = None;
@@ -1427,29 +1504,21 @@ impl CompanionApp {
 }
 
 /// A grant id unique to everything that makes a route distinct, so a new
-/// approval never silently replaces a different one (and a session-only
-/// approval never replaces a remembered one).
+/// approval never collides with a different one (the core refuses a reused
+/// id for another route with `grant_id_conflict`). 64-bit FNV-1a over every
+/// field; readable parts first for the CLI.
+#[allow(clippy::too_many_arguments)]
 fn grant_id(
     service: Service,
     stream: &str,
     session: &SessionKey,
     audience: Audience,
+    installation: &str,
+    controller: &str,
     conversation: &str,
     target: &str,
     session_only: bool,
 ) -> String {
-    let mut h: u32 = 2_166_136_261;
-    let parts = [
-        session.server.as_str(),
-        session.account.as_str(),
-        conversation,
-        target,
-    ];
-    for part in parts {
-        for b in part.bytes().chain([0]) {
-            h = (h ^ u32::from(b)).wrapping_mul(16_777_619);
-        }
-    }
     let aud = match audience {
         Audience::Personal => "dm",
         Audience::Shared => "shared",
@@ -1459,7 +1528,25 @@ fn grant_id(
     } else {
         "remembered"
     };
-    format!("{}-{stream}-{aud}-{lifetime}-{h:08x}", service.as_str())
+    let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+    let parts = [
+        service.as_str(),
+        stream,
+        session.server.as_str(),
+        session.account.as_str(),
+        aud,
+        installation,
+        controller,
+        conversation,
+        target,
+        lifetime,
+    ];
+    for part in parts {
+        for b in part.bytes().chain([0]) {
+            h = (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3);
+        }
+    }
+    format!("{}-{stream}-{aud}-{lifetime}-{h:016x}", service.as_str())
 }
 
 impl eframe::App for CompanionApp {
@@ -1468,16 +1555,20 @@ impl eframe::App for CompanionApp {
         self.poll();
         self.handle_tray(ctx);
         self.handle_close(ctx);
-        // Good news fades after a few seconds; problems stay until read.
-        if self.notice.as_ref().is_some_and(|n| {
-            n.at.elapsed()
-                > if n.good {
-                    Duration::from_secs(6)
-                } else {
-                    Duration::from_secs(20)
-                }
-        }) {
+        // Good news fades after a few seconds; problems stay until dismissed.
+        if self
+            .notice
+            .as_ref()
+            .is_some_and(|n| n.good && n.at.elapsed() > Duration::from_secs(6))
+        {
             self.notice = None;
+        }
+        // An expired pairing code is useless; don't keep it in memory.
+        if let Some((_, code, at)) = &mut self.setup.pairing
+            && at.elapsed() >= PAIRING_TTL
+            && !code.is_empty()
+        {
+            code.zeroize();
         }
         ctx.request_repaint_after(POLL);
     }
@@ -1527,5 +1618,15 @@ impl eframe::App for CompanionApp {
 
     fn persist_egui_memory(&self) -> bool {
         false
+    }
+
+    /// Exiting stops the relay. Pause here, on the window's thread, so the
+    /// stop reaches the game even if the worker is still waiting on a
+    /// credential-store prompt and holding the core; then end the worker.
+    fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
+        if let Some(core) = &self.core {
+            let _ = core.pause();
+        }
+        self.jobs = None;
     }
 }
