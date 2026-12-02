@@ -25,10 +25,15 @@
 -- a jump, a timestamp/tag/font toggle, a resize or a scroll bar margin) goes
 -- through the same few routines below, which keep the reader on the text they
 -- were reading. The panel exposes no per-message geometry, so the place is kept
--- by measuring what was added above or removed from the top (laid out with the
--- game's own layout call, at the same width) rather than by a message id; the
--- boundary of the painted window is found by message identity. A width change
--- keeps the same share of the text, as the text itself reflows.
+-- by measuring, with the game's own layout call at the same width, what stands
+-- above the reader before and after (rows added or cut above, and rows that
+-- expired from the top while the tab was held, each counted only where the
+-- paginator shows them: it keeps the newest 500 pieces, so a row can show in
+-- part); the boundary of the painted window is found by message identity.
+-- After a toggle the part below that is shared scales with the change in its
+-- height, since the text itself reflows; a width change keeps the same share.
+-- Once as many rows have expired as the picture had, no place can be kept and
+-- the view goes to the newest line (if the reader was on it) or the oldest.
 --
 -- The pure planning functions take plain numbers. The adapter below is the
 -- only part that touches the chat window. It replaces no vanilla function: it
@@ -124,6 +129,24 @@ function History.reach(segments, limit)
 	return count
 end
 
+-- The first row the paginator shows, given how many pieces each row (oldest
+-- first) makes: it keeps the newest `limit` pieces (0 for no limit), so the row
+-- the limit falls inside shows in part. Returns that row's index and how many of
+-- its pieces show.
+function History.visibleFrom(counts, limit)
+	if limit <= 0 then
+		return 1, counts[1] or 0
+	end
+	local used = 0
+	for i = #counts, 1, -1 do
+		used = used + counts[i]
+		if used >= limit then
+			return i, counts[i] - (used - limit)
+		end
+	end
+	return 1, counts[1] or 0
+end
+
 -- Adapter ------------------------------------------------------------------
 
 local kept = History.SIZES[1]
@@ -147,7 +170,7 @@ local function baseLines()
 	return (ISChat.maxLine or 50) + 1
 end
 
--- The most lines a tab holds or paints.
+-- The most messages a tab holds or paints.
 local function cap(tab)
 	local top = kept
 	if tab.maxLines and tab.maxLines > 0 and tab.maxLines < top then
@@ -172,6 +195,9 @@ local function join(lines)
 end
 
 local function indexOf(list, item)
+	if item == nil then
+		return nil
+	end
 	for i = 1, #list do
 		if list[i] == item then
 			return i
@@ -180,21 +206,75 @@ local function indexOf(list, item)
 	return nil
 end
 
+local function pieces(row)
+	local _, breaks = string.gsub(row, "\n", "")
+	return 1 + breaks
+end
+
+local function pieceCounts(rows)
+	local counts = {}
+	for i = 1, #rows do
+		counts[i] = pieces(rows[i])
+	end
+	return counts
+end
+
+-- The last `keep` pieces of a row (the part the paginator shows when its limit falls inside it).
+local function trimTop(row, keep)
+	if keep >= pieces(row) then
+		return row
+	end
+	local parts = {}
+	for part in string.gmatch(row .. "\n", "(.-)\n") do
+		parts[#parts + 1] = part
+	end
+	return table.concat(parts, "\n", #parts - keep + 1)
+end
+
+-- Rows from..to as painted: the first cut to the `keep` pieces that show.
+local function painted(rows, from, to, keep)
+	local out = {}
+	for i = from, to do
+		out[#out + 1] = rows[i]
+	end
+	if out[1] and keep then
+		out[1] = trimTop(out[1], keep)
+	end
+	return out
+end
+
+local function slice(rows, from, to)
+	local out = {}
+	for i = from, to do
+		out[#out + 1] = rows[i]
+	end
+	return out
+end
+
 -- The width the panel wraps at (ISRichTextPanel:paginate).
 local function wrapWidth(tab)
 	return tab.maxLineWidth or (tab.width - (tab.marginRight or 0) - (tab.marginLeft or 0))
 end
 
+local function laid(tab)
+	tab.bcLaidWidth, tab.bcStale = wrapWidth(tab), false
+	tab.bcDropped, tab.bcLost, tab.bcAppended = nil, false, 0
+	tab.bcSnapRows = #tab.chatTextLines
+end
+
 -- A tab that is reading back keeps its laid-out text as it is; the layout call
 -- is skipped (the text is updated, the picture is not) until it is settled. A
 -- change of wrap width (a resize, the scroll bar's margin) is not skipped: the
--- text lays out again at once and the reader keeps their share of it.
+-- current lines lay out again at once and the reader keeps their share of the
+-- text.
 local function installHold(tab)
 	if tab.bcHoldInstalled then
 		return
 	end
 	tab.bcHoldInstalled = true
-	local layout = tab.paginate
+	-- What is laid out now is the picture later changes are measured against.
+	tab.bcLaidWidth, tab.bcSnapRows = wrapWidth(tab), #tab.chatTextLines
+	local layoutCall = tab.paginate
 	tab.paginate = function(self, ...)
 		if self.bcHold then
 			local width = wrapWidth(self)
@@ -203,16 +283,19 @@ local function installHold(tab)
 				return
 			end
 			local y0, h0 = self:getYScroll(), self:getScrollHeight()
-			self.bcLaidWidth, self.bcStale, self.bcDropped = width, false, nil
-			layout(self, ...)
+			-- Vanilla's text can be older than the lines (it is made before the
+			-- mod puts back the row it dropped): lay out the lines.
+			self.text = join(self.chatTextLines)
+			laid(self)
+			layoutCall(self, ...)
 			local h1 = self:getScrollHeight()
 			if h0 > 0 then
 				self:setYScroll(y0 * h1 / h0)
 			end
 			return
 		end
-		self.bcLaidWidth, self.bcStale, self.bcDropped = wrapWidth(self), false, nil
-		return layout(self, ...)
+		laid(self)
+		return layoutCall(self, ...)
 	end
 end
 
@@ -239,13 +322,45 @@ local function heightOf(tab, rows)
 	if not rows or #rows == 0 then
 		return 0
 	end
-	local stale, dropped, width = tab.bcStale, tab.bcDropped, tab.bcLaidWidth
-	local text, dirty = tab.text, tab.bcTextDirty
+	local saved = {
+		tab.bcStale,
+		tab.bcDropped,
+		tab.bcLost,
+		tab.bcAppended,
+		tab.bcLaidWidth,
+		tab.bcSnapRows,
+		tab.text,
+		tab.bcTextDirty,
+	}
+	local lines = tab.chatTextLines
+	tab.chatTextLines = rows
 	layout(tab, join(rows))
+	tab.chatTextLines = lines
 	local height = tab:getScrollHeight() - (tab.marginTop or 0) - (tab.marginBottom or 0)
-	tab.bcStale, tab.bcDropped, tab.bcLaidWidth = stale, dropped, width
-	tab.text, tab.bcTextDirty = text, dirty
+	tab.bcStale, tab.bcDropped, tab.bcLost, tab.bcAppended = saved[1], saved[2], saved[3], saved[4]
+	tab.bcLaidWidth, tab.bcSnapRows, tab.text, tab.bcTextDirty = saved[5], saved[6], saved[7], saved[8]
 	return height
+end
+
+-- Make sure a tab knows its oldest painted message (by identity). A tab is
+-- vanilla's own newest lines until it has been told otherwise.
+local function ensureOldest(tab)
+	local messages = tab.chatMessages
+	if tab.bcOldest and indexOf(messages, tab.bcOldest) then
+		return
+	end
+	tab.bcOldest = messages[math.max(1, #messages - #tab.chatTextLines + 1)]
+end
+
+-- How many held messages the tab paints (counted by identity, so rows another
+-- mod added are not messages).
+local function paintedCount(tab)
+	ensureOldest(tab)
+	local idx = indexOf(tab.chatMessages, tab.bcOldest)
+	if not idx then
+		return 0
+	end
+	return #tab.chatMessages - idx + 1
 end
 
 -- What vanilla's next addLineInChat will find, to tell what it did.
@@ -254,7 +369,7 @@ local function remember(tab)
 	tab.bcFirst = tab.chatTextLines[1]
 	tab.bcLast = tab.chatMessages[#tab.chatMessages]
 	if tab.bcN <= baseLines() then
-		tab.bcGrown, tab.bcOldest = false, nil
+		tab.bcGrown = false
 	end
 end
 
@@ -265,62 +380,89 @@ local function reader(tab)
 	return y0, ScrollNav.atBottom(y0, tab:getScrollHeight(), tab:getScrollAreaHeight())
 end
 
-local function restore(tab, y, atBottom)
-	if atBottom then
-		tab:setYScroll(-10000)
-	else
-		tab:setYScroll(y)
+-- The rows the tab laid out last (its snapshot): the rows that have expired
+-- from the top since, then the rows still there that were in it. Nil when the
+-- tab is not behind or so much expired that no part of it is left.
+local function snapshot(tab)
+	local cur = tab.chatTextLines
+	if not tab.bcStale then
+		return slice(cur, 1, #cur), 0
 	end
-end
-
--- Rows added above what is painted. The reader stays on the same text: the
--- picture moves down by the height added. Rows still in the old snapshot that
--- have since expired from the top (held while reading) count too.
-local function prepend(tab, older)
-	local y0, bottom0 = reader(tab)
-	local expired = heightOf(tab, tab.bcDropped)
-	if tab.bcStale then
-		flush(tab)
+	if tab.bcLost then
+		return nil, 0
 	end
-	local h0 = tab:getScrollHeight()
+	local dropped = tab.bcDropped or {}
+	local sN = #cur - (tab.bcAppended or 0)
 	local rows = {}
-	for i = 1, #older do
-		rows[i] = older[i]
+	for i = 1, #dropped do
+		rows[i] = dropped[i]
 	end
-	for i = 1, #tab.chatTextLines do
-		rows[#rows + 1] = tab.chatTextLines[i]
+	for i = 1, sN do
+		rows[#rows + 1] = cur[i]
 	end
-	tab.chatTextLines = rows
-	layout(tab, join(rows))
-	restore(tab, y0 + expired - (tab:getScrollHeight() - h0), bottom0)
-	remember(tab)
+	return rows, #dropped
 end
 
--- Rows cut from the top: the picture moves up by their height.
-local function cut(tab, keep, removed)
+-- Replace what a tab paints with `older` rows above the rows it has from
+-- `keepFrom` on, keeping the reader on the same text. The rows before
+-- `keepFrom` and the ones that expired from the top while held leave; the rows
+-- the paginator shows (its limit is on pieces, so a row can show in part)
+-- before and after are compared from the first row both show, and the picture
+-- moves by the difference in what stands above it.
+local function repaint(tab, older, keepFrom)
+	installHold(tab)
+	local limit = tab.maxLines or 0
+	local cur = tab.chatTextLines
 	local y0, bottom0 = reader(tab)
-	local expired = heightOf(tab, tab.bcDropped)
-	local gone = heightOf(tab, removed)
-	tab.chatTextLines = keep
-	layout(tab, join(keep))
-	restore(tab, y0 + expired + gone, bottom0)
-	remember(tab)
-end
-
-local function slice(rows, from, to)
-	local out = {}
-	for i = from, to do
-		out[#out + 1] = rows[i]
+	local oldRows, nDropped = snapshot(tab)
+	local appended = tab.bcStale and (tab.bcAppended or 0) or 0
+	local sN = #cur - appended
+	local newRows = {}
+	for i = 1, #older do
+		newRows[i] = older[i]
 	end
-	return out
+	for i = keepFrom, #cur do
+		newRows[#newRows + 1] = cur[i]
+	end
+	local shift = nil
+	if oldRows and keepFrom <= sN then
+		local a, ka = History.visibleFrom(pieceCounts(oldRows), limit)
+		local b, kb = History.visibleFrom(pieceCounts(newRows), limit)
+		local partialOld = ka < pieces(oldRows[a])
+		local partialNew = kb < pieces(newRows[b])
+		-- The first surviving row (an index into `cur`) fully shown both before and after.
+		local common = math.max(
+			keepFrom,
+			a + (partialOld and 1 or 0) - nDropped,
+			keepFrom + (b + (partialNew and 1 or 0)) - #older - 1
+		)
+		if common <= sN then
+			local oldAbove = painted(oldRows, a, nDropped + common - 1, ka)
+			local newAbove = painted(newRows, b, #older + common - keepFrom, kb)
+			shift = heightOf(tab, newAbove) - heightOf(tab, oldAbove)
+		end
+	end
+	tab.chatTextLines = newRows
+	layout(tab, join(newRows))
+	if bottom0 then
+		tab:setYScroll(-10000)
+	elseif shift == nil then
+		-- Nothing the reader was looking at is left: show the oldest line.
+		tab:setYScroll(0)
+	else
+		tab:setYScroll(y0 - shift)
+	end
+	remember(tab)
 end
 
 -- Cut a tab back to vanilla's lines and show the newest. One layout; whatever
 -- was waiting is dropped with the old window rather than laid out first.
 local function shrink(tab)
 	local lines = tab.chatTextLines
+	local messages = tab.chatMessages
 	local rows = slice(lines, math.max(1, #lines - baseLines() + 1), #lines)
-	tab.bcGrown, tab.bcHold, tab.bcOldest = false, false, nil
+	tab.bcGrown, tab.bcHold = false, false
+	tab.bcOldest = messages[math.max(1, #messages - baseLines() + 1)]
 	tab.chatTextLines = rows
 	layout(tab, join(rows))
 	tab:setYScroll(-10000)
@@ -349,63 +491,44 @@ end
 
 -- Whether a tab has older messages to paint.
 function History.hasOlder(tab)
-	local lines = #tab.chatTextLines
-	return lines < #tab.chatMessages and lines < reachOf(tab)
+	return paintedCount(tab) < math.min(#tab.chatMessages, reachOf(tab))
 end
 
--- The number of the oldest painted message among those held. A tab that has
--- not grown is vanilla's own lines, the newest ones; the first row is matched
--- to the message it shows (another mod's rows may sit among them).
-local function oldestPainted(tab)
-	local messages = tab.chatMessages
-	if tab.bcOldest then
-		local idx = indexOf(messages, tab.bcOldest)
-		if idx then
-			return idx
-		end
-	end
-	local guess = #messages - #tab.chatTextLines + 1
-	local first = tab.chatTextLines[1]
-	if first then
-		for j = math.max(1, guess - 8), math.min(#messages, guess + 8) do
-			if string.find(first, messages[j]:getTextWithPrefix(), 1, true) then
-				return j
-			end
-		end
-	end
-	return math.max(1, guess)
-end
-
--- Paint older messages above what a tab paints, up to `target` rows. The rows
--- already there are kept as they are (another mod may have changed them); only
--- the added ones are made from their messages.
+-- Paint older messages above what a tab paints, up to `target` messages. The
+-- rows already there are kept as they are (another mod may have changed them);
+-- only the added ones are made from their messages. The boundary is the oldest
+-- painted message, by identity.
 local function grow(tab, target)
 	local messages = tab.chatMessages
-	local want = target - #tab.chatTextLines
+	ensureOldest(tab)
+	local idx = indexOf(messages, tab.bcOldest)
+	if not idx then
+		return
+	end
+	local want = target - (#messages - idx + 1)
 	if want <= 0 then
 		return
 	end
-	local start = oldestPainted(tab)
-	local first = math.max(1, start - want)
+	local first = math.max(1, idx - want)
 	local older = {}
-	for i = first, start - 1 do
+	for i = first, idx - 1 do
 		older[#older + 1] = decorate(messages[i], messages[i]:getTextWithPrefix()) .. " <LINE> "
 	end
 	if #older == 0 then
 		return
 	end
 	tab.bcGrown, tab.bcOldest = true, messages[first]
-	prepend(tab, older)
+	repaint(tab, older, 1)
 end
 
 -- Jump to the oldest line: paint everything the paginator can show, and lay
 -- out anything still waiting so the view is the real one.
 function History.revealAll(tab)
-	local reach = reachOf(tab)
-	if #tab.chatTextLines < reach then
+	local reach = math.min(#tab.chatMessages, reachOf(tab))
+	if paintedCount(tab) < reach then
 		grow(tab, reach)
 	elseif tab.bcStale then
-		prepend(tab, {})
+		repaint(tab, {}, 1)
 	end
 end
 
@@ -432,13 +555,13 @@ function History.tick(chat, now, dragging)
 		shrink(tab)
 		return
 	end
-	local lines = #tab.chatTextLines
 	local paced = dragging and now and tab.bcGrowAt and now - tab.bcGrowAt < History.GROW_EVERY_MS
-	if scrollable and ScrollNav.atTop(y) and lines < #tab.chatMessages and not paced then
-		local reach = reachOf(tab)
-		if History.wantsOlder(scrollable, true, lines, reach) then
+	if scrollable and ScrollNav.atTop(y) and not paced and #tab.chatMessages > baseLines() then
+		local count = paintedCount(tab)
+		local reach = math.min(#tab.chatMessages, reachOf(tab))
+		if History.wantsOlder(scrollable, true, count, reach) then
 			tab.bcGrowAt = now
-			grow(tab, math.min(reach, History.nextWindow(lines, cap(tab))))
+			grow(tab, math.min(reach, History.nextWindow(count, cap(tab))))
 			return
 		end
 	end
@@ -455,15 +578,14 @@ function History.setKept(chat, n)
 	kept = clamp(n)
 	for _, tab in ipairs(chat and chat.tabs or {}) do
 		installHold(tab)
+		ensureOldest(tab)
 		local limit = cap(tab)
 		local messages = tab.chatMessages
 		local evict = History.excess(#messages, limit)
 		if evict > 0 then
-			if tab.bcOldest then
-				local idx = indexOf(messages, tab.bcOldest)
-				if idx and idx <= evict then
-					tab.bcOldest = messages[evict + 1]
-				end
+			local idx = indexOf(messages, tab.bcOldest)
+			if idx and idx <= evict then
+				tab.bcOldest = messages[evict + 1]
 			end
 			for _ = 1, evict do
 				table.remove(messages, 1)
@@ -471,10 +593,27 @@ function History.setKept(chat, n)
 		end
 		local lines = tab.chatTextLines
 		if #lines > limit then
-			cut(tab, slice(lines, #lines - limit + 1, #lines), slice(lines, 1, #lines - limit))
+			repaint(tab, {}, #lines - limit + 1)
+			tab.bcOldest = messages[math.max(1, #messages - #tab.chatTextLines + 1)]
 		end
 		tab.bcReachKey = nil
 	end
+end
+
+-- Note a row that left the top of a tab that is still showing an older picture,
+-- so the picture's place can be kept; once as many have left as the picture
+-- had, none of it remains and nothing more is kept.
+local function expired(tab, row)
+	if not (tab.bcHold or tab.bcStale) or tab.bcLost then
+		return
+	end
+	local list = tab.bcDropped or {}
+	if #list + 1 >= (tab.bcSnapRows or 0) then
+		tab.bcLost, tab.bcDropped = true, nil
+		return
+	end
+	list[#list + 1] = row
+	tab.bcDropped = list
 end
 
 -- Registered after vanilla's own listener (see BetterChatUI.attach), so the
@@ -488,21 +627,33 @@ function History.onMessage(_, tabID)
 		local messages = tab.chatMessages
 		local lines = tab.chatTextLines
 		local changed = false
-		if tab.bcGrown and tab.tabID == tabID then
-			-- Vanilla drops the oldest line once past its limit; a grown tab
-			-- keeps it. (A muted author's line is not added at all: nothing to
-			-- put back.)
-			if #lines == tab.bcN and tab.bcFirst and messages[#messages] ~= tab.bcLast then
-				table.insert(lines, 1, tab.bcFirst)
-				changed = true
+		if tab.bcLast == nil then
+			-- First sight of this tab: take it as it is.
+			installHold(tab)
+			ensureOldest(tab)
+		elseif messages[#messages] ~= tab.bcLast and tab.tabID == tabID then
+			-- A line was added. (A muted author's line is not: nothing to do.)
+			if #lines <= tab.bcN then
+				-- Vanilla dropped its oldest line, being past its limit.
+				if tab.bcGrown and tab.bcFirst then
+					-- A grown tab keeps it.
+					table.insert(lines, 1, tab.bcFirst)
+					changed = true
+				else
+					local idx = indexOf(messages, tab.bcOldest)
+					tab.bcOldest = idx and messages[idx + 1] or tab.bcOldest
+				end
+			end
+			if tab.bcHold then
+				tab.bcAppended = (tab.bcAppended or 0) + 1
 			end
 		end
 		local evict = History.excess(#messages, cap(tab))
 		if evict > 0 then
-			local painted = 0
+			local rows = 0
 			if tab.bcGrown then
-				local oldest = tab.bcOldest and indexOf(messages, tab.bcOldest) or 1
-				painted = History.paintedEvicted(evict, oldest)
+				local oldest = indexOf(messages, tab.bcOldest) or 1
+				rows = History.paintedEvicted(evict, oldest)
 				if oldest <= evict then
 					tab.bcOldest = messages[evict + 1]
 				end
@@ -510,14 +661,9 @@ function History.onMessage(_, tabID)
 			for _ = 1, evict do
 				table.remove(messages, 1)
 			end
-			-- Lines go with the messages behind them; a snapshot that is
-			-- still on show remembers how tall they were.
-			for _ = 1, painted do
-				local row = table.remove(lines, 1)
-				if (tab.bcHold or tab.bcStale) and row then
-					tab.bcDropped = tab.bcDropped or {}
-					tab.bcDropped[#tab.bcDropped + 1] = row
-				end
+			-- Lines go with the messages behind them.
+			for _ = 1, rows do
+				expired(tab, table.remove(lines, 1))
 				changed = true
 			end
 		end
@@ -529,9 +675,7 @@ function History.onMessage(_, tabID)
 				tab:paginate()
 			end
 		end
-		if tab.bcGrown then
-			remember(tab)
-		end
+		remember(tab)
 	end
 end
 
@@ -546,31 +690,58 @@ function History.recapture(chat)
 end
 
 -- Vanilla's prefix toggle rebuilds every tab from every held message. It runs
--- with layout held (so the rebuild costs a join, not a layout of every tab),
--- then each tab is cut back to the rows it painted, laid out once, and kept at
--- the same share of its text. Grown tabs not on show are held again.
+-- with layout held (so the rebuild costs a join, not a layout of every tab);
+-- then each tab is cut back to the rows it had, laid out once, and the reader
+-- kept on the text they were reading: what stood above them before the toggle
+-- (measured before it, with the old prefixes) and after it (measured after) is
+-- accounted for apart from the rest, and the part below scales with the change
+-- in its height. Grown tabs not on show are held again.
 local function prefixToggle(chat, rebuild, ...)
 	local before = {}
 	for _, tab in ipairs(chat.tabs or {}) do
 		installHold(tab)
+		local limit = tab.maxLines or 0
+		local cur = tab.chatTextLines
 		local y0, bottom0 = reader(tab)
-		before[tab] =
-			{ y = y0, h = tab:getScrollHeight(), bottom = bottom0, rows = #tab.chatTextLines, hold = tab.bcHold }
+		local content = tab:getScrollHeight() - (tab.marginTop or 0) - (tab.marginBottom or 0)
+		local info = { y = y0, bottom = bottom0, rows = #cur, hold = tab.bcHold }
+		local oldRows, nDropped = snapshot(tab)
+		local appended = tab.bcStale and (tab.bcAppended or 0) or 0
+		local sN = #cur - appended
+		if oldRows and sN > 0 then
+			local a, ka = History.visibleFrom(pieceCounts(oldRows), limit)
+			local b, kb = History.visibleFrom(pieceCounts(cur), limit)
+			local partialOld, partialNew = ka < pieces(oldRows[a]), kb < pieces(cur[b])
+			local common = math.max(a + (partialOld and 1 or 0) - nDropped, b + (partialNew and 1 or 0), 1)
+			if common <= sN then
+				info.common, info.sN, info.b, info.kb = common, sN, b, kb
+				info.oldAbove = heightOf(tab, painted(oldRows, a, nDropped + common - 1, ka))
+				info.oldCommon = content - info.oldAbove
+			end
+		end
+		before[tab] = info
 		tab.bcHold = true
 	end
 	rebuild(chat, ...)
 	for _, tab in ipairs(chat.tabs or {}) do
-		local b = before[tab]
-		if b then
+		local info = before[tab]
+		if info then
 			local lines = tab.chatTextLines
-			local rows = slice(lines, math.max(1, #lines - b.rows + 1), #lines)
+			local rows = slice(lines, math.max(1, #lines - info.rows + 1), #lines)
 			tab.chatTextLines = rows
 			tab.bcHold = false
+			local y
+			if info.common and info.oldCommon > 0 then
+				local newAbove = heightOf(tab, painted(rows, info.b, info.common - 1, info.kb))
+				local newCommon = heightOf(tab, slice(rows, info.common, info.sN))
+				local ys = math.max(0, -info.y - (tab.marginTop or 0) - info.oldAbove)
+				y = -((tab.marginTop or 0) + newAbove + ys * newCommon / info.oldCommon)
+			end
 			layout(tab, join(rows))
-			if b.bottom then
+			if info.bottom then
 				tab:setYScroll(-10000)
-			elseif b.h > 0 then
-				tab:setYScroll(b.y * tab:getScrollHeight() / b.h)
+			else
+				tab:setYScroll(y or 0)
 			end
 			remember(tab)
 			tab.bcHold = tab.bcGrown and tab ~= chat.chatText or false

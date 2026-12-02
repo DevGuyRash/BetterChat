@@ -57,6 +57,20 @@ local function state()
     }
 end
 
+-- The number in the probe message shown at the top of the picture, from the lines the panel laid out
+-- (its wrapped lines and where each one starts).
+local function topProbe()
+    local t = tab()
+    local y = -t:getYScroll()
+    for n, text in ipairs(t.lines or {}) do
+        local number = tostring(text):match("scroll%-probe%-(%d+)")
+        if number and (t.lineY[n] or 0) + (t.marginTop or 0) + 14 > y then
+            return tonumber(number)
+        end
+    end
+    return nil
+end
+
 -- Whether a painted line ends with the given text (ignoring the separator
 -- vanilla keeps at the end of each line).
 local function endsWith(line, text)
@@ -307,6 +321,7 @@ verb("scroll-key", function(args)
     local chat = ISChat.instance
     assert(chat.textEntry:isFocused(), "the message box is not focused")
     local before, text = state(), chat.textEntry:getInternalText()
+    local probeBefore = topProbe()
     local caret = chat.textEntry:getCursorPos()
     local line = getTextManager():getFontFromEnum(tab().defaultFont):getLineHeight()
     local n = frames
@@ -323,6 +338,13 @@ verb("scroll-key", function(args)
         assert(chat.textEntry:getInternalText() == text, "the key changed the message: " .. chat.textEntry:getInternalText())
         assert(chat.textEntry:getCursorPos() == caret, "the key moved the caret " .. caret .. " -> " .. chat.textEntry:getCursorPos())
         local now = state()
+        local probeAfter = topProbe()
+        local down = 0
+        for _, f in ipairs(sampler.samples) do
+            if f.down then down = down + 1 end
+        end
+        -- A press no drawn frame saw is a missed press, not a pass.
+        assert(down >= 1, "the key was never seen down by a drawn frame")
         local page = before.area - line
         if effect == "none" then
             assert(now.y == before.y, "the key scrolled: " .. describe(before) .. " -> " .. describe(now))
@@ -350,14 +372,24 @@ verb("scroll-key", function(args)
             end
             local lo, hi = expected(430, 120), expected(370, 60)
             local got = math.floor(pages + 0.5)
+            assert(hi >= 1, "the key was down but the spec gives no page")
+            assert(probeBefore and probeAfter, "no probe message at the top of the picture")
             if grew then
                 -- Paged to the top of what was painted, where older lines were painted and the view
-                -- kept in place (not a page count): that needs enough pages to get there.
+                -- kept in place (not a page count): that needs enough pages to get there, and what is at the
+                -- top is older than before (never a newer line: the view did not jump the wrong way).
                 assert(effect == "up" and hi * page >= room - 0.01, "grew after only " .. hi .. " pages held")
+                assert(probeAfter < probeBefore, "the view moved to newer text: " .. probeBefore .. " -> " .. probeAfter)
             elseif moved >= room - 0.01 then
                 assert(hi * page >= room - 0.01, "scrolled to the end with only " .. hi .. " pages held")
             else
-                assert(got >= lo and got <= hi, "held key gave " .. got .. " pages, expected " .. lo .. " to " .. hi)
+                assert(got >= math.max(lo, 1) and got <= hi, "held key gave " .. got .. " pages, expected " .. lo .. " to " .. hi)
+            end
+            if effect == "up" then
+                assert(probeAfter < probeBefore, "page up did not show older text: " .. probeBefore .. " -> " .. probeAfter)
+            else
+                assert(probeAfter > probeBefore or moved >= room - 0.01,
+                    "page down did not show newer text: " .. probeBefore .. " -> " .. probeAfter)
             end
         elseif effect == "top" then
             assert(now.atTop and endsWith(now.first, "scroll-probe-1"), "not at the oldest line: " .. describe(now))

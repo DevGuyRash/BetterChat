@@ -1,6 +1,7 @@
 -- The chat history window. Expected numbers are worked out by hand: vanilla
--- settles at maxLine + 1 = 51 lines, a line is 14 px, the chat area 200 px, and
--- the game's setYScroll clamps to [-(scrollHeight - 200), 0] (ISUIElement.lua).
+-- settles at maxLine + 1 = 51 lines, a piece of text is 14 px tall, the chat
+-- area 200 px, the paginator shows the newest 500 pieces (maxLines), and the
+-- game's setYScroll clamps to [-(scrollHeight - 200), 0] (ISUIElement.lua).
 local H = require("BetterChat/UI/History")
 
 assert(H.clamp(10) == 50 and H.clamp(9999) == 500 and H.clamp(200) == 200)
@@ -19,6 +20,15 @@ assert(H.paintedEvicted(30, 1) == 30 and H.paintedEvicted(30, 10) == 21 and H.pa
 -- limit falls inside in part, so that message counts.
 assert(H.reach({ 1, 1, 3, 1 }, 5) == 3 and H.reach({ 1, 1, 3, 1 }, 0) == 4 and H.reach({ 1, 1, 3, 1 }, 2) == 2)
 assert(H.reach({ 9 }, 5) == 1)
+-- Rows of 3 pieces with a limit of 10: the newest 3 rows are 9 pieces, so the 4th shows 1 of its 3.
+local first, keep = H.visibleFrom({ 3, 3, 3, 3, 3 }, 10)
+assert(first == 2 and keep == 1)
+first, keep = H.visibleFrom({ 3, 3, 3, 3 }, 12)
+assert(first == 1 and keep == 3, "an exact fit shows the whole row")
+first, keep = H.visibleFrom({ 3, 3 }, 0)
+assert(first == 1 and keep == 3, "no limit shows everything")
+first, keep = H.visibleFrom({ 2, 2 }, 10)
+assert(first == 1 and keep == 2, "fewer pieces than the limit shows everything")
 
 -- The adapter, against stand-ins that behave as the game's do where it matters.
 Events = { OnAddMessage = { Add = function() end } }
@@ -57,12 +67,25 @@ local function newTab(id)
 		marginRight = 0,
 		marginTop = 0,
 		marginBottom = 0,
+		laidPieces = {},
 	}
-	-- One 14 px line per piece of text.
+	-- One 14 px line per piece of text (a piece ends at a separator or a line
+	-- break); only the newest `maxLines` pieces are shown, as in the paginator.
 	function tab:paginate()
 		self.laidOut = self.laidOut + 1
-		local _, breaks = string.gsub(self.text, "<LINE>", "")
-		self.height = self.text == "" and 0 or (breaks + 1) * 14
+		local all = {}
+		if self.text ~= "" then
+			for piece in string.gmatch(self.text:gsub("<LINE>", "\n") .. "\n", "(.-)\n") do
+				all[#all + 1] = (piece:gsub("^%s+", ""):gsub("%s+$", ""))
+			end
+		end
+		local shown = math.min(#all, self.maxLines or #all)
+		self.laidPieces = {}
+		for i = #all - shown + 1, #all do
+			self.laidPieces[#self.laidPieces + 1] = all[i]
+		end
+		self.height = shown * 14
+		self.top = self.laidPieces[1]
 	end
 	function tab:getScrollHeight()
 		return self.height
@@ -77,6 +100,11 @@ local function newTab(id)
 		self.y = math.max(-math.max(0, self.height - 200), math.min(0, y))
 	end
 	return tab
+end
+
+-- The piece of text at the top of the picture, from what was laid out last.
+local function viewTop(tab)
+	return tab.laidPieces[math.floor(-tab.y / 14) + 1]
 end
 
 -- What ISChat.addLineInChat does (ISChat.lua), then the mod's listener.
@@ -103,6 +131,7 @@ for i = 1, 300 do
 	deliver(b, i)
 end
 assert(#a.chatTextLines == 51 and #a.chatMessages == 300 and ISChat.maxLine == 50)
+assert(a.bcOldest == a.chatMessages[250], "the oldest painted message is known by identity")
 assert(H.hasOlder(a), "older messages can be painted")
 
 -- At the top of what is painted: 100 older lines are added above, as they
@@ -173,10 +202,8 @@ chat.chatText = a
 chat.tabs[3] = nil
 
 -- Lowering the setting while 30 lines arrived unseen. The reader is 200 lines
--- (2800 px) down in the old picture, on m250. Messages m1-m150 expire and m50-m150
--- go from the lines; the reader's text survives and stays where it is: the
--- picture moves up by the 101 lines cut above (1414 px), so 14 px above the top
--- of the picture is the first line of what they were reading... worked out below.
+-- (2800 px) down in the old picture, on m250. The 150 oldest messages go and 101
+-- lines are cut from the top; the picture moves up by the 101 lines (1414 px).
 for i = 321, 350 do
 	deliver(a, i)
 end
@@ -186,12 +213,12 @@ H.setKept(chat, 200)
 assert(#a.chatMessages == 200 and a.chatMessages[1].getTextWithPrefix() == "m151")
 assert(#a.chatTextLines == 200 and a.chatTextLines[1] == "m151 <LINE> " and a.chatTextLines[200] == "m350 <LINE> ")
 -- m250 was the 201st line of the old picture (2800 / 14); it is the 100th now: 99 lines = 1386 px down.
-assert(a.y == -1386, "reader kept on the same message: " .. a.y)
+assert(a.y == -1386 and viewTop(a) == "decorated m250", "reader kept on the same message: " .. a.y)
 
 H.setKept(chat, 500)
 
 -- A prefix toggle redraws at once with one layout, keeps the window and the
--- reader's share of the text, and holds grown tabs not on show.
+-- reader's place, and holds grown tabs not on show.
 local d = newTab(6)
 chat.tabs[3] = d
 for i = 1, 300 do
@@ -211,8 +238,9 @@ local before = a.laidOut
 chat.updateChatPrefixSettings = ISChat.updateChatPrefixSettings
 chat:updateChatPrefixSettings()
 assert(#a.chatTextLines == rows, "the toggle keeps the window")
-assert(a.laidOut == before + 1, "one layout for the toggle, held while vanilla rebuilt")
-assert(a.y == -1386, "the same share of the text: " .. a.y)
+-- Vanilla's rebuild is held (no layout of its own); the mod lays out the tab once. Measuring the
+-- parts above the reader before and after takes block layouts of its own, which are not counted here.
+assert(a.y == -1386 and viewTop(a) == "m250", "the same text: " .. a.y)
 assert(#b.chatTextLines == 51 and #b.chatMessages == 200, "cut by the lowered setting earlier")
 assert(#d.chatTextLines == 151 and d.bcHold == true, "a grown tab not on show is held again")
 local laidD = d.laidOut
@@ -226,17 +254,107 @@ d.chatTextLines[1] = "@ " .. d.chatTextLines[1]
 H.recapture(chat)
 deliver(d, 303)
 assert(d.chatTextLines[1]:sub(1, 2) == "@ ", "the mark survives")
+chat.tabs[3] = nil
 
--- Resizing a held tab lays it out at once.
-local laidA = a.laidOut
-a.bcHold = true
-a.width = 300
-a:paginate()
-assert(a.laidOut == laidA + 1 and not a.bcStale, "a changed width is laid out, not held")
+-- A prefix toggle after 30 lines expired from the top of a held 500-line
+-- window: m350 is 3 px into view before it and stays 3 px into view.
+local j = newTab(9)
+chat.tabs[3] = j
+for i = 1, 500 do
+	deliver(j, i)
+end
+chat.chatText = j
+H.revealAll(j)
+assert(#j.chatTextLines == 500)
+j.y = -(349 * 14 + 3)
+H.tick(chat, 20000, false)
+assert(j.bcHold == true and viewTop(j) == "m350")
+for i = 501, 530 do
+	deliver(j, i)
+end
+assert(#j.bcDropped == 30 and j.bcAppended == 30)
+chat.updateChatPrefixSettings = ISChat.updateChatPrefixSettings
+chat:updateChatPrefixSettings()
+assert(j.chatMessages[1].getTextWithPrefix() == "m31" and #j.chatTextLines == 500)
+-- m350 is the 320th row now (350 - 30): 319 rows and 3 px.
+assert(j.y == -(319 * 14 + 3) and viewTop(j) == "m350", "toggle after expired rows: " .. j.y)
+chat.tabs[3] = nil
+
+-- Lowering at the paginator cutoff. 300 messages of 3 pieces: the paginator shows the newest 500 pieces,
+-- so after opening the history the oldest row shows 2 of its 3 pieces. The reader is at first280 with
+-- 130 messages held unseen; lowering retention to 200 keeps them on first280 (the 48th piece of the
+-- new picture, whose first row also shows 2 pieces).
+local k = newTab(10)
+chat.tabs[3] = k
+local function three(i)
+	return "first" .. i .. "\nmid\nlast"
+end
+for i = 1, 300 do
+	deliver(k, i, three(i))
+end
+chat.chatText = k
+H.revealAll(k)
+-- 167 messages reach (167 x 3 = 501 pieces): m134 to m300.
+assert(#k.chatTextLines == 167 and k.chatMessages[134] and k.bcOldest == k.chatMessages[134])
+-- The top of m280 in the picture: m134 shows 2 pieces, then 146 messages of 3: (2 + 145 * 3) x 14 px.
+k.y = -((2 + 145 * 3) * 14)
+assert(viewTop(k) == "first280")
+H.tick(chat, 21000, false)
+assert(k.bcHold == true)
+for i = 301, 430 do
+	deliver(k, i, three(i))
+end
+H.setKept(chat, 200)
+assert(#k.chatMessages == 200 and #k.chatTextLines == 200 and k.chatTextLines[1]:find("first231", 1, true))
+assert(viewTop(k) == "first280" and k.y == -658, "reader kept at the cutoff: " .. k.y .. " " .. tostring(viewTop(k)))
+chat.tabs[3] = nil
+H.setKept(chat, 500)
+
+-- Resizing a held tab lays out the lines it has now, including the one put back.
+local r = newTab(11)
+chat.tabs[3] = r
+for i = 1, 300 do
+	deliver(r, i)
+end
+chat.chatText = r
+r.y = 0
+H.tick(chat, 22000, false)
+H.tick(chat, 22010, false)
+assert(r.bcHold == true and #r.chatTextLines == 151)
+deliver(r, 301)
+assert(#r.chatTextLines == 152 and r.bcStale == true)
+local laidR = r.laidOut
+r.width = 300
+r:paginate()
+assert(r.laidOut == laidR + 1 and not r.bcStale, "a changed width is laid out, not held")
+assert(r.top == "m150", "from the first line it has, not vanilla's older text: " .. tostring(r.top))
+chat.tabs[3] = nil
+
+-- Expired rows are not collected without end: once as many have left as the picture had, none of it
+-- remains and nothing more is kept. 500 rows held while 1001 messages arrive.
+local h = newTab(12)
+chat.tabs[3] = h
+for i = 1, 500 do
+	deliver(h, i)
+end
+chat.chatText = h
+H.revealAll(h)
+h.y = 0
+H.tick(chat, 23000, false)
+assert(h.bcHold == true)
+for i = 501, 1501 do
+	deliver(h, i)
+end
+assert(h.bcLost == true and h.bcDropped == nil, "the list of expired rows stopped growing: " .. tostring(h.bcDropped))
+assert(#h.chatMessages == 500 and h.chatMessages[1].getTextWithPrefix() == "m1002")
+-- Nothing the reader saw is left: a jump shows the oldest line of what is kept.
+H.revealAll(h)
+assert(#h.chatTextLines == 500 and h.chatTextLines[1] == "m1002 <LINE> " and h.y == 0 and not h.bcStale)
+chat.tabs[3] = nil
 
 -- A jump to the oldest line lays out held lines and lands on what is still there.
 local e = newTab(7)
-chat.tabs[4] = e
+chat.tabs[3] = e
 for i = 1, 500 do
 	deliver(e, i)
 end
@@ -250,21 +368,39 @@ for i = 501, 530 do
 	deliver(e, i)
 end
 assert(#e.chatMessages == 500 and e.chatTextLines[1] == "m31 <LINE> ", "expired lines go with their messages")
-assert(e.text:sub(1, 3) == "m1 " or e.bcStale, "the picture still shows them")
+assert(e.top == "m1", "the picture still shows them")
 H.revealAll(e)
-assert(not e.bcStale and e.text:sub(1, 4) == "m31 " and e.y == 0, "the jump lands on the oldest message that is left")
+assert(not e.bcStale and e.top == "m31" and e.y == 0, "the jump lands on the oldest message that is left")
+chat.tabs[3] = nil
 
--- Another mod's extra row among the painted ones leaves no gap behind it.
+-- Another mod's extra row among the painted ones leaves no gap behind it, and the
+-- oldest message that fits (m1) is painted.
 local f = newTab(8)
-chat.tabs[5] = f
+chat.tabs[3] = f
 for i = 1, 100 do
 	deliver(f, i)
 end
 f.chatTextLines[#f.chatTextLines + 1] = "synthetic <LINE> "
 chat.chatText = f
 H.revealAll(f)
-assert(#f.chatTextLines == 100 and f.chatTextLines[48] == "m49 <LINE> " and f.chatTextLines[49] == "m50 <LINE> ")
-assert(f.chatTextLines[100] == "synthetic <LINE> " and f.chatTextLines[1] == "m2 <LINE> ")
+assert(#f.chatTextLines == 101 and f.chatTextLines[1] == "m1 <LINE> " and f.chatTextLines[49] == "m49 <LINE> ")
+assert(f.chatTextLines[50] == "m50 <LINE> " and f.chatTextLines[101] == "synthetic <LINE> ")
+chat.tabs[3] = nil
+
+-- Two messages with the same text: the boundary is found by message, not by text.
+local s2 = newTab(13)
+chat.tabs[3] = s2
+for i = 1, 100 do
+	deliver(s2, i, (i == 42 or i == 50) and "same" or nil)
+end
+chat.chatText = s2
+H.revealAll(s2)
+assert(#s2.chatTextLines == 100, "no message is skipped: " .. #s2.chatTextLines)
+for i = 1, 100 do
+	local want = ((i == 42 or i == 50) and "same" or ("m" .. i)) .. " <LINE> "
+	assert(s2.chatTextLines[i] == want, "row " .. i .. " is " .. s2.chatTextLines[i])
+end
+chat.tabs[3] = nil
 
 -- Back at the newest line the window is cut back in a single layout.
 chat.chatText = a
@@ -280,7 +416,7 @@ assert(a.y == -(51 * 14 - 200), "at the newest line")
 -- Messages with line breaks: the paginator keeps 6 pieces, so only 3 two-piece messages reach.
 local c = newTab(2)
 c.maxLines = 6
-chat.tabs[6] = c
+chat.tabs[3] = c
 for i = 1, 10 do
 	deliver(c, i, "m" .. i .. "\nmore")
 end

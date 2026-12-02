@@ -356,12 +356,12 @@ send = '''client0 lua local c=ISChat.instance; c:focus(); c.textEntry:setText('d
 expect = "drafted"
 
 [[step]]
-name = "Keys: Page Up scrolls one page"
+name = "Keys: a held Page Up shows older text, by the pages its hold implies"
 send = '''client0 bc-scroll-key Prior no up'''
 expect = "pressed"
 
 [[step]]
-name = "Keys: Page Down scrolls one page back"
+name = "Keys: a held Page Down shows newer text, by the pages its hold implies"
 send = '''client0 bc-scroll-key Next no down'''
 expect = "pressed"
 

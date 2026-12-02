@@ -320,11 +320,25 @@ local function pollKeys(chat)
 	poll(chat, state.pageDown, "pageDown", Keyboard.KEY_NEXT, ctrl, now)
 end
 
+-- Let go of the thumb when the mouse button is no longer down or the chat is
+-- hidden (the release can be missed then).
+local function releaseDrag()
+	if state.dragging then
+		state.dragging = false
+		state.track.dragging = false
+		state.track:setCapture(false)
+	end
+end
+
 local function tick(chat)
 	local tab = chat.chatText
 	if not tab or not chat:getIsVisible() then
+		releaseDrag()
 		show(false, false)
 		return
+	end
+	if state.dragging and not isMouseButtonDown(0) then
+		releaseDrag()
 	end
 	History.tick(chat, getTimestampMs(), state.dragging)
 	pollKeys(chat)
