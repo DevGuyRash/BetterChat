@@ -38,6 +38,33 @@ equal(assert(Wire.decode(fixtureWire)).records[1][2], fixtureText)
 equal(Text.fromUnits({ 90, 111, 235, 32, 38634, 32, 55357, 56832, 32, 101, 769 }), fixtureText)
 equal(Text.fromGame(Text.toGame(fixtureText)), fixtureText)
 
+local boundaryBytes = string.char(194, 128, 223, 191, 224, 160, 128, 237, 159, 191,
+    238, 128, 128, 239, 191, 191, 240, 144, 128, 128, 244, 143, 191, 191)
+local boundaryUnits = {128, 2047, 2048, 55295, 57344, 65535, 55296, 56320, 56319, 57343}
+local decodedUnits = assert(Text.toUnits(boundaryBytes))
+equal(#decodedUnits, #boundaryUnits)
+for i, unit in ipairs(boundaryUnits) do equal(decodedUnits[i], unit) end
+for _, invalid in ipairs({string.char(192, 128), string.char(224, 159, 191), string.char(237, 160, 128),
+    string.char(240, 143, 191, 191), string.char(244, 144, 128, 128), string.char(245, 128, 128, 128),
+    string.char(128), string.char(240, 144, 128)}) do
+    equal(Wire.validUtf8(invalid), false)
+    equal(Text.toUnits(invalid), nil)
+    equal(Wire.encode({attachment = "abc", generation = 1, firstSequence = 1, records = {{invalid}}}), nil)
+end
+
+local controlCache = {}
+local controlRecord = { "drops", "0" }
+local controlFrame = { attachment = "abc", generation = 1, firstSequence = 1, records = { controlRecord } }
+assert(Wire.encode(controlFrame, controlCache))
+controlFrame.generation = 2
+local newer = assert(Wire.decode(assert(Wire.encode(controlFrame, controlCache))))
+equal(newer.generation, 2)
+equal(newer.records[1][2], "0")
+controlRecord[2] = "9"
+equal(assert(Wire.decode(assert(Wire.encode(controlFrame, controlCache)))).records[1][2], "9")
+controlRecord[2] = false
+equal(Wire.encode(controlFrame, controlCache), nil)
+
 local now, milliseconds, generation, sendCount, gateCount = 1000, 0, 0, 0, 0
 local disk, writes = {}, {}
 local counterpart = "Bob " .. expected
