@@ -9,6 +9,7 @@
 
 use std::collections::HashMap;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Weak, mpsc};
 use std::time::{Duration, Instant};
 
@@ -161,7 +162,7 @@ fn explain(code: &str) -> String {
         "provider_setup_failed" => "Could not start the connection. Check the token and try again.".into(),
         "invalid_grant" => "That route isn't valid (check the stream and its name or group).".into(),
         "grant_rejected" => "The relay refused that route.".into(),
-        "session_changed" => "The game connected to a different server or account; approve again for it.".into(),
+        "session_changed" => "The game session changed (it reconnected, or joined another server or account); approve again for it.".into(),
         "controller_binding_changed" => "Your pairing changed; pair again, then approve.".into(),
         "paused" => "The relay is paused. Resume it to send a test.".into(),
         "test_rejected" => "The test message was refused; check the route and the service connection.".into(),
@@ -177,6 +178,8 @@ struct Notice {
     at: Instant,
 }
 
+const WORKER_GONE: &str = "The window's background worker is not running, so its buttons can't act. Restart BetterChat Relay.";
+
 /// Work that may block on the OS credential store or the network, done off
 /// the UI thread.
 enum Job {
@@ -185,8 +188,9 @@ enum Job {
     Forget(Service),
     CheckCredentials,
     /// Resume takes the relay lock and can wait on file or ledger I/O; so do
-    /// all of the jobs below, which is why none runs on the UI thread.
-    Resume,
+    /// all of the jobs below, which is why none runs on the UI thread. The
+    /// flag is the player's Cancel: checked just before the core is asked.
+    Resume(Arc<AtomicBool>),
     Pair(Service),
     Test {
         session: SessionKey,
@@ -199,6 +203,8 @@ enum Job {
         service: Service,
         session_only: bool,
         rows: Vec<(&'static str, Grant)>,
+        /// The game session the player was looking at when they clicked.
+        peer_epoch: u64,
     },
     Lookup(String),
 }
@@ -264,7 +270,13 @@ fn worker(
                 let _ = core.connect(service);
                 Done::Forgot(service, outcome)
             }
-            Job::Resume => Done::Resumed(core.resume()),
+            Job::Resume(cancel) => {
+                if cancel.load(Ordering::Acquire) {
+                    Done::Resumed(Err("resume_cancelled"))
+                } else {
+                    Done::Resumed(core.resume())
+                }
+            }
             Job::Pair(service) => Done::Paired(service, core.begin_pairing(service)),
             Job::Test { session, id, label } => {
                 Done::Tested(label, core.test_message(&session, &id))
@@ -274,6 +286,7 @@ fn worker(
                 service,
                 session_only,
                 rows,
+                peer_epoch,
             } => {
                 // One batch: one transaction and one freshness check, so a
                 // multi-stream approval can't stop after its first row.
@@ -286,7 +299,7 @@ fn worker(
                 Done::Approved {
                     service,
                     labels,
-                    result: core.confirm_batch(&grants, lifetime),
+                    result: core.confirm_batch_seen(&grants, lifetime, peer_epoch),
                 }
             }
             Job::Lookup(id) => Done::Looked(core.command_status(&id)),
@@ -393,7 +406,8 @@ pub struct CompanionApp {
     show_ids: bool,
     /// A Resume is queued or running; clicking again cancels it.
     resume_pending: bool,
-    resume_cancelled: bool,
+    /// Shared with the queued Resume job so Cancel stops it before it runs.
+    resume_cancelled: Arc<AtomicBool>,
     /// An approval or revoke is with the worker; its buttons wait.
     grant_job: Option<&'static str>,
 }
@@ -432,7 +446,7 @@ impl CompanionApp {
             quitting: false,
             show_ids: false,
             resume_pending: false,
-            resume_cancelled: false,
+            resume_cancelled: Arc::default(),
             grant_job: None,
         };
         if let Some(core) = core {
@@ -446,19 +460,32 @@ impl CompanionApp {
         let (done_tx, done_rx) = mpsc::channel();
         let worker_core = Arc::downgrade(&core);
         let worker_ctx = ctx.clone();
-        std::thread::Builder::new()
+        let spawned = std::thread::Builder::new()
             .name("betterchat-window-worker".into())
-            .spawn(move || worker(worker_core, job_rx, done_tx, worker_ctx))
-            .ok();
+            .spawn(move || worker(worker_core, job_rx, done_tx, worker_ctx));
+        self.core = Some(core);
+        if spawned.is_err() {
+            // Without the worker no button can act; say so instead of
+            // leaving each one waiting.
+            self.say(WORKER_GONE, false);
+            return;
+        }
         let _ = job_tx.send(Job::CheckCredentials);
         self.jobs = Some(job_tx);
         self.done = Some(done_rx);
-        self.core = Some(core);
     }
 
     fn submit(&mut self, job: Job) {
-        if let Some(jobs) = &self.jobs {
-            let _ = jobs.send(job);
+        let sent = self
+            .jobs
+            .as_ref()
+            .is_some_and(|jobs| jobs.send(job).is_ok());
+        if !sent {
+            self.jobs = None;
+            self.resume_pending = false;
+            self.grant_job = None;
+            self.busy.clear();
+            self.say(WORKER_GONE, false);
         }
     }
 
@@ -520,14 +547,24 @@ impl CompanionApp {
                 }
                 Done::Resumed(result) => {
                     self.resume_pending = false;
-                    if std::mem::take(&mut self.resume_cancelled) {
-                        // The player cancelled while it waited: undo it.
-                        if result.is_ok()
-                            && let Some(core) = &self.core
-                        {
-                            let _ = core.pause();
+                    if self.resume_cancelled.swap(false, Ordering::AcqRel) {
+                        if result.is_ok() {
+                            // Cancel came after the core had resumed: undo it.
+                            let paused = self.core.as_ref().map(|core| core.pause());
+                            match paused {
+                                Some(Ok(())) => self.say(
+                                    "Resume cancelled after it had started; stopping the relay again.",
+                                    true,
+                                ),
+                                Some(Err(e)) => self.say(
+                                    format!("Resume cancelled, but stopping failed: {}", explain(e)),
+                                    false,
+                                ),
+                                None => {}
+                            }
+                        } else {
+                            self.say("Resume cancelled; the relay stayed paused.", true);
                         }
-                        self.say("Resume cancelled; the relay stays paused.", true);
                     } else {
                         self.report(result, "Resuming.");
                     }
@@ -673,15 +710,24 @@ impl CompanionApp {
         if self.resume_pending {
             // A queued Resume (e.g. behind a credential prompt) can be
             // called off; if it already ran, it is undone when it reports.
-            self.resume_cancelled = true;
+            self.resume_cancelled.store(true, Ordering::Release);
             self.say("Cancelling the resume.", true);
             return;
         }
         let paused = self.status.as_ref().is_none_or(|s| s.paused);
-        if paused {
+        let stop_failed = self
+            .status
+            .as_ref()
+            .is_some_and(|s| s.pause_error.is_some());
+        if stop_failed {
+            // The core keeps a failed stop retryable; finishing it must not
+            // require resuming first.
+            let result = core.pause();
+            self.report(result, "Stopping...");
+        } else if paused {
             self.resume_pending = true;
-            self.resume_cancelled = false;
-            self.submit(Job::Resume);
+            self.resume_cancelled.store(false, Ordering::Release);
+            self.submit(Job::Resume(Arc::clone(&self.resume_cancelled)));
         } else {
             // Pause never waits on I/O, so it runs here, at once.
             let result = core.pause();
@@ -776,7 +822,14 @@ impl CompanionApp {
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if self.core.is_some() {
                     let paused = self.status.as_ref().is_none_or(|s| s.paused);
-                    let label = if self.resume_pending && !self.resume_cancelled {
+                    let stop_failed = self
+                        .status
+                        .as_ref()
+                        .is_some_and(|s| s.pause_error.is_some());
+                    let label = if stop_failed {
+                        "Retry stop"
+                    } else if self.resume_pending && !self.resume_cancelled.load(Ordering::Acquire)
+                    {
                         "Cancel resume"
                     } else if paused {
                         "Resume relay"
@@ -785,7 +838,7 @@ impl CompanionApp {
                     };
                     let button = egui::Button::new(RichText::new(label).size(16.0).strong())
                         .min_size(egui::vec2(150.0, 34.0))
-                        .fill(if paused {
+                        .fill(if paused && !stop_failed {
                             style::GOOD.linear_multiply(0.30)
                         } else {
                             style::WARN.linear_multiply(0.30)
@@ -815,7 +868,7 @@ impl CompanionApp {
         {
             style::faint(
                 ui,
-                "This build keeps relaying from the game switched off until it has been verified in a real game. Service setup, pairing and test messages work now.",
+                "This build keeps relaying from the game switched off until it has been verified in a real game. Service setup and pairing work now; approving a route and sending a test message need the game connected, so they wait for that too.",
             );
         }
         ui.add_space(4.0);
@@ -840,7 +893,7 @@ impl CompanionApp {
         if s.pause_requested {
             return ("Stopping...".into(), style::WARN);
         }
-        if self.resume_pending && !self.resume_cancelled {
+        if self.resume_pending && !self.resume_cancelled.load(Ordering::Acquire) {
             return ("Resuming...".into(), style::WARN);
         }
         if s.paused {
@@ -1536,11 +1589,15 @@ impl CompanionApp {
             self.say("Choose at least one stream to relay or reply to.", false);
             return;
         }
+        let Some(peer_epoch) = self.status.as_ref().map(|s| s.peer_epoch) else {
+            return;
+        };
         self.grant_job = Some("Approving...");
         self.submit(Job::Approve {
             service,
             session_only,
             rows,
+            peer_epoch,
         });
     }
 
