@@ -320,7 +320,9 @@ local function hostInput(kind, fields, finish)
 end
 
 verb("keys", function(args)
-    return hostInput("bc-keys-ready", {keys = table.concat(args, " ")})
+    -- Stagehand joins a verb's words with underscores ("Down Down" arrives as one word
+    -- "Down_Down"); key names have none, so they turn back into spaces.
+    return hostInput("bc-keys-ready", {keys = (table.concat(args, " "):gsub("_", " "))})
 end)
 
 -- The text box that has the keyboard right now, and its name.
@@ -333,11 +335,10 @@ local function focusedEntry()
     if box == "stream" then return widget("BCStreamChip").sink, box end
 end
 
--- Type letters with real key presses. If the typed text does not arrive in the
--- focused box, the same text goes in through the box's own change handler and
--- the result says so and what the box actually held, so the report names what
--- was and was not a real keystroke. The player must not have moved either: a
--- letter that reached the game instead of the box would be a leak.
+-- Type letters with real key presses and require them to arrive: into the box
+-- appended to what it held, or (argument "replace") replacing it, as typing over a
+-- selected name must. The player must not have moved either: a letter that
+-- reached the game instead of the box would be a leak.
 verb("type", function(args)
     local text = args[1]
     local entry, box = focusedEntry()
@@ -347,40 +348,18 @@ verb("type", function(args)
     local x0, y0 = player:getX(), player:getY()
     local keys = {}
     for ch in text:gmatch(".") do keys[#keys + 1] = ch end
-    -- Which key presses and text changes the game reports while the keys are sent.
-    local presses, changes = {}, {}
-    local onPress = function(key) presses[#presses + 1] = tostring(key) end
-    Events.OnKeyPressed.Add(onPress)
-    local change = entry.onTextChange
-    entry.onTextChange = function(self, ...)
-        changes[#changes + 1] = "[" .. tostring(entry:getInternalText()) .. "]"
-        if change then return change(self, ...) end
-    end
     return hostInput("bc-keys-ready", {keys = table.concat(keys, " ")}, function()
-        Events.OnKeyPressed.Remove(onPress)
-        entry.onTextChange = change
-        print("[BCDBG] type " .. text .. " in " .. box .. ": OnKeyPressed " .. table.concat(presses, ",")
-            .. "; text changes " .. table.concat(changes, ","))
         assert(math.abs(player:getX() - x0) < 0.05 and math.abs(player:getY() - y0) < 0.05,
             "the player moved while typing: the letters reached the game")
         local got = entry:getInternalText()
-        local delivered
         if box == "stream" then
-            delivered = BetterChat.composition().stream == (args[2] or stream0)
+            assert(BetterChat.composition().stream == (args[2] or stream0), "the stream box did not take the letter")
+        elseif args[2] == "replace" then
+            assert(got == text, "typing did not replace the selection: [" .. tostring(got) .. "] was [" .. before .. "]")
         else
-            delivered = got == before .. text
+            assert(got == before .. text, "the box held [" .. tostring(got) .. "], expected [" .. before .. text .. "]")
         end
-        if delivered then return "typed by real keys" end
-        if box == "stream" then
-            entry:setText(text:sub(1, 1))
-        else
-            entry:setText(before .. text)
-        end
-        entry:onTextChange()
-        local jo = entry.javaObject
-        return "typed through the widget (the box held [" .. tostring(got) .. "] after the real keys; the player did not move;"
-            .. " max length " .. tostring(jo:getMaxTextLength()) .. ", editable " .. tostring(jo:isEditable())
-            .. ", visible " .. tostring(entry:getIsVisible()) .. ")"
+        return "typed by real keys"
     end)
 end)
 

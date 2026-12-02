@@ -300,27 +300,24 @@ local function pollPopupKeys(s)
 	elseif s.splits and s.splits:isOpen() then
 		popup = s.splits
 	end
+	-- A move decided last frame waits for that frame's key event: if the box's own
+	-- handler moved the popup since, it is not moved again.
+	local pending = s.popupPending
+	if pending then
+		s.popupPending = nil
+		if pending.popup == popup and (popup.movedAt or 0) < pending.at then
+			popup:move(pending.dir)
+		end
+	end
 	if not popup then
 		s.popupUp, s.popupDown = false, false
 		return
 	end
 	local up, down = Keyboard.isKeyDown(Keyboard.KEY_UP), Keyboard.isKeyDown(Keyboard.KEY_DOWN)
-	if s.chip.debug and (up or down) and not (s.popupUp or s.popupDown) then
-		print(
-			"[BCDBG] popup key down: up="
-				.. tostring(up)
-				.. " down="
-				.. tostring(down)
-				.. " selected="
-				.. tostring(popup.selected)
-		)
-	end
-	if getTimestampMs() - (popup.movedAt or 0) > 300 then
-		if down and not s.popupDown then
-			popup:move(1)
-		elseif up and not s.popupUp then
-			popup:move(-1)
-		end
+	if down and not s.popupDown then
+		s.popupPending = { popup = popup, dir = 1, at = getTimestampMs() }
+	elseif up and not s.popupUp then
+		s.popupPending = { popup = popup, dir = -1, at = getTimestampMs() }
 	end
 	s.popupUp, s.popupDown = up, down
 end

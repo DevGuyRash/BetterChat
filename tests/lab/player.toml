@@ -357,12 +357,22 @@ send = '''client0 bc-state box=name caret=2 len=2'''
 expect = "state ok"
 
 [[step]]
-name = "BackSpace deletes it again (keys: BackSpace)"
+name = "A letter typed over the selected name replaces it (type: q)"
+send = '''client0 bc-type q replace'''
+expect = "typed"
+
+[[step]]
+name = "A letter typed over the selected name replaces it"
+send = '''client0 bc-state name=q recipient=q box=name caret=1 len=1'''
+expect = "state ok"
+
+[[step]]
+name = "BackSpace deletes it (keys: BackSpace)"
 send = '''client0 bc-keys BackSpace'''
 expect = "sent"
 
 [[step]]
-name = "BackSpace deletes it again"
+name = "BackSpace deletes it"
 send = '''client0 bc-state name= recipient='''
 expect = "state ok"
 
