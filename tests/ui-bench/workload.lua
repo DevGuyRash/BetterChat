@@ -89,6 +89,11 @@ draft("whisper", "Player 001", string.rep("x", 165))
 measure("whisper-frame", 512, frame, function()
 	assert(field.visible and entry.text:len() == 165)
 end)
+-- The same frame again: tells a slow first measurement (the JVM still compiling the
+-- interpreter for these paths) from a slow frame.
+measure("whisper-frame-second", 512, frame, function()
+	assert(field.visible and entry.text:len() == 165)
+end)
 -- The name box has the keyboard: the single-caret check, the arrow-key edge check and the
 -- roster follow run in every frame, as does the suggestion's drawing.
 entry.focusedFlag, field.entry.focusedFlag = false, true

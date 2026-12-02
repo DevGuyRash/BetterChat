@@ -26,17 +26,22 @@ The small frame differences are within run-to-run variation. For example, the la
 
 ## Composer row keyboard and focus work
 
-A paired run of the main branch (before the keyboard, focus and name-box work) against this branch, three repetitions per size on a busy machine, medians of the batch means (CPU µs per operation; the range is the minimum to the maximum of the three):
+A paired run of main (before the keyboard, focus and name-box work, but with the scroll widgets) against this branch, five repetitions per size on a busy machine, medians of the batch means (CPU µs per operation, the range is the minimum to the maximum of the five):
 
 | Operation | Typical before | Typical after | Large before | Large after |
 |---|---:|---:|---:|---:|
-| Say frame | 56 (46–61) | 227 (62–278) | 45 (42–75) | 76 (76–118) |
-| Whisper frame with recipient and character count | 70 (62–74) | 206 (70–257) | 79 (64–88) | 209 (67–291) |
-| Recipient edit, broad prefix | 228 (156–269) | 232 (138–236) | 1,935 | 1,945 |
-| Recipient edit, no matches (now also tries word-start names) | 39 | 46 | 366 | 367 |
-| Rank the whole roster by recency | 125 | 135 | 2,163 | 2,312 |
+| Say frame | 49 (48–68) | 64 (61–125) | 48 (47–78) | 91 (62–399) |
+| Whisper frame, measured again after the first | not measured | 85 (77–96) | not measured | 83 (71–94) |
+| Whisper frame, name box focused (new) | not measured | 93 (91–122) | not measured | 97 (89–98) |
+| Whisper frame, 50-letter name cut with an ellipsis (new) | not measured | 94 (89–127) | not measured | 91 (81–97) |
+| Whisper frame with the scroll widgets | 127 (103–135) | 124 (106–128) | 98 (97–135) | 107 (94–110) |
+| Whisper frame with three toasts | 133 (123–148) | 145 (118–161) | 132 (106–140) | 118 (103–141) |
+| Type a letter in the message body | 13 | 13 | 14 | 13 |
+| Recipient edit, narrow prefix | 57 | 61 | 374 | 404 |
+| Recipient edit, no matches (now also tries word-start names) | 41 | 47 | 368 | 378 |
+| Rank the whole roster by recency | 136 | 133 | 2,135 | 2,390 |
 
-The per-frame work grew by about 300 bytes and a few dozen Lua calls (the single-caret check, the arrow-key edge check, and the chat text and click-catcher placement), which is where the higher frame medians come from; the minimum of the three runs is within the earlier range (62 and 70 µs), and the spread between the runs of this machine is as large as the difference. A frame costs well under 1 % of a 16.7 ms budget either way. Message-body typing and the unchanged paths agree within the noise. All 84 rows of both runs are in the logs of that session, not in the repository; the figures above are the only ones this change adds, and the table above is the earlier five-JVM run.
+The first whisper frame measured in a JVM is slow after the change (median 248 µs typical and 300 large, against 78 and 70 before; its minimum is 80), but the identical frame measured again straight after is 85 and 83, about 10 to 15 µs above before; the first measurement is the JVM still compiling the interpreter for the new paths, which the 150 ms warm-up does not always cover. The per-frame work grew by about 20 to 40 bytes and a few dozen Lua calls (the single-caret check, the arrow-key edge check, the Enter release check, the chat text and click-catcher placement). The name box focused, which adds the arrow-key edge check and the once-a-second roster follow, costs about the same as an unfocused whisper frame. A clipped name costs the same as an unclipped one because the fitted text is cached per name, width and font; the stream box's width is compared label by label without building a string. A frame costs well under 1 % of a 16.7 ms budget either way.
 
 ## Roster ranking
 
