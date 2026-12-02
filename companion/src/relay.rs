@@ -43,6 +43,9 @@ pub struct Status {
     pub pause_requested: bool,
     pub pause_error: Option<&'static str>,
     pub grants_generation: u64,
+    /// Counts game sessions: it changes whenever the game reports a new
+    /// incarnation or session, so a queued approval can name the one it saw.
+    pub peer_epoch: u64,
     pub game_drops: u64,
     pub companion_drops: u64,
     pub recent_transfers: std::collections::VecDeque<(Service, String, &'static str)>,
@@ -484,6 +487,7 @@ impl Relay {
         self.identity_fresh_until = None;
         self.status.identity_fresh = false;
         if replaced {
+            self.status.peer_epoch = self.status.peer_epoch.wrapping_add(1);
             self.clear_session_grants()?;
         }
         if replaced || changed {

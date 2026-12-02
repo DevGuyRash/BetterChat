@@ -247,6 +247,22 @@ impl Core {
     pub fn confirm_batch(&self, grants: &[Grant], lifetime: GrantLifetime) -> Result<()> {
         self.shared.update(|r| r.confirm_batch(grants, lifetime))
     }
+    /// `confirm_batch` for the game session the player saw (`Status::peer_epoch`
+    /// when they chose): an approval queued across a reconnect is refused
+    /// rather than granted to the next session.
+    pub fn confirm_batch_seen(
+        &self,
+        grants: &[Grant],
+        lifetime: GrantLifetime,
+        peer_epoch: u64,
+    ) -> Result<()> {
+        self.shared.update(|r| {
+            if r.status.peer_epoch != peer_epoch {
+                return Err("session_changed");
+            }
+            r.confirm_batch(grants, lifetime)
+        })
+    }
     pub fn revoke(&self, id: &str) -> Result<()> {
         self.shared.update(|r| r.revoke_grant(id))
     }
@@ -418,6 +434,51 @@ mod tests {
         }
         assert_ne!(core.shared.pause_requests.load(Ordering::Acquire), 0);
         assert_eq!(core.resume(), Err("worker_failed"));
+    }
+
+    #[test]
+    fn an_approval_for_a_game_session_that_has_since_changed_is_refused() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = PrivateState::initialize(&dir.path().join("ledger"), Limits::default()).unwrap();
+        let relay = Relay::new(
+            db,
+            Exchange::open(dir.path()).unwrap(),
+            crate::relay::BUILD_EVIDENCE,
+        );
+        let core = Core::start_worker(relay, tempfile::tempfile().unwrap()).unwrap();
+        let session = crate::state::SessionKey {
+            server: "127.0.0.1:16261".into(),
+            account: "acct1".into(),
+        };
+        let grant = Grant {
+            audience: crate::state::Audience::Personal,
+            id: "g".into(),
+            session: session.clone(),
+            service: crate::providers::Service::Telegram,
+            installation: "7".into(),
+            conversation: "8".into(),
+            controller: "9".into(),
+            stream: "whisper".into(),
+            target: None,
+            mode: ExportMode::Notice,
+            speak: true,
+        };
+        let seen = core.status().unwrap().peer_epoch;
+        // The player clicked while looking at an earlier game session: refused
+        // as such, before anything else is checked, and nothing is saved.
+        assert_eq!(
+            core.confirm_batch_seen(
+                std::slice::from_ref(&grant),
+                GrantLifetime::Session,
+                seen.wrapping_add(1)
+            ),
+            Err("session_changed")
+        );
+        // The same click for the session still shown goes on to the usual checks.
+        let current =
+            core.confirm_batch_seen(std::slice::from_ref(&grant), GrantLifetime::Session, seen);
+        assert!(current.is_err() && current != Err("session_changed"));
+        assert!(core.saved_grants(&session).unwrap().is_empty());
     }
 
     #[test]
