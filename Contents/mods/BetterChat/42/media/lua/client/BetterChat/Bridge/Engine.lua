@@ -131,6 +131,11 @@ end
 function Engine:_refresh(now)
 	local bytes, reason = call(self.config.io.readBounded, "inbound.log", Wire.MAX_FRAME_BYTES)
 	if bytes == nil then
+		if reason == "invalid_frame" then
+			self.ioStatus = "incompatible_frame"
+			self.state:invalidate(self.ioStatus)
+			return nil, self.ioStatus
+		end
 		self.ioStatus = reason == "missing" and "awaiting_companion" or "read_failed"
 		if self.state.live then
 			self.state:invalidate("inbound_unavailable")

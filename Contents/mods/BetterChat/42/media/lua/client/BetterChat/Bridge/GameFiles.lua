@@ -10,76 +10,61 @@ local names = {
 
 local readable = { ["inbound.log"] = true, ["outbox-0.log"] = true, ["outbox-1.log"] = true }
 
-local function scalar(reader, pieces, count)
-	for _ = 1, count do
-		local c = reader:read()
-		if c == -1 then
-			return false
-		elseif c < 0 or c > 127 then
-			return nil
-		end
-		pieces[#pieces + 1] = string.char(c)
-	end
-	return true
-end
-
--- Read only from a marked window whose last captured character is LF.
--- The file may grow after EOF, so EOF alone cannot bound readLine.
-local function lines(reader, pieces, size)
-	local remaining = size
+-- Every valid frame is header, at most MAX_RECORDS record lines and trailer,
+-- and ends in LF (fields escape CR and LF). The caller has pinned an LF as the
+-- last character of the snapshot, so no readLine can run past it even if the
+-- file grows after EOF. Java strips CR and LF from the line: replay the
+-- delimiter from the mark so both characters reach the decoder as written.
+-- A CRLF pair therefore costs two of the MAX_RECORDS + 2 line reads.
+local function lines(reader, size)
+	local pieces, remaining = {}, size
 	for _ = 1, Wire.MAX_RECORDS + 2 do
 		reader:mark(remaining + 1)
 		local line = reader:readLine()
-		if not string.find(line, "^[\1-\127%z]*$") then
-			return false
+		if not line or not string.find(line, "^[\1-\127%z]*$") then
+			return nil
 		end
-		-- Replay the exact delimiter. Java strips CR and LF from the line.
 		reader:reset()
 		reader:skip(#line)
 		pieces[#pieces + 1] = line
 		pieces[#pieces + 1] = string.char(reader:read())
 		remaining = remaining - #line - 1
 		if remaining == 0 then
-			return true
+			return table.concat(pieces)
 		end
 	end
-	return scalar(reader, pieces, remaining)
 end
 
+-- Size the snapshot with native skips, never per-character reads. An unchecked
+-- UTF-16 unit can occupy up to three source bytes (four for the first of a
+-- surrogate pair's two units), so a file past the first window may cost the
+-- game reader up to 3 * (limit + 1) bytes before the ASCII check rejects it.
 local function readAscii(reader, limit)
-	local pieces, remaining = {}, limit
-	while remaining >= 4 do
-		-- An unchecked UTF-16 unit can require up to four source bytes.
-		-- Only validated ASCII counts one for one against the byte budget.
-		local probe = math.min(8191, math.floor(remaining / 4))
-		reader:mark(probe + 1)
-		local size = reader:skip(probe)
+	local probe = math.min(8191, math.floor(limit / 4))
+	reader:mark(probe + 1)
+	local size = reader:skip(probe)
+	reader:reset()
+	if size == probe then
+		-- The file may be longer than the first window: size all of it.
+		-- Marking a large window allocates its buffer, so only do this here.
+		reader:mark(limit + 1)
+		size = reader:skip(limit + 1)
 		reader:reset()
-		if size == 0 then
-			return table.concat(pieces)
-		end
-		reader:skip(size - 1)
-		local terminated = reader:read() == 10
-		reader:reset()
-		local ok
-		if terminated then
-			ok = lines(reader, pieces, size)
-		else
-			ok = scalar(reader, pieces, size)
-		end
-		if not ok then
+		if size > limit then
 			return nil, "invalid_frame"
 		end
-		if size < probe then
-			return table.concat(pieces)
-		end
-		remaining = remaining - size
 	end
-	local full = scalar(reader, pieces, remaining)
-	if full == nil or (full and reader:read() ~= -1) then
+	if size == 0 then
+		return ""
+	end
+	reader:skip(size - 1)
+	local terminated = reader:read() == 10
+	reader:reset()
+	local bytes = terminated and lines(reader, size)
+	if not bytes then
 		return nil, "invalid_frame"
 	end
-	return table.concat(pieces)
+	return bytes
 end
 
 function GameFiles.readBounded(name, limit)

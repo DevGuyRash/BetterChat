@@ -429,7 +429,8 @@ local function suite()
     getFileReader = previousReader
     equal(nonAscii, nil, "non-ASCII rejected")
     equal(readError, "invalid_frame", "non-ASCII category")
-    equal(furthest * 3 <= 65, true, "byte budget holds before ASCII validation")
+    -- The snapshot is sized with one native skip of at most limit + 1 units.
+    equal(furthest <= 65, true, "unit budget holds before ASCII validation")
     equal(closedReader, true, "closed hostile input")
 
     local previousWriter, opened, closed, written = getFileWriter, nil, 0, nil

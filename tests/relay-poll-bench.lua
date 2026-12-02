@@ -14,7 +14,7 @@ local function publishInbound(bytes)
 end
 -- Append an unterminated tail just after the reader observes EOF. Bytes that
 -- arrive later must not enlarge a line read from the already sized snapshot.
-local function checkConcurrentAppend(original)
+local function checkConcurrentAppend(original, expected)
     publishInbound(original)
     local open, appended = getFileReader, false
     local function append()
@@ -45,34 +45,90 @@ local function checkConcurrentAppend(original)
     end
     local bytes = files.readBounded("inbound.log", Wire.MAX_FRAME_BYTES)
     getFileReader = open
-    assert(appended and bytes == original)
+    assert(appended and bytes == expected)
     assert(files.readBounded("inbound.log", Wire.MAX_FRAME_BYTES) == nil)
 end
-if files then
+if files and ARGS[3] ~= "reader" then
     local input = assert(getFileInput("BetterChat/binary.probe"))
     assert(input:available() == 2 and input:readUnsignedByte() == 0)
     assert(files.readBounded("inbound.log", 4) == nil)
+    publishInbound("a\r\nb\n")
+    assert(files.readBounded("inbound.log", 5) == "a\r\nb\n")
+    assert(files.readBounded("inbound.log", 4) == nil)
+    -- Every valid frame ends in LF: an unterminated or torn file is rejected.
     publishInbound("a\r\nb")
-    assert(files.readBounded("inbound.log", 4) == "a\r\nb")
-    assert(files.readBounded("inbound.log", 3) == nil)
+    assert(select(2, files.readBounded("inbound.log", 4)) == "invalid_frame")
     assert(files.readBounded("binary.probe", 2) == nil)
     publishInbound(string.rep("A", 65536))
     assert(files.readBounded("inbound.log", 16) == nil)
     publishInbound(string.char(233))
     assert(files.readBounded("inbound.log", 16) == nil)
-    for _, bytes in ipairs({ "", "\n", string.char(0) .. "\n", "a\r\nb\rc\n", string.rep("\n", 200),
+    for _, bytes in ipairs({ "", "\n", string.char(0) .. "\n", "a\r\nb\rc\n", string.rep("\n", Wire.MAX_RECORDS + 2),
         string.rep("X", 8190) .. "\n", string.rep("X", 8191) .. "\n",
         string.rep("Z", Wire.MAX_FRAME_BYTES - 1) .. "\n" }) do
         publishInbound(bytes)
         assert(files.readBounded("inbound.log", #bytes) == bytes)
         if #bytes > 0 then assert(files.readBounded("inbound.log", #bytes - 1) == nil) end
     end
+    publishInbound(string.rep("\n", Wire.MAX_RECORDS + 3))
+    assert(files.readBounded("inbound.log", Wire.MAX_FRAME_BYTES) == nil)
+    for _, bytes in ipairs({ string.rep("X", 8190), string.rep("X", 8191), string.rep("X", 8192),
+        string.rep("X", 68 * 1024), string.rep("X", Wire.MAX_FRAME_BYTES), string.rep("X", Wire.MAX_FRAME_BYTES - 1),
+        string.rep("X", Wire.MAX_FRAME_BYTES + 1) .. "\n", "X\nY" }) do
+        publishInbound(bytes)
+        local result, reason = files.readBounded("inbound.log", Wire.MAX_FRAME_BYTES)
+        assert(result == nil and reason == "invalid_frame")
+    end
+    -- A frame longer than one 8,191-unit window, with the window ending mid-line.
+    local rows = {}
+    for i = 1, Wire.MAX_RECORDS do rows[i] = { string.rep("x", 1023) } end
+    local frame = assert(Wire.encode({ attachment = "large", generation = 1, firstSequence = 1, records = rows }))
+    assert(#frame > 8191 * 8)
+    publishInbound(frame)
+    assert(files.readBounded("inbound.log", Wire.MAX_FRAME_BYTES) == frame)
     publishInbound(string.char(233) .. "\n")
     assert(files.readBounded("inbound.log", 16) == nil)
     assert(input:readUnsignedByte() == 255 and input:available() == 0)
     endFileInput()
-    checkConcurrentAppend("a\r\nb\n")
-    checkConcurrentAppend("partial")
+    checkConcurrentAppend("a\r\nb\n", "a\r\nb\n")
+    checkConcurrentAppend("partial", nil)
+end
+-- Reader-only cost of worst-case inbound files, counting every Lua-to-Java reader call.
+-- Argument 5 ("reader") selects it.
+local function benchReader(label, bytes)
+    publishInbound(bytes)
+    local open, calls = getFileReader, 0
+    getFileReader = function(...)
+        local reader = assert(open(...))
+        local wrapped = {}
+        for _, name in ipairs({ "mark", "reset", "skip", "read", "readLine", "close" }) do
+            wrapped[name] = function(_, ...) calls = calls + 1; return reader[name](reader, ...) end
+        end
+        return wrapped
+    end
+    local result = files.readBounded("inbound.log", Wire.MAX_FRAME_BYTES)
+    getFileReader = open
+    local wall, cpu, allocations = {}, {}, {}
+    for i = 1, 70 do
+        local b, c, t = allocated(), threadCpu(), clock()
+        local again = files.readBounded("inbound.log", Wire.MAX_FRAME_BYTES)
+        local elapsed, used, bytesAllocated = (clock() - t) * 1000, (threadCpu() - c) * 1000, allocated() - b
+        assert(again == result)
+        if i > 20 then wall[#wall + 1], cpu[#cpu + 1], allocations[#allocations + 1] = elapsed, used, bytesAllocated end
+    end
+    table.sort(wall); table.sort(cpu); table.sort(allocations)
+    print(string.format("reader %s: %d bytes, %s, %d Java calls, p50 %.3f ms, p95 %.3f ms, CPU p50 %.3f ms, allocated p50 %.0f",
+        label, #bytes, result == bytes and "accepted" or "rejected", calls, wall[25], wall[48], cpu[25], allocations[25]))
+end
+if files and ARGS[3] == "reader" then
+    local rows = {}
+    for i = 1, Wire.MAX_RECORDS do rows[i] = { string.rep("x", 1023) } end
+    benchReader("64-record frame", assert(Wire.encode({ attachment = "large", generation = 1, firstSequence = 1, records = rows })))
+    benchReader("68 KB without LF", string.rep("X", 68 * 1024))
+    benchReader("69,632 LF bytes", string.rep("\n", Wire.MAX_FRAME_BYTES))
+    benchReader("idle frame", assert(Wire.encode({ attachment = "companion", generation = 1, firstSequence = 1,
+        records = { { "policy", "game", "attachment", "1" }, selection } })))
+    return
 end
 for _, scenario in ipairs({ "idle", "deferred", "dispatch", "export" }) do
     local now, data, attempts, deferred = 1000, "", 0, 0
