@@ -1,0 +1,537 @@
+name = "BetterChat stream tabs"
+keep_going = true
+
+# Both are ordinary accounts, named before the game's chat caches the name, so the
+# server accepts whispers from each on its own connection (as in peer.toml).
+[session]
+clients = [
+  { username = "Lab [50%] Friend", role = "user" },
+  { username = "labplayer1", role = "user" },
+]
+
+[[step]]
+name = "Load the engine and attach the UI"
+send = '''client0 bc-load'''
+expect = "attached"
+
+[[step]]
+name = "Place the chat window"
+send = '''client0 bc-tabs-place'''
+expect = "placed"
+
+[[step]]
+name = "Turn the Stream tabs layout on (follow off, every tab on)"
+send = '''client0 bc-tabs-setup 0'''
+expect = "ready"
+
+[[step]]
+name = "The strip has Everything and the four streams an ordinary player can use, and no Faction, Safehouse or Admin tab"
+send = '''client0 bc-tabs-expect tabs=all,say,yell,whisper,general active=all stream=say chip=true name=false covered=false views=0'''
+expect = "state ok"
+
+[[step]]
+name = "The strip sits above the text, inside the chat and clear of the composer row"
+send = '''client0 bc-tabs-geometry'''
+expect = "placed"
+
+[[step]]
+name = "Fake lines arrive on Everything: three Say"
+send = '''client0 bc-tabs-deliver say labplayer1 3 say-fake'''
+expect = "delivered"
+
+[[step]]
+name = "Five Shout"
+send = '''client0 bc-tabs-deliver shout labplayer1 5 shout-fake'''
+expect = "delivered"
+
+[[step]]
+name = "Two All"
+send = '''client0 bc-tabs-deliver general labplayer1 2 all-fake'''
+expect = "delivered"
+
+[[step]]
+name = "Two radio lines, which belong to no stream tab"
+send = '''client0 bc-tabs-deliver radio labplayer1 2 radio-fake'''
+expect = "delivered"
+
+[[step]]
+name = "One line the game gave no chat, which also belongs to none"
+send = '''client0 bc-tabs-deliver none labplayer1 1 nochat-fake'''
+expect = "delivered"
+
+[[step]]
+name = "One whisper"
+send = '''client0 bc-tabs-deliver whisper labplayer1 1 whisper-fake'''
+expect = "delivered"
+
+[[step]]
+name = "Everything shows nothing unseen while it is the view on show"
+send = '''client0 bc-tabs-expect active=all unseen=say:0 unseen=all:0'''
+expect = "state ok"
+
+[[step]]
+name = "Bring the two ordinary players into range"
+console = '''teleport "labplayer1" "Lab [50%] Friend"'''
+
+[[step]]
+name = "Settle"
+wait_s = 3
+
+[[step]]
+name = "A real Say line from the other player"
+send = '''client1 lua BetterChat.setComposition({stream="say",recipient="",message="peer-real-say"}); local ok,r=BetterChat.send(); assert(ok,r); return r'''
+expect = "handed-to-game"
+
+[[step]]
+name = "Wait out the server's 20-second slow mode"
+wait_s = 22
+
+[[step]]
+name = "A real All line"
+send = '''client1 lua BetterChat.setComposition({stream="general",recipient="",message="peer-real-all"}); local ok,r=BetterChat.send(); assert(ok,r); return r'''
+expect = "handed-to-game"
+
+[[step]]
+name = "Wait out the slow mode again"
+wait_s = 22
+
+[[step]]
+name = "A real whisper to the named account"
+send = '''client1 lua BetterChat.setComposition({stream="whisper",recipient="Lab [50%] Friend",message="peer-real-whisper"}); local ok,r=BetterChat.send(); assert(ok,r); return r'''
+expect = "handed-to-game"
+
+[[step]]
+name = "Settle"
+wait_s = 4
+
+[[step]]
+name = "The real Say line is a Say line and is in no view yet (views are made when their tab is first shown)"
+send = '''client0 bc-tabs-where peer-real-say'''
+expect = "stream=say views="
+
+[[step]]
+name = "The real whisper arrived as a whisper, which the strip knows by the game's chat type"
+send = '''client0 bc-tabs-where peer-real-whisper'''
+expect = "stream=whisper views="
+
+[[step]]
+name = "Capture: the strip on Everything"
+send = '''client0 bc-tabs-shot tabs-everything'''
+expect = "captured"
+
+[[step]]
+name = "A real click on the Shout tab"
+send = '''client0 bc-tabs-click yell'''
+expect = "clicked"
+
+[[step]]
+name = "The Shout tab is the box: the stream is Shout, the stream chip is gone, and the view holds exactly the five Shout lines"
+send = '''client0 bc-tabs-expect active=yell stream=yell chip=false name=false covered=true views=1 only=shout lines=5 held=5'''
+expect = "state ok"
+
+[[step]]
+name = "The view sits over the vanilla panel"
+send = '''client0 bc-tabs-geometry'''
+expect = "placed"
+
+[[step]]
+name = "Capture: the Shout tab"
+send = '''client0 bc-tabs-shot tabs-shout'''
+expect = "captured"
+
+[[step]]
+name = "While Shout shows: a Say line (unseen in Say and Everything)"
+send = '''client0 bc-tabs-deliver say labplayer1 1 say-while-away'''
+expect = "delivered"
+
+[[step]]
+name = "A whisper that mentions the player"
+send = '''client0 bc-tabs-deliver whisper labplayer1 1 hey_Lab_[50%]_Friend_look'''
+expect = "delivered"
+
+[[step]]
+name = "A Shout line, which the shown view shows"
+send = '''client0 bc-tabs-deliver shout labplayer1 1 shout-seen'''
+expect = "delivered"
+
+[[step]]
+name = "Say has one unseen, Whisper one with a mention, Everything both, Shout none"
+send = '''client0 bc-tabs-expect unseen=say:1 unseen=whisper:1m unseen=all:2m unseen=yell:0 only=shout lines=6'''
+expect = "state ok"
+
+[[step]]
+name = "Capture: unseen dots, and the mention marked"
+send = '''client0 bc-tabs-shot tabs-unread'''
+expect = "captured"
+
+[[step]]
+name = "A real click on the Whisper tab"
+send = '''client0 bc-tabs-click whisper'''
+expect = "clicked"
+
+[[step]]
+name = "Whisper is the box and shows the three whispers; its dot is gone and Everything keeps Say's"
+send = '''client0 bc-tabs-expect active=whisper stream=whisper chip=false name=true only=whisper lines=3 unseen=whisper:0 unseen=all:1 chips=labplayer1'''
+expect = "state ok"
+
+[[step]]
+name = "The strip and its second row sit above the text"
+send = '''client0 bc-tabs-geometry'''
+expect = "placed"
+
+[[step]]
+name = "Capture: the Whisper tab with its conversations"
+send = '''client0 bc-tabs-shot tabs-whisper'''
+expect = "captured"
+
+[[step]]
+name = "A real click on the conversation with labplayer1"
+send = '''client0 bc-tabs-click chip:labplayer1'''
+expect = "clicked"
+
+[[step]]
+name = "The recipient is set"
+send = '''client0 bc-tabs-expect active=whisper stream=whisper recipient=labplayer1 name=true'''
+expect = "state ok"
+
+[[step]]
+name = "The message box has the keyboard"
+send = '''client0 lua require("BetterChat/UI/Composer").focusBox("message"); return "focused"'''
+expect = "focused"
+
+[[step]]
+name = "Type a message with real keys"
+send = '''client0 bc-type hello'''
+expect = "typed"
+
+[[step]]
+name = "Send it with a real Enter"
+send = '''client0 bc-keys Return'''
+expect = "sent"
+
+[[step]]
+name = "It went through the one send gate to the picked person"
+send = '''client0 bc-tabs-sent whisper hello labplayer1'''
+expect = "sent hello"
+
+[[step]]
+name = "The other player received it as a whisper"
+send = '''client1 lua for _,r in ipairs(BetterChat.messages()) do if r.message=="hello" and r.author=="Lab [50%] Friend" then return "received type="..tostring(r.rawType) end end; return "missing"'''
+expect = "received type=whisper"
+
+[[step]]
+name = "Wait out the slow mode before the next send"
+wait_s = 22
+
+[[step]]
+name = "A real click on the Say tab"
+send = '''client0 bc-tabs-click say'''
+expect = "clicked"
+
+[[step]]
+name = "Say is the box; its view holds only Say lines"
+send = '''client0 bc-tabs-expect active=say stream=say chip=false name=false only=say covered=true'''
+expect = "state ok"
+
+[[step]]
+name = "Type a Say message with real keys"
+send = '''client0 bc-type saytab'''
+expect = "typed"
+
+[[step]]
+name = "Send it"
+send = '''client0 bc-keys Return'''
+expect = "sent"
+
+[[step]]
+name = "Settle"
+wait_s = 3
+
+[[step]]
+name = "The sent line came back as a Say line and is in the Say view only"
+send = '''client0 bc-tabs-where saytab'''
+expect = "stream=say views=say"
+
+[[step]]
+name = "A real click on the Say tab again to give it the keyboard"
+send = '''client0 bc-tabs-click say'''
+expect = "clicked"
+
+[[step]]
+name = "Tab moves to the next stream and the tab with it (keys: Tab)"
+send = '''client0 bc-keys Tab'''
+expect = "sent"
+
+[[step]]
+name = "Say to Shout"
+send = '''client0 bc-tabs-expect active=yell stream=yell chip=false'''
+expect = "state ok"
+
+[[step]]
+name = "Shift+Tab goes back (keys: shift+Tab)"
+send = '''client0 bc-keys shift+Tab'''
+expect = "sent"
+
+[[step]]
+name = "Shout to Say"
+send = '''client0 bc-tabs-expect active=say stream=say'''
+expect = "state ok"
+
+[[step]]
+name = "A real click on Everything"
+send = '''client0 bc-tabs-click all'''
+expect = "clicked"
+
+[[step]]
+name = "Everything keeps the stream and shows the stream chip again"
+send = '''client0 bc-tabs-expect active=all stream=say chip=true covered=false'''
+expect = "state ok"
+
+[[step]]
+name = "Follow off: changing the stream on Everything stays on Everything"
+send = '''client0 bc-tabs-stream general'''
+expect = "stream"
+
+[[step]]
+name = "Still on Everything, now sending to All"
+send = '''client0 bc-tabs-expect active=all stream=general chip=true'''
+expect = "state ok"
+
+[[step]]
+name = "Turn follow on"
+send = '''client0 bc-tabs-follow 1'''
+expect = "follow"
+
+[[step]]
+name = "Follow on: a stream with a tab takes the view there"
+send = '''client0 bc-tabs-stream whisper'''
+expect = "stream"
+
+[[step]]
+name = "The Whisper tab is on show"
+send = '''client0 bc-tabs-expect active=whisper stream=whisper'''
+expect = "state ok"
+
+[[step]]
+name = "Back to Everything by hand"
+send = '''client0 bc-tabs-click all'''
+expect = "clicked"
+
+[[step]]
+name = "Follow on, a stream with no tab (Faction, which this player cannot use): the view stays on Everything and the stream is what was asked"
+send = '''client0 bc-tabs-stream faction'''
+expect = "stream"
+
+[[step]]
+name = "Everything, sending to Faction, where the send gate will say it is unavailable"
+send = '''client0 bc-tabs-expect active=all stream=faction chip=true'''
+expect = "state ok"
+
+[[step]]
+name = "Say again: follows to the Say tab"
+send = '''client0 bc-tabs-stream say'''
+expect = "stream"
+
+[[step]]
+name = "The Say tab is on show"
+send = '''client0 bc-tabs-expect active=say stream=say'''
+expect = "state ok"
+
+[[step]]
+name = "On a stream tab a stream with no tab sends the view to Everything and keeps the destination"
+send = '''client0 bc-tabs-stream faction'''
+expect = "stream"
+
+[[step]]
+name = "Everything, destination kept"
+send = '''client0 bc-tabs-expect active=all stream=faction chip=true'''
+expect = "state ok"
+
+[[step]]
+name = "Back to Say"
+send = '''client0 bc-tabs-stream say'''
+expect = "stream"
+
+[[step]]
+name = "Follow off again"
+send = '''client0 bc-tabs-follow 0'''
+expect = "follow"
+
+[[step]]
+name = "History cooperation: 120 more Say lines arrive while the Say tab shows"
+send = '''client0 bc-tabs-deliver say labplayer1 120 history-say'''
+expect = "delivered"
+
+[[step]]
+name = "Interleaved Shout lines never enter the Say view"
+send = '''client0 bc-tabs-deliver shout labplayer1 40 history-shout'''
+expect = "delivered"
+
+[[step]]
+name = "Say shows its newest 51 rows only, all Say"
+send = '''client0 bc-tabs-expect active=say only=say lines=51'''
+expect = "state ok"
+
+[[step]]
+name = "Scroll to the top: the view paints every Say line it holds"
+send = '''client0 bc-tabs-scroll top'''
+expect = "scrolled"
+
+[[step]]
+name = "All held Say lines are painted, still only Say"
+send = '''client0 bc-tabs-expect only=say lines=held'''
+expect = "state ok"
+
+[[step]]
+name = "Back to the newest line: the window is cut back"
+send = '''client0 bc-tabs-scroll bottom'''
+expect = "scrolled"
+
+[[step]]
+name = "Cut back to 51 rows"
+send = '''client0 bc-tabs-expect only=say lines=51'''
+expect = "state ok"
+
+[[step]]
+name = "Everything is the vanilla panel and has its own 51-row window"
+send = '''client0 bc-tabs-click all'''
+expect = "clicked"
+
+[[step]]
+name = "Everything's rows are untouched by the filtered views"
+send = '''client0 bc-tabs-expect active=all lines=51 covered=false'''
+expect = "state ok"
+
+[[step]]
+name = "Show only the Whisper tab: Everything stays because Say, the destination, has no tab"
+send = '''client0 bc-tabs-shown whisper'''
+expect = "shown"
+
+[[step]]
+name = "Everything and Whisper"
+send = '''client0 bc-tabs-expect tabs=all,whisper active=all stream=say'''
+expect = "state ok"
+
+[[step]]
+name = "Send to Whisper: just the one tab"
+send = '''client0 bc-tabs-stream whisper'''
+expect = "stream"
+
+[[step]]
+name = "A single chat"
+send = '''client0 bc-tabs-expect tabs=whisper active=whisper stream=whisper'''
+expect = "state ok"
+
+[[step]]
+name = "Capture: a single tab"
+send = '''client0 bc-tabs-shot tabs-single'''
+expect = "captured"
+
+[[step]]
+name = "Show Say and Whisper only, with Say as the destination"
+send = '''client0 bc-tabs-shown say,whisper'''
+expect = "shown"
+
+[[step]]
+name = "Say is the destination and has a tab, so Everything is off"
+send = '''client0 bc-tabs-stream say'''
+expect = "stream"
+
+[[step]]
+name = "Two tabs"
+send = '''client0 bc-tabs-expect tabs=say,whisper active=say'''
+expect = "state ok"
+
+[[step]]
+name = "A real click on the Say tab to give it the keyboard"
+send = '''client0 bc-tabs-click say'''
+expect = "clicked"
+
+[[step]]
+name = "Tab skips the Shout and All streams, which have no tab here (keys: Tab)"
+send = '''client0 bc-keys Tab'''
+expect = "sent"
+
+[[step]]
+name = "Say to Whisper"
+send = '''client0 bc-tabs-expect active=whisper stream=whisper'''
+expect = "state ok"
+
+[[step]]
+name = "Every tab on again"
+send = '''client0 bc-tabs-shown all,say,yell,whisper,faction,safehouse,general,admin'''
+expect = "shown"
+
+[[step]]
+name = "Back to the Segmented layout"
+send = '''client0 bc-tabs-layout 1'''
+expect = "layout"
+
+[[step]]
+name = "The vanilla panel is back where it was and shown, and the views are gone"
+send = '''client0 bc-tabs-restored'''
+expect = "restored"
+
+[[step]]
+name = "The stream chip is back"
+send = '''client0 bc-tabs-expect chip=true views=0'''
+expect = "state ok"
+
+[[step]]
+name = "Stream tabs again"
+send = '''client0 bc-tabs-layout 4'''
+expect = "layout"
+
+[[step]]
+name = "Grant the disposable player admin access for a second vanilla tab"
+console = '''setaccesslevel "Lab [50%] Friend" admin'''
+
+[[step]]
+name = "Show the General vanilla tab, with the tab bar above its text"
+send = '''client0 bc-tabs-vanilla 1'''
+expect = "bar=true"
+
+[[step]]
+name = "The strip is above the vanilla tab bar, which is above the text"
+send = '''client0 bc-tabs-geometry'''
+expect = "placed"
+
+[[step]]
+name = "An administrator on General has the same streams, and Admin lives on the other tab"
+send = '''client0 bc-tabs-expect tabs=all,say,yell,whisper,general'''
+expect = "state ok"
+
+[[step]]
+name = "Show the Admin vanilla tab"
+send = '''client0 bc-tabs-vanilla 2'''
+expect = "bar=true"
+
+[[step]]
+name = "On the Admin tab only the Admin stream is available, so only Everything and Admin"
+send = '''client0 bc-tabs-expect tabs=all,admin active=all'''
+expect = "state ok"
+
+[[step]]
+name = "An Admin line arrives"
+send = '''client0 bc-tabs-deliver admin labplayer1 2 admin-fake 1'''
+expect = "delivered"
+
+[[step]]
+name = "A real click on the Admin tab"
+send = '''client0 bc-tabs-click admin'''
+expect = "clicked"
+
+[[step]]
+name = "Admin is the box and its view holds the two Admin lines"
+send = '''client0 bc-tabs-expect active=admin stream=admin chip=false only=admin lines=2 covered=true'''
+expect = "state ok"
+
+[[step]]
+name = "The strip, bar and view are placed"
+send = '''client0 bc-tabs-geometry'''
+expect = "placed"
+
+[[step]]
+name = "Capture: the strip above the vanilla tab bar"
+send = '''client0 bc-tabs-shot tabs-admin'''
+expect = "captured"

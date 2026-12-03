@@ -36,6 +36,14 @@ const SCROLL_SCENES: [&str; 6] = [
     "scroll-tabs-single",
     "scroll-tabs",
 ];
+const TABS_SCENES: [&str; 6] = [
+    "tabs-everything",
+    "tabs-unread",
+    "tabs-whisper",
+    "tabs-single",
+    "tabs-admin",
+    "tabs-shout",
+];
 // Keys the scroll suite may ask the host to press on the private display, as X keysyms.
 const SCROLL_KEYS: [&str; 2] = ["Prior", "Next"];
 
@@ -107,6 +115,7 @@ fn scenes(suite: &str) -> &'static [&'static str] {
         "player" => &PLAYER_SCENES,
         "peer" => &PEER_SCENES,
         "scroll" => &SCROLL_SCENES,
+        "tabs" => &TABS_SCENES,
         _ => &[],
     }
 }
@@ -389,7 +398,8 @@ pub fn run(suite: Option<&str>) -> Result<()> {
         None | Some("player") => ("player", 1),
         Some("peer") => ("peer", 2),
         Some("scroll") => ("scroll", 1),
-        _ => return Err("usage: cargo xtask lab [player|peer|scroll]".into()),
+        Some("tabs") => ("tabs", 2),
+        _ => return Err("usage: cargo xtask lab [player|peer|scroll|tabs]".into()),
     };
     let now = SystemTime::now().duration_since(UNIX_EPOCH)?.as_millis();
     let dir = Path::new(".lab").join(format!("{suite}-{now}-{}", std::process::id()));
