@@ -723,3 +723,43 @@ verb("lockstate", function()
     local c = ISChat.instance
     return "locked=" .. tostring(c.locked) .. " focused=" .. tostring(ISChat.focused)
 end)
+
+-- Word-wise editing: `bc-wset <message|name|search> <text> <caret|start|end>` gives the keyboard
+-- to that box (the search box is the open picker's) and puts the text and caret in it;
+-- underscores stand for spaces. `bc-wexpect <text> <caret>` requires the box that has the
+-- keyboard to hold that text with the caret there.
+verb("wset", function(args)
+    -- "-" stands for no text.
+    local which, text, caret = args[1], args[2] ~= "-" and (args[2] or ""):gsub("_", " ") or "", args[3] or "end"
+    local entry
+    if which == "search" then
+        entry = widget("BCRecipientField").picker.search
+        assert(entry:isFocused(), "the picker's search box has no keyboard")
+    else
+        ISChat.instance:focus()
+        Composer.focusBox(which)
+        entry = focusedEntry()
+    end
+    typeText(entry, text)
+    entry:setCursorPos(caret == "start" and 0 or caret == "end" and #text or tonumber(caret))
+    return afterFrames(8)
+end)
+
+-- Real key presses held for a given number of seconds: `bc-wkeys <seconds> <keys>`. The game
+-- reads a key's state at the frame that handles it, so a press shorter than a slow frame (the
+-- lab's can take seconds when the machine is busy) is seen as no press at all; the word keys
+-- use a long hold so a modifier and its key are both still down in that frame.
+verb("wkeys", function(args)
+    local hold = tonumber(args[1])
+    table.remove(args, 1)
+    return hostInput("bc-keys-ready", {keys = (table.concat(args, " "):gsub("_", " ")), hold = hold})
+end)
+
+verb("wexpect", function(args)
+    local entry = assert(focusedEntry(), "no box has the keyboard")
+    local text = args[1] ~= "-" and (args[1] or ""):gsub("_", " ") or ""
+    local got, caret = entry:getInternalText(), entry:getCursorPos()
+    assert(got == text and caret == tonumber(args[2]),
+        "expected [" .. text .. "] caret " .. args[2] .. ", the box holds [" .. got .. "] caret " .. caret)
+    return "words ok: [" .. got .. "] caret " .. caret
+end)
