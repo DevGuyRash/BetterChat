@@ -182,6 +182,13 @@ fn composer_input(display: &str, event: &Value) -> Result<()> {
         .unwrap_or(1.0)
         .clamp(0.2, 5.0)
         .to_string();
+    // How long a modifier is down before its key (a step may ask for longer: the word keys
+    // need it down at several looks of the game, which are seconds apart here).
+    let lead = event["lead"]
+        .as_f64()
+        .unwrap_or(0.8)
+        .clamp(0.2, 10.0)
+        .to_string();
     let mut command = Command::new("timeout");
     command.env("DISPLAY", display).args(["120", "xdotool"]);
     if event["kind"] == "bc-keys-ready" {
@@ -208,7 +215,7 @@ fn composer_input(display: &str, event: &Value) -> Result<()> {
             let parts: Vec<&str> = token.split('+').collect();
             let (key, mods) = parts.split_last().ok_or("empty key")?;
             for m in mods {
-                command.args(["keydown", m, "sleep", "0.8"]);
+                command.args(["keydown", m, "sleep", &lead]);
             }
             command.args(["keydown", key, "sleep", &hold, "keyup", key]);
             for m in mods.iter().rev() {

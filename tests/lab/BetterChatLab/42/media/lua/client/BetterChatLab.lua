@@ -748,11 +748,12 @@ end)
 -- Real key presses held for a given number of seconds: `bc-wkeys <seconds> <keys>`. The game
 -- reads a key's state at the frame that handles it, so a press shorter than a slow frame (the
 -- lab's can take seconds when the machine is busy) is seen as no press at all; the word keys
--- use a long hold so a modifier and its key are both still down in that frame.
+-- use a long hold so a modifier and its key are both still down in that frame. The word keys
+-- also need the modifier down at two looks before the key, so it leads by 3 s.
 verb("wkeys", function(args)
     local hold = tonumber(args[1])
     table.remove(args, 1)
-    return hostInput("bc-keys-ready", {keys = (table.concat(args, " "):gsub("_", " ")), hold = hold})
+    return hostInput("bc-keys-ready", {keys = (table.concat(args, " "):gsub("_", " ")), hold = hold, lead = 3})
 end)
 
 verb("wexpect", function(args)
