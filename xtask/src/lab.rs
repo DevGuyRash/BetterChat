@@ -12,7 +12,7 @@ use std::{
 };
 
 type Result<T> = std::result::Result<T, Box<dyn Error>>;
-const PLAYER_SCENES: [&str; 12] = [
+const PLAYER_SCENES: [&str; 13] = [
     "composer",
     "stream-menu",
     "recipient-picker",
@@ -25,6 +25,7 @@ const PLAYER_SCENES: [&str; 12] = [
     "name-200",
     "stream-focused",
     "picker-after-pick",
+    "name-offline",
 ];
 // The pre-filled name needs a real whisper partner, so the peer suite captures it.
 const PEER_SCENES: [&str; 1] = ["tab-whisper-prefilled"];

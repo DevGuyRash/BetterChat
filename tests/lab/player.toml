@@ -277,34 +277,29 @@ send = '''client0 bc-state box=name name=ghosty caret=6 len=6'''
 expect = "state ok"
 
 [[step]]
+name = "Watch the note and capture it"
+send = '''client0 bc-notewatch name-offline'''
+expect = "watching"
+
+[[step]]
+name = "The scoreboard reply is fresh again"
+send = '''client0 bc-roster board'''
+expect = "roster set with a scoreboard reply"
+
+[[step]]
 name = "The name is offline now: Tab clears it and says so (keys: Tab)"
 send = '''client0 bc-keys Tab'''
 expect = "sent"
 
 [[step]]
-name = "The name is offline now: Tab clears it and says so"
-send = '''client0 bc-state name= recipient= box=name focused=1 placeholder=Player_offline'''
+name = "The name is offline now: cleared, the keyboard stays in the name box"
+send = '''client0 bc-state name= recipient= box=name focused=1'''
 expect = "state ok"
 
 [[step]]
-name = "Capture the offline note"
-send = '''client0 bc-snap name-offline'''
-expect = "captured"
-
-[[step]]
-name = "Wait out the note"
-send = '''client0 bc-waitms 3500'''
-expect = "waited"
-
-[[step]]
-name = "Draw a few frames"
-send = '''client0 bc-wait 4'''
-expect = "drawn"
-
-[[step]]
-name = "The note reverted to the name placeholder"
-send = '''client0 bc-state name= box=name placeholder=name'''
-expect = "state ok"
+name = "The note said Player offline and went back to name after 3 s"
+send = '''client0 bc-note timer'''
+expect = "note ok"
 
 [[step]]
 name = "Offline again (type: ghosty)"
@@ -312,23 +307,28 @@ send = '''client0 bc-type ghosty'''
 expect = "typed"
 
 [[step]]
-name = "Offline again (keys: Tab)"
-send = '''client0 bc-keys Tab'''
+name = "Watch the note again"
+send = '''client0 bc-notewatch'''
+expect = "watching"
+
+[[step]]
+name = "The scoreboard reply is fresh again before the second Tab"
+send = '''client0 bc-roster board'''
+expect = "roster set with a scoreboard reply"
+
+[[step]]
+name = "Offline again, then a letter right away (keys: Tab l)"
+send = '''client0 bc-keys Tab l'''
 expect = "sent"
 
 [[step]]
-name = "Offline again"
-send = '''client0 bc-state name= box=name placeholder=Player_offline'''
-expect = "state ok"
+name = "Typing ended the note before its 3 s"
+send = '''client0 bc-note typing'''
+expect = "note ok"
 
 [[step]]
-name = "Typing ends the note at once (type: lu)"
-send = '''client0 bc-type lu'''
-expect = "typed"
-
-[[step]]
-name = "Typing ends the note at once"
-send = '''client0 bc-state name=lu ghost=Luca_Zat placeholder=name'''
+name = "The typed letter stands in the name box"
+send = '''client0 bc-state name=l recipient=l box=name placeholder=name'''
 expect = "state ok"
 
 [[step]]
