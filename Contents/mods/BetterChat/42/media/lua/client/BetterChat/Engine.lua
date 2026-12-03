@@ -197,6 +197,14 @@ function B.confirmedCount(now)
 	return count
 end
 
+-- "online", "offline" or "unknown" for a typed name at `now` (BetterChatRoster.presence).
+function B.presence(name, now)
+	if B.refreshRoster then
+		B.refreshRoster()
+	end
+	return BetterChatRoster.presence(sources, name, now)
+end
+
 function B.roster(prefix, order)
 	B.refreshRoster()
 	return BetterChatRoster.search(sources, prefix, order)

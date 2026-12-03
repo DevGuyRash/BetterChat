@@ -671,6 +671,25 @@ local function wrapOtherKey(entry)
 		if key == Keyboard.KEY_ESCAPE and routeKey("escape") then
 			return
 		end
+		-- Tab and Shift+Tab step through the streams, and a whisper's name box is a
+		-- stop of its own: Tab onto Whisper lands in the name, Shift+Tab on Whisper
+		-- goes back to it (see RecipientField:tab for Tab from there).
+		if key == Keyboard.KEY_TAB then
+			local back = Keyboard.isKeyDown(Keyboard.KEY_LSHIFT) or Keyboard.isKeyDown(Keyboard.KEY_RSHIFT)
+			local wasWhisper = wantsRecipient()
+			if back and wasWhisper then
+				Composer.focusBox("name", "end")
+				return
+			end
+			if previous then
+				previous(self, key, ...)
+			end
+			if not back and not wasWhisper and wantsRecipient() then
+				Composer.reflow()
+				Composer.focusBox("name", "end")
+			end
+			return
+		end
 		if previous then
 			return previous(self, key, ...)
 		end
@@ -760,8 +779,10 @@ function Composer.attach(chat, mode)
 		onEscape = function()
 			Composer.focusBox("message")
 		end,
-		onCycleStream = function(dir)
-			state.chip:cycleStream(dir)
+		-- Shift+Tab: the previous stream, typing in the message.
+		onBack = function()
+			state.chip:cycleStream(-1)
+			Composer.focusBox("message", "end")
 		end,
 		onClick = function()
 			if not state.recipient:isFocused() then

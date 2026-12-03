@@ -48,6 +48,31 @@ function R.confirmedOnline(sources, now)
 	return at ~= nil and now - at <= R.SCOREBOARD_FRESH_MS
 end
 
+-- Whether `name` is online at `now`, ignoring case: "online" when the nearby list
+-- or a fresh scoreboard reply has it, "offline" only when a fresh scoreboard reply
+-- (the whole server) lacks it, otherwise "unknown" (the nearby list alone, a stale
+-- or withheld scoreboard, never proves anyone gone). A reply stamps every name
+-- with the moment it arrived, so any one stamp dates the reply.
+function R.presence(sources, name, now)
+	local folded = string.lower(name or "")
+	for n in pairs(sources.nearby or {}) do
+		if string.lower(n) == folded then
+			return "online"
+		end
+	end
+	local fresh = false
+	for n, at in pairs(sources.scoreboard or {}) do
+		if now - at > R.SCOREBOARD_FRESH_MS then
+			return "unknown"
+		end
+		fresh = true
+		if string.lower(n) == folded then
+			return "online"
+		end
+	end
+	return fresh and "offline" or "unknown"
+end
+
 -- Whether `fragment` (already lower-cased) starts a word of `folded`: it
 -- matches at the start of the name or right after a character that is not a
 -- letter or digit. Bytes from 128 up are treated as letters so UTF-8 names do

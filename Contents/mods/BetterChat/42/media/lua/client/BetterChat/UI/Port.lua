@@ -78,13 +78,13 @@ function Port.changed(what)
 	end
 end
 
--- Completion for a recipient fragment. `step` is 1 (Tab), -1 (Shift+Tab) or
--- 0 (preview only). Returns the chosen username or nil.
 function Port.confirmedCount()
 	return call("confirmedCount") or 0
 end
-function Port.complete(fragment, step, seed)
-	return call("complete", fragment, step, seed)
+-- Whether a typed name is "online", "offline" (a fresh full roster lacks it) or
+-- "unknown"; nothing bound is unknown.
+function Port.presence(username)
+	return call("presence", username) or "unknown"
 end
 -- The suggestion for a fragment: name, and true when it only starts a word.
 function Port.suggest(fragment)

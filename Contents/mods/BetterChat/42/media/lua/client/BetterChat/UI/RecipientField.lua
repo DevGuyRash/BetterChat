@@ -21,9 +21,11 @@ local BUTTON_W = 18
 local CLEAR_W = 14
 -- Layout.row decides the width; this is only the width before the first layout.
 local MIN_W = 90
+-- How long "Player offline" stands in the emptied box before "name" returns.
+local OFFLINE_MS = 3000
 
--- hooks: onSubmit() moves focus to the message, onEscape() returns to the
--- message without closing the chat, onActivate() makes the chat take the
+-- hooks: onSubmit() moves focus to the message, onBack() (Shift+Tab) goes to
+-- the previous stream, onEscape() returns to the message without closing the chat, onActivate() makes the chat take the
 -- keyboard, onBeforePicker() releases every other box before the picker's
 -- search takes the keyboard.
 function RecipientField:new(x, y, h, hooks)
@@ -58,9 +60,7 @@ function RecipientField:createChildren()
 			return
 		end
 		Port.resetCompletion()
-		-- What the player typed is the completion prefix until they type
-		-- again; names Tab inserts never become the new prefix.
-		field.fragment = field.entry:getInternalText() or ""
+		field:endWarning()
 		field:updateGhost()
 		field:commitText()
 	end
@@ -169,9 +169,7 @@ function RecipientField:syncFromComposition()
 	local r = Port.composition().recipient or ""
 	if self.entry and self.entry:getInternalText() ~= r then
 		-- A name chosen elsewhere (conversations, a toast, a pre-fill)
-		-- replaces what was typed, so the old fragment must not drive the
-		-- next Tab.
-		self.fragment = nil
+		-- replaces what was typed.
 		self.settingText = true
 		self.entry:setText(r)
 		self.settingText = false
@@ -242,7 +240,6 @@ function RecipientField:acceptGhost(any)
 end
 
 function RecipientField:setName(name)
-	self.fragment = nil
 	self.settingText = true
 	self.entry:setText(name or "")
 	self.settingText = false
@@ -251,56 +248,56 @@ function RecipientField:setName(name)
 	Port.setRecipient(name)
 end
 
-function RecipientField:cycle(backwards)
-	local prefix = self.fragment or self.entry:getInternalText() or ""
-	-- The first Tab takes the suggestion on show, not a fresh ranking's first.
-	local seed = self.drawnGhost
-	if seed and string.lower(string.sub(seed, 1, #prefix)) ~= string.lower(prefix) then
-		seed = nil
-	end
-	local pick = Port.complete(prefix, backwards and -1 or 1, seed)
-	if pick then
-		-- Keep the completion session alive: our own setText must not look
-		-- like typing, or the next Tab would start a new session.
-		self.settingText = true
-		self.entry:setText(pick)
-		self.settingText = false
-		self.entry:setCursorPos(#pick)
-		self.ghost = nil
-		Port.setRecipient(pick)
+-- Empty the box for a name that is not online, and say so in its placeholder
+-- until the player types or OFFLINE_MS pass.
+function RecipientField:warnOffline()
+	self:setName(nil)
+	self.entry:setPlaceholderText("Player offline")
+	self.warnUntil = getTimestampMs() + OFFLINE_MS
+end
+
+function RecipientField:endWarning()
+	if self.warnUntil then
+		self.warnUntil = nil
+		self.entry:setPlaceholderText("name")
 	end
 end
 
--- Tab in the name box: accept the suggestion, cycle between several matches,
--- and once the name is complete and the only match, move on to the message.
+-- Tab in the name box: a suggestion on show fills in and stays; an empty box,
+-- or a name that is online or cannot be checked, moves on to the message (the
+-- send gate flags what it must); a name a fresh full roster lacks is cleared
+-- with a note. Shift+Tab goes back a stream.
 function RecipientField:tab(backwards)
+	if backwards then
+		if self.hooks.onBack then
+			self.hooks.onBack()
+		end
+		return
+	end
 	local text = self.entry:getInternalText() or ""
-	if text == "" then
-		-- Nothing to complete: Tab and Shift+Tab cycle streams like everywhere
-		-- else (the box hides if the stream is no longer a whisper).
-		if self.hooks.onCycleStream then
-			self.hooks.onCycleStream(backwards and -1 or 1)
-		end
+	-- The suggestion last drawn, while it still extends what is typed (an edit
+	-- since may have changed it unseen), otherwise the current one.
+	local pick = self.drawnGhost
+	if not pick or #pick <= #text or string.lower(string.sub(pick, 1, #text)) ~= string.lower(text) then
+		pick = self.ghost
+	end
+	if text ~= "" and pick then
+		self:setName(pick)
 		return
 	end
-	local prefix = self.fragment or text
-	if text ~= "" and prefix ~= "" then
-		local names = Port.candidates(prefix)
-		if names and #names == 1 and names[1] == text then
-			self.ghost = nil
-			if self.hooks.onSubmit then
-				self.hooks.onSubmit()
-			end
-			return
-		end
-	end
-	if self.ghost and self.ghostLoose then
-		-- Nothing starts with what was typed: Tab takes the word-start
-		-- suggestion (there is no list to cycle through).
-		self:acceptGhost(true)
+	if text ~= "" and Port.presence(text) == "offline" then
+		self:warnOffline()
 		return
 	end
-	self:cycle(backwards)
+	-- A listed name typed in another case takes its exact spelling.
+	local names = text ~= "" and Port.candidates(text)
+	if names and names[1] and names[1] ~= text and string.lower(names[1]) == string.lower(text) then
+		self:setName(names[1])
+	end
+	self.ghost = nil
+	if self.hooks.onSubmit then
+		self.hooks.onSubmit()
+	end
 end
 
 function RecipientField:focus()
@@ -371,6 +368,9 @@ function RecipientField:onMouseDown(x, _y)
 end
 
 function RecipientField:prerender()
+	if self.warnUntil and getTimestampMs() >= self.warnUntil then
+		self:endWarning()
+	end
 	local t = Theme.get()
 	local font = self:font()
 	if self.entry.font ~= font then

@@ -178,15 +178,6 @@ function api.setText(text)
 	compose({ message = text or "" })
 end
 
-function api.complete(fragment, step, seed)
-	if not fragment or fragment == "" then
-		return nil
-	end
-	-- The engine ranks candidates once; step 0 previews exactly what the next
-	-- Tab will pick without moving the cycle.
-	return BetterChat.cycle(fragment, step, seed)
-end
-
 -- The name to show as a suggestion for what was typed, and whether it only
 -- matches the start of a later word (so it does not extend the typed text).
 function api.suggest(fragment)
@@ -205,6 +196,10 @@ function api.rosterTick()
 		BetterChat.refreshRoster()
 	end
 	return BetterChat.rosterVersion()
+end
+
+function api.presence(name)
+	return BetterChat.presence(name, getTimestampMs())
 end
 
 function api.confirmedCount()

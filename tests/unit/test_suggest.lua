@@ -159,3 +159,14 @@ local spoke = { sources = { scoreboard = 1000, author = 998 } }
 assert(Bind.sourceOf(onlyBoard, 1000) == "scoreboard" and Bind.sourceOf(spoke, 1000) == "scoreboard")
 assert(Bind.sourceOf(onlyBoard, 1000 + 46000) == "listed")
 assert(Bind.sourceOf(spoke, 1000 + 46000) == "seen")
+
+-- Presence of a typed name: only a scoreboard reply no older than 45 s (the whole
+-- server) can say a name is gone; the nearby list alone, or a stale or missing
+-- reply, leaves it unknown. Case does not matter.
+local board = { nearby = { Near = 9000 }, scoreboard = { Alice = 1000, Near = 1000 } }
+assert(R.presence(board, "near", 50000) == "online")
+assert(R.presence(board, "ALICE", 1000 + 45000) == "online")
+assert(R.presence(board, "Gone", 1000 + 45000) == "offline")
+assert(R.presence(board, "Alice", 1000 + 45001) == "unknown")
+assert(R.presence(board, "Gone", 1000 + 45001) == "unknown")
+assert(R.presence({ nearby = { Near = 1 }, scoreboard = {} }, "Gone", 2) == "unknown")
