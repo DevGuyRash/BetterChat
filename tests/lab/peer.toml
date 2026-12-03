@@ -76,23 +76,13 @@ send = '''client0 bc-state stream=yell'''
 expect = "state ok"
 
 [[step]]
-name = "Tab to Whisper: no partner yet, so the name stays empty (keys: Tab)"
+name = "Tab to Whisper: no partner yet, so the name stays empty and has the keyboard (keys: Tab)"
 send = '''client0 bc-keys Tab'''
 expect = "sent"
 
 [[step]]
-name = "Tab to Whisper: no partner yet, so the name stays empty"
-send = '''client0 bc-state stream=whisper recipient= box=message'''
-expect = "state ok"
-
-[[step]]
-name = "Left into the name box (keys: Left)"
-send = '''client0 bc-keys Left'''
-expect = "sent"
-
-[[step]]
-name = "Left into the name box"
-send = '''client0 bc-state box=name'''
+name = "Tab to Whisper: no partner yet, so the name stays empty and has the keyboard"
+send = '''client0 bc-state stream=whisper recipient= box=name focused=1'''
 expect = "state ok"
 
 [[step]]
@@ -116,12 +106,17 @@ send = '''client0 bc-state recipient=labplayer1 box=name'''
 expect = "state ok"
 
 [[step]]
-name = "Tab again: complete and the only match, on to the message (keys: Tab)"
+name = "The real roster has the other player online (nearby)"
+send = '''client0 lua return "presence="..BetterChat.presence("labplayer1", getTimestampMs())'''
+expect = "presence=online"
+
+[[step]]
+name = "Tab again: a complete name that is online goes to the message (keys: Tab)"
 send = '''client0 bc-keys Tab'''
 expect = "sent"
 
 [[step]]
-name = "Tab again: complete and the only match, on to the message"
+name = "Tab again: a complete name that is online goes to the message"
 send = '''client0 bc-state recipient=labplayer1 box=message focused=1'''
 expect = "state ok"
 
@@ -176,8 +171,8 @@ send = '''client0 bc-keys Tab'''
 expect = "sent"
 
 [[step]]
-name = "Tab to Whisper: the last partner is online, so the name is filled"
-send = '''client0 bc-state stream=whisper recipient=labplayer1 box=message focused=1'''
+name = "Tab to Whisper: the last partner is online, so the name is filled, keyboard at its end"
+send = '''client0 bc-state stream=whisper recipient=labplayer1 box=name focused=1 caret=10 len=10'''
 expect = "state ok"
 
 [[step]]
@@ -191,13 +186,13 @@ send = '''client0 bc-geom'''
 expect = "geometry ok"
 
 [[step]]
-name = "A name already there is never overwritten: Tab on and back (keys: Tab Tab Tab Tab)"
-send = '''client0 bc-keys Tab Tab Tab Tab'''
+name = "A name already there is never overwritten: Tab to the message, round the four streams and back (keys: Tab Tab Tab Tab Tab)"
+send = '''client0 bc-keys Tab Tab Tab Tab Tab'''
 expect = "sent"
 
 [[step]]
-name = "A name already there is never overwritten: Tab on and back"
-send = '''client0 bc-state stream=whisper recipient=labplayer1'''
+name = "A name already there is never overwritten: Tab to the message, round the four streams and back"
+send = '''client0 bc-state stream=whisper recipient=labplayer1 box=name focused=1'''
 expect = "state ok"
 
 [[step]]
@@ -234,17 +229,7 @@ expect = "sent"
 
 [[step]]
 name = "Tab to Whisper: the last partner is gone, so the name stays empty"
-send = '''client0 bc-state stream=whisper recipient= box=message'''
-expect = "state ok"
-
-[[step]]
-name = "Left into the name box (keys: Left)"
-send = '''client0 bc-keys Left'''
-expect = "sent"
-
-[[step]]
-name = "Left into the name box"
-send = '''client0 bc-state box=name'''
+send = '''client0 bc-state stream=whisper recipient= box=name focused=1'''
 expect = "state ok"
 
 [[step]]
@@ -255,4 +240,29 @@ expect = "typed"
 [[step]]
 name = "A name the chat has seen is still suggested after it leaves"
 send = '''client0 bc-state name=labp'''
+expect = "state ok"
+
+[[step]]
+name = "An ordinary role gets no scoreboard reply, so the gone partner is unknown, not offline"
+send = '''client0 lua return "presence="..BetterChat.presence("labplayer1", getTimestampMs())'''
+expect = "presence=unknown"
+
+[[step]]
+name = "Tab takes the suggestion of the gone partner (keys: Tab)"
+send = '''client0 bc-keys Tab'''
+expect = "sent"
+
+[[step]]
+name = "Tab takes the suggestion of the gone partner"
+send = '''client0 bc-state name=labplayer1 recipient=labplayer1 box=name'''
+expect = "state ok"
+
+[[step]]
+name = "Tab on an unknown name keeps it and goes to the message (keys: Tab)"
+send = '''client0 bc-keys Tab'''
+expect = "sent"
+
+[[step]]
+name = "Tab on an unknown name keeps it and goes to the message"
+send = '''client0 bc-state recipient=labplayer1 box=message focused=1 placeholder=name'''
 expect = "state ok"

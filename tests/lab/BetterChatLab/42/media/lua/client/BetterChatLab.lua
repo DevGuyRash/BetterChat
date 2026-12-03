@@ -383,6 +383,7 @@ verb("state", function(args)
         box = tostring(Composer.focusedBox()), focused = tostring(focusCount()),
         chatfocus = tostring(ISChat.focused), name = field.entry:getInternalText(),
         ghost = tostring(field.ghost),
+        placeholder = tostring(field.entry:getPlaceholderText()),
     }
     local focusedText = focusedEntry()
     state.menu = tostring(widget("BCStreamChip"):isMenuOpen())
@@ -412,18 +413,24 @@ end)
 -- so names are injected and the game's own polling is switched off.
 local ROSTER = {["Luca Zat"] = true, ["Bob Smith"] = true, Blueberry = true,
     ["Lab [50%] Friend"] = true, ["Zed Carter"] = true}
-local function setRoster(names)
+-- With `board`, the same names also arrive as a fresh scoreboard reply (a role
+-- that may see who is connected), so a name outside them is known to be offline.
+local function setRoster(names, board)
     local now = getTimestampMs()
     local set = {}
     for name in pairs(names) do set[name] = now end
     BetterChat.refreshRoster = function() end
     BetterChat.snapshot("nearby", set)
-    BetterChat.snapshot("scoreboard", {})
+    local reply = {}
+    if board then
+        for name in pairs(names) do reply[name] = now end
+    end
+    BetterChat.snapshot("scoreboard", reply)
 end
 
-verb("roster", function()
-    setRoster(ROSTER)
-    return "roster set"
+verb("roster", function(args)
+    setRoster(ROSTER, args[1] == "board")
+    return "roster set" .. (args[1] == "board" and " with a scoreboard reply" or "")
 end)
 
 verb("reset", function(args)
@@ -446,6 +453,13 @@ local function afterFrames(n)
 end
 
 verb("wait", function(args) return afterFrames(tonumber(args[1]) or 4) end)
+-- Wait out a span of the game's clock: `bc-waitms <ms>`.
+verb("waitms", function(args)
+    local target = getTimestampMs() + (tonumber(args[1]) or 1000)
+    return later(function()
+        if getTimestampMs() >= target then return "waited" end
+    end)
+end)
 
 local geomBase = {}
 verb("geom", function()
