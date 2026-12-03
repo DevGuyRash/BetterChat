@@ -132,6 +132,12 @@ verb("deliver", function(args)
     for i = 1, count do
         triggerEvent("OnAddMessage", message(kind, author, text .. (count > 1 and (" " .. i) or "")), tab)
     end
+    -- The reader of the vanilla panel is at its newest line, as a player who has not scrolled is (the
+    -- chat was resized after its first lines, which vanilla does not scroll for).
+    local base = chat().chatText
+    if base and not base.bcCovered and not base.bcHold then
+        base:setYScroll(-10000)
+    end
     return afterFrames(3, function() return "delivered " .. count end)
 end)
 

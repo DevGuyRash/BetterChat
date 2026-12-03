@@ -217,7 +217,7 @@ fn composer_input(display: &str, event: &Value) -> Result<()> {
             let parts: Vec<&str> = token.split('+').collect();
             let (key, mods) = parts.split_last().ok_or("empty key")?;
             for m in mods {
-                command.args(["keydown", m, "sleep", "0.8"]);
+                command.args(["keydown", m, "sleep", "2.5"]);
             }
             command.args(["keydown", key, "sleep", &hold, "keyup", key]);
             for m in mods.iter().rev() {
