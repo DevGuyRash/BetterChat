@@ -125,6 +125,9 @@ The stream-tabs layout shows a stream tab through a filtered view (`UI/View.lua`
 | Picking the tab the first time (the view is built from the held messages and laid out once) | 6.4 to 6.8 ms at 200 and 500 (3.1 ms at 50, whose 26 Say lines make a shorter view) | 1.8 to 5.5 MB |
 | Back to Everything (the vanilla panel lays out what it held, once) | 5.4 to 8.4 ms | 4.9 to 5.1 MB |
 
+| A Say line for a Say view painted whole (500 rows) and put aside | 0.33 ms (4.3 ms before its text was joined only when laid out) | 0.18 MB |
+| A frame with the strip on Everything, against the same whisper frame (`whisper-frame-stream-tabs`, one noisy run on a busy host) | 163 to 194 us against 96 to 131 us, about 35 to 65 us more | 1,668 against 1,363 bytes |
+
 So a stream tab costs what a vanilla tab costs for the lines it shows, and a line it does not show costs a table insert and a join, less than vanilla's layout of the same line. As elsewhere, native text measuring and a real frame are not priced.
 
 ## Scroll bar and buttons, per frame
