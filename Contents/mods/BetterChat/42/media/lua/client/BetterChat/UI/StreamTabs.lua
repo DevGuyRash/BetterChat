@@ -38,6 +38,7 @@ local MORE = "..."
 
 -- Module state; nil until attach.
 local s = nil
+local hooked = false
 
 -- The widget ------------------------------------------------------------
 
@@ -57,6 +58,15 @@ end
 
 local function measure(text)
 	return getTextManager():MeasureStringX(font(), text)
+end
+
+-- Room kept in every tab for the "@" of a mention, so a mention never cuts a label.
+local function mentionWidth()
+	local f = font()
+	if s.mentionFont ~= f then
+		s.mentionFont, s.mentionW = f, measure("@ ")
+	end
+	return s.mentionW
 end
 
 -- A label cut to fit, remembered per label and width (until the font changes):
@@ -127,7 +137,7 @@ function StreamTabs:prerender()
 			local x = at.x + PAD
 			if n > 0 and mention then
 				Draw.text(self, "@", x, ty, t.warn, f)
-				local w = measure("@ ")
+				local w = mentionWidth()
 				x, room = x + w, room - w
 			end
 			local c = active and accent or t.dim
@@ -165,6 +175,11 @@ end
 
 function StreamTabs:onMouseDown(x, y)
 	if not s or not s.list then
+		return true
+	end
+	-- On a faded chat a click only opens it, like the rest of the row; the next one acts.
+	if not ISChat.focused then
+		ISChat.instance:focus()
 		return true
 	end
 	local h = rowHeight()
@@ -310,11 +325,6 @@ local function shift(chat, rows)
 	end
 end
 
--- Room kept in every tab for the "@" of a mention, so a mention never cuts a label.
-local function mentionWidth()
-	return measure("@ ")
-end
-
 -- The tabs' places in the strip, redone only when what they depend on changed.
 local function placeTabs(width)
 	local key = s.placeKey
@@ -332,6 +342,25 @@ local function placeTabs(width)
 	s.placeKey = { list = s.list, width = width, active = s.active, font = font() }
 end
 
+-- The people to offer: whom you whispered and who whispered you.
+local function conversationRows()
+	local sent = Port.conversations()
+	local c = s.convCache
+	if c and c.sent == sent and c.version == s.partnersVersion then
+		return c.rows
+	end
+	local rows = Tabs.conversations(sent, s.partners)
+	s.convCache = { sent = sent, version = s.partnersVersion, rows = rows }
+	return rows
+end
+
+function StreamTabs.conversations()
+	if not s then
+		return Port.conversations()
+	end
+	return conversationRows()
+end
+
 -- The conversation chips of the Whisper tab's second row.
 local function placeChips(width)
 	local comp = Port.composition()
@@ -347,7 +376,7 @@ local function placeChips(width)
 	then
 		return
 	end
-	local rows = Tabs.conversations(sent, s.partners)
+	local rows = conversationRows()
 	local widths = {}
 	for i, row in ipairs(rows) do
 		widths[i] = math.min(CHIP_MAX, measure('"' .. row.partner .. '"') + PAD * 2 + DOT)
@@ -374,7 +403,10 @@ end
 
 -- Once a frame -----------------------------------------------------------
 
-local function reflow()
+-- `fromFrame` is true for the call made as a frame is drawn; the call made the
+-- moment the stream changes brings the strip and view along at once, but the
+-- player has not seen that yet (see destinationUnseen).
+local function reflow(fromFrame)
 	local chat = s.chat
 	local widget = s.widget
 	if not s.on then
@@ -435,6 +467,9 @@ local function reflow()
 			chat:calcAlpha(ISChat.minTextOpaque, ISChat.maxGeneralOpaque, chat.fade:fraction())
 		)
 	end
+	if fromFrame then
+		s.drawnStream = comp.stream
+	end
 	-- Lines on show are seen. A hidden chat shows nothing.
 	if chat:getIsVisible() and base then
 		local id = base.tabID
@@ -452,7 +487,7 @@ end
 -- Registered after the game's own listener and after View's, so the line is in
 -- the vanilla tab and in its view when this looks.
 local function onMessage(message, tabID)
-	if not s or not s.on then
+	if not s then
 		return
 	end
 	local chat = s.chat
@@ -469,10 +504,14 @@ local function onMessage(message, tabID)
 	end
 	local stream = View.streamOf(message)
 	local shown = nil
-	if chat:getIsVisible() and chat.chatText and chat.chatText.tabID == tabID then
+	if s.on and chat:getIsVisible() and chat.chatText and chat.chatText.tabID == tabID then
 		shown = s.active
 	end
-	Tabs.note(s.unread, tabID, stream, Mentions.mentions(message), shown)
+	if s.on then
+		Tabs.note(s.unread, tabID, stream, Mentions.mentions(message), shown)
+	end
+	-- Who whispered you is kept whatever the layout, so the list is the same
+	-- when the strip is turned on (a few names, newest last).
 	if stream == "whisper" then
 		local author = message:getAuthor()
 		local player = getPlayer()
@@ -483,11 +522,19 @@ local function onMessage(message, tabID)
 			and not (player and player:getUsername() == author)
 		then
 			local seen = shown == "whisper" or shown == Tabs.ALL
-			Tabs.heardFrom(s.partners, author, getTimestampMs(), seen)
+			Tabs.heardFrom(s.partners, author, getTimestampMs(), seen, message:getText())
 			s.partnersVersion = s.partnersVersion + 1
 			s.hasUnseenPartners = not seen
 		end
 	end
+end
+
+-- Whether the destination has changed since the last frame the player saw
+-- (a Tab and an Enter in one batch of keys): an Enter then must not send, as
+-- what is on screen is not where the line would go. The draft is kept, and
+-- the next Enter, after a frame, sends.
+function StreamTabs.destinationUnseen()
+	return s ~= nil and s.on and s.drawnStream ~= nil and Port.composition().stream ~= s.drawnStream
 end
 
 -- Attaching -----------------------------------------------------------------
@@ -527,10 +574,25 @@ function StreamTabs.attach(chat, hooks)
 	local prerender = chat.prerender
 	chat.prerender = function(self)
 		prerender(self)
-		reflow()
+		reflow(true)
 	end
 	View.install()
-	Events.OnAddMessage.Add(onMessage)
+	if not hooked then
+		hooked = true
+		Events.OnAddMessage.Add(onMessage)
+		-- The game replaces its tabs when the chat is set up again, without saying so.
+		Events.OnChatWindowInit.Add(function()
+			if s then
+				View.prune(s.chat)
+			end
+		end)
+		-- The moment the stream changes the strip and view follow, before the next frame.
+		Port.onChange(function(what)
+			if s and s.on and what == "composition" and Port.composition().stream ~= s.lastStream then
+				reflow(false)
+			end
+		end)
+	end
 end
 
 -- Apply the settings. `on` is whether the layout is the stream tabs.
@@ -555,6 +617,7 @@ function StreamTabs.configure(on, follow, enabled)
 	s.on = on
 	if on then
 		s.active, s.lastStream = Tabs.ALL, Port.ready() and Port.composition().stream or nil
+		s.drawnStream = s.lastStream
 		s.placeKey, s.chipsKey = nil, nil
 		return
 	end
@@ -564,7 +627,7 @@ function StreamTabs.configure(on, follow, enabled)
 	shift(chat, 0)
 	s.widget:setVisible(false)
 	s.chips, s.place, s.list, s.listStreams = nil, nil, nil, nil
-	s.unread, s.partners = Tabs.unread(), Tabs.partners()
+	s.unread, s.drawnStream = Tabs.unread(), nil
 	if s.composer then
 		s.composer(false)
 	end
@@ -575,13 +638,13 @@ function StreamTabs.reset()
 	if not s then
 		return
 	end
-	View.clear(s.chat)
+	View.reset(s.chat)
 	s.unread, s.partners = Tabs.unread(), Tabs.partners()
-	s.partnersVersion, s.hasUnseenPartners = 0, false
+	s.partnersVersion, s.hasUnseenPartners, s.drawnStream = 0, false, nil
 	s.active, s.lastStream, s.list, s.listStreams = Tabs.ALL, nil, nil, nil
 end
 
--- For tests and the lab: what the strip shows now.
+-- Lab and unit tests only (nothing in the mod calls it): the strip's state.
 function StreamTabs.state()
 	return s
 end

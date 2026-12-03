@@ -23,7 +23,7 @@ local TAB_CHOICES = {
 	{ id = "whisper", label = "Whisper" },
 	{ id = "faction", label = "Faction" },
 	{ id = "safehouse", label = "Safehouse" },
-	{ id = "general", label = "All (server-wide)" },
+	{ id = "general", label = "All" },
 	{ id = "admin", label = "Admin" },
 }
 
@@ -211,8 +211,8 @@ function Settings.register()
 	options:addTickBox(
 		"tabsFollow",
 		"Stream tabs follow the stream",
-		false,
-		"Stream tabs layout: when you change the stream while on the Everything tab, also go to that stream's tab. Off, Everything stays put (on a stream tab, the tab always follows the stream)."
+		true,
+		"Stream tabs layout: when you change the stream while on the Everything tab, also go to that stream's tab, so switching the stream also switches the tab. Off, Everything stays put (on a stream tab, the tab always follows the stream)."
 	)
 	-- A new id and position-based ticks, like the relay streams below.
 	local tabs = options:addMultipleTickBox(

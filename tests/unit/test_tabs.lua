@@ -104,10 +104,23 @@ end
 assert(T.unseen(u, 0, "say") == 99 and T.unseen(u, 0, "all") == 99)
 -- Slots are bounded: the 65th (tab, stream) pair is not tracked rather than growing without limit.
 local many = T.unread()
-for tab = 1, 40 do
+for tab = 1, 70 do
 	T.note(many, tab, "say", false, nil)
 end
 assert(many.count == 64, many.count)
+-- Everything is the sum of the streams: one whisper with a mention and 120 Say lines (Say's count stops at 99)
+-- keep Everything's count and mention after Say is opened.
+local sum = T.unread()
+T.note(sum, 0, "whisper", true, "yell")
+for _ = 1, 120 do
+	T.note(sum, 0, "say", false, "yell")
+end
+assert(T.unseen(sum, 0, "all") == 99, "shown as at most 99")
+T.seen(sum, 0, "say")
+local left, leftMention = T.unseen(sum, 0, "all")
+assert(left == 1 and leftMention == true, "the whisper's dot and mention survive opening Say")
+T.seen(sum, 0, "whisper")
+assert(T.unseen(sum, 0, "all") == 0)
 
 -- The strip's places, hand-worked. Three tabs 60, 40 and 50 wide with 2 between: they fit in 200.
 local place, shifted = T.place({ 60, 40, 50 }, 200, 2, 1)
@@ -150,6 +163,7 @@ local rows = T.conversations({
 	{ partner = "Bob", at = 80, unread = 0 },
 }, q)
 assert(#rows == 3)
+assert(rows[1].unread == 1 and rows[2].unread == 0, "an unseen reply counts as one")
 assert(rows[1].partner == "Bob" and rows[1].at == 100 and rows[1].unseen == true)
 assert(rows[2].partner == "Carol" and rows[2].unseen == false and rows[3].partner == "Alice")
 -- A name with the same time as another sorts by name, so the order never flickers.

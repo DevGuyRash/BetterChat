@@ -27,7 +27,12 @@ function Conversations:createChildren()
 	ISCollapsableWindow.createChildren(self)
 end
 
+-- Where the rows come from: the port's by default, or what a layout supplies
+-- (the stream tabs add the people who whispered you).
 function Conversations:rows()
+	if Conversations.source then
+		return Conversations.source()
+	end
 	return Port.conversations()
 end
 

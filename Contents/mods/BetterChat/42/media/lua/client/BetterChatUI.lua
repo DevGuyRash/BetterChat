@@ -29,6 +29,12 @@ Settings.register()
 -- The engine refuses a change while a classic slash command is half typed;
 -- the composer only follows once the engine has switched, the player is told
 -- why, and the change is retried on the next focus.
+-- The strip follows the composer's actual layout, not the requested one, so a
+-- refused change (below) never leaves the two disagreeing.
+local function applyTabs()
+	StreamTabs.configure(Composer.layout() == "tabs", Settings.tabsFollow(), Settings.tabsShown())
+end
+
 local function applyLayout()
 	local mode = Settings.layout()
 	local engineMode = (mode == "segmented" or mode == "tabs") and "segmented" or "classic"
@@ -41,6 +47,7 @@ local function applyLayout()
 		end
 		UI.pendingLayout = mode
 	end
+	applyTabs()
 end
 
 -- Whether Enter keeps the chat open after a send, asked by the send path.
@@ -52,7 +59,6 @@ local function applySettings()
 	BetterChat.setMentionWords(Settings.mentionWords())
 	if UI.attachedTo then
 		applyLayout()
-		StreamTabs.configure(Settings.layout() == "tabs", Settings.tabsFollow(), Settings.tabsShown())
 		History.setKept(UI.attachedTo, Settings.keptLines())
 		Scroll.configure(Settings.jumpButtons(), Settings.flag("scrollBar"))
 	end
@@ -78,6 +84,9 @@ local function attach()
 	-- Tab and Shift+Tab stay among the tabs on a stream tab.
 	Port.setCycleFilter(StreamTabs.cycles)
 	BetterChat.cycles = StreamTabs.cycles
+	-- An Enter in the same batch of keys as a Tab waits for a frame (see StreamTabs).
+	BetterChat.destinationUnseen = StreamTabs.destinationUnseen
+	Conversations.source = StreamTabs.conversations
 	-- Start as the engine is (classic) and let applyLayout move both together,
 	-- so the widgets never claim a layout the engine refused.
 	Composer.attach(chat, "classic")

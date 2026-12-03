@@ -8,14 +8,22 @@
 -- (History.setSource): the same windowing, layout hold, place keeping and
 -- Mentions marks, with the same kept-lines limit.
 --
--- Cost. A view is built the first time its tab is shown, from the messages the
--- vanilla tab holds (their rows are made only for the newest few, as for any
--- tab), and from then on gets the lines of its stream as they arrive, one
--- table insert and one join of at most a window of rows. Only the view on show
--- is laid out; the others, and the vanilla panel while a view covers it, keep
--- their layout waiting (History.hold) and lay out when they come back. A line
--- that belongs to no stream tab (a radio or server line, or one the game gave
--- no chat) is in no view; it shows under Everything, the vanilla panel.
+-- History. Each vanilla tab keeps, per stream, the last messages of that
+-- stream (up to the kept-lines limit), whether or not a view is open and
+-- whatever layout is on: a log of message references, one insert per message.
+-- A view's messages are that log, so the same traffic gives the same tab
+-- history however the player opened, closed or toggled tabs. The log is
+-- seeded once from the messages the vanilla tab holds when it is first needed,
+-- and cleared with the vanilla tab (the game's clear) or the connection.
+--
+-- Cost. A view's panel is made when its tab is first shown (rows for the
+-- newest few messages of its log) and from then on gets the lines of its
+-- stream as they arrive, one join of at most a window of rows. Only the view
+-- on show is laid out; the others, and the vanilla panel while a view covers
+-- it, keep their layout waiting (History.hold) and lay out when they come
+-- back. A line that belongs to no stream tab (a radio or server line, or one
+-- the game gave no chat) is in no log; it shows under Everything, the vanilla
+-- panel.
 local Tabs = require("BetterChat/Tabs")
 local History = require("BetterChat/UI/History")
 local Scroll = require("BetterChat/UI/Scroll")
@@ -23,6 +31,11 @@ local Scroll = require("BetterChat/UI/Scroll")
 local View = {}
 
 local views = {}
+-- Per vanilla tab: { by = { [stream] = list of messages } }.
+local logs = {}
+local viewsVersion = 0
+-- The cap the logs keep, as a tab's panel would (the kept-lines setting).
+local LOG_TAB = { maxLines = 500 }
 -- The view on show, or nil while the vanilla panel shows.
 View.current = nil
 local installed = false
@@ -56,29 +69,48 @@ local function find(base, stream)
 	return nil
 end
 
--- The messages of `stream` among a vanilla tab's, oldest first, cut to what a
--- view keeps.
-local function choose(base, stream, limit)
-	local out, from = {}, base.chatMessages
-	for i = 1, #from do
-		if View.streamOf(from[i]) == stream then
-			out[#out + 1] = from[i]
+local function addToLog(entry, message)
+	local stream = View.streamOf(message)
+	if not stream then
+		return
+	end
+	local list = entry.by[stream]
+	if not list then
+		list = {}
+		entry.by[stream] = list
+	end
+	list[#list + 1] = message
+	local cap = History.limit(LOG_TAB)
+	while #list > cap do
+		table.remove(list, 1)
+	end
+end
+
+-- The logs of a vanilla tab, seeded from what it holds the first time.
+local function logsFor(base)
+	local entry = logs[base]
+	if not entry then
+		entry = { by = {} }
+		logs[base] = entry
+		local from = base.chatMessages
+		for i = 1, #from do
+			addToLog(entry, from[i])
 		end
 	end
-	local drop = #out - limit
-	if drop > 0 then
-		local kept = {}
-		for i = drop + 1, #out do
-			kept[#kept + 1] = out[i]
-		end
-		out = kept
-	end
-	return out
+	return entry
 end
 
 local function build(view)
-	view.chatMessages = choose(view.bcBase, view.bcStream, History.limit(view))
-	local messages = view.chatMessages
+	local entry = logsFor(view.bcBase)
+	local messages = entry.by[view.bcStream]
+	if not messages then
+		messages = {}
+		entry.by[view.bcStream] = messages
+	end
+	view.chatMessages = messages
+	while #messages > History.limit(view) do
+		table.remove(messages, 1)
+	end
 	local lines = {}
 	for i = math.max(1, #messages - History.base() + 1), #messages do
 		lines[#lines + 1] = lineOf(messages[i])
@@ -101,6 +133,7 @@ local function create(chat, base, stream)
 	History.hold(view, true)
 	view.bcStale = true
 	views[#views + 1] = view
+	viewsVersion = viewsVersion + 1
 	-- Widgets added to the chat before a panel sit under it; keep the scroll widgets on top.
 	if Scroll.raise then
 		Scroll.raise()
@@ -111,8 +144,6 @@ end
 local function discard(chat, view)
 	if View.current == view then
 		View.current = nil
-	end
-	if view.bcBase then
 		view.bcBase.bcCovered = false
 	end
 	view:setVisible(false)
@@ -142,8 +173,13 @@ end
 -- The vanilla panel shows again (when its tab is the one on show).
 local function uncover(chat, base)
 	base.bcCovered = false
-	base:setVisible(base == chat.chatText)
-	History.hold(base, false)
+	-- A tab that is not the one on show keeps waiting (a grown one as it did before).
+	if base == chat.chatText then
+		base:setVisible(true)
+		History.hold(base, false)
+	else
+		base:setVisible(false)
+	end
 end
 
 -- Stop covering.
@@ -195,19 +231,33 @@ function View.show(chat, base, stream)
 	return view
 end
 
+-- The chat's tabs and the views, in one list that is only made again when a
+-- tab or a view came or went (a message allocates nothing here).
+local cache, cacheChat, cacheVersion = {}, nil, -1
 function View.tabs(chat)
 	local tabs = chat.tabs or {}
 	if #views == 0 then
 		return tabs
 	end
-	local all = {}
-	for i = 1, #tabs do
-		all[i] = tabs[i]
+	local same = cacheChat == chat and cacheVersion == viewsVersion and #cache == #tabs + #views
+	if same then
+		for i = 1, #tabs do
+			if cache[i] ~= tabs[i] then
+				same = false
+				break
+			end
+		end
 	end
-	for i = 1, #views do
-		all[#all + 1] = views[i]
+	if not same then
+		cache, cacheChat, cacheVersion = {}, chat, viewsVersion
+		for i = 1, #tabs do
+			cache[i] = tabs[i]
+		end
+		for i = 1, #views do
+			cache[#cache + 1] = views[i]
+		end
 	end
-	return all
+	return cache
 end
 
 function View.shown(chat)
@@ -218,26 +268,40 @@ function View.shown(chat)
 	return chat.chatText
 end
 
--- The vanilla tab `base`'s rows are gone (the game's clear): its views start again.
-function View.drop(chat, base)
-	local keep = {}
+local function forgetViews(chat, keep)
+	local kept = {}
 	for i = 1, #views do
-		if views[i].bcBase == base then
-			discard(chat, views[i])
+		if keep(views[i]) then
+			kept[#kept + 1] = views[i]
 		else
-			keep[#keep + 1] = views[i]
+			discard(chat, views[i])
 		end
 	end
-	views = keep
+	views = kept
+	viewsVersion = viewsVersion + 1
 end
 
--- Forget every view (the chat window went away, or the layout was left).
+-- The vanilla tab `base`'s rows are gone (the game's clear): its views and
+-- logs start again.
+function View.drop(chat, base)
+	forgetViews(chat, function(view)
+		return view.bcBase ~= base
+	end)
+	logs[base] = nil
+end
+
+-- Take the views down (the layout was left); the logs stay.
 function View.clear(chat)
 	View.hide(chat)
-	for i = 1, #views do
-		discard(chat, views[i])
-	end
-	views = {}
+	forgetViews(chat, function()
+		return false
+	end)
+end
+
+-- The connection ended: nothing of the session is kept.
+function View.reset(chat)
+	View.clear(chat)
+	logs = {}
 end
 
 function View.count()
@@ -252,7 +316,7 @@ end
 -- stay at the newest line when that is where the reader was.
 function View.onMessage(message, tabID)
 	local chat = ISChat.instance
-	if not chat or #views == 0 then
+	if not chat then
 		return
 	end
 	local stream = View.streamOf(message)
@@ -269,8 +333,14 @@ function View.onMessage(message, tabID)
 	if not base or base.chatMessages[#base.chatMessages] ~= message then
 		return
 	end
+	local seeded = logs[base] ~= nil
+	local entry = logsFor(base)
 	local view = find(base, stream)
 	if not view then
+		-- (A log seeded just now already holds this message.)
+		if seeded then
+			addToLog(entry, message)
+		end
 		return
 	end
 	local lines = view.chatTextLines
@@ -284,7 +354,12 @@ function View.onMessage(message, tabID)
 	end
 	lines[#lines + 1] = lineOf(message)
 	view.chatMessages[#view.chatMessages + 1] = message
-	view.text = joined(lines)
+	-- A view waiting to be laid out joins its rows when it is, not per message.
+	if view.bcHold then
+		view.bcTextDirty = true
+	else
+		view.text = joined(lines)
+	end
 	view:paginate()
 	if view == View.current and atBottom then
 		view:setYScroll(-10000)
@@ -295,39 +370,39 @@ end
 -- redo each view's rows from its messages the same way. A view never shown has
 -- no picture to keep and is simply made again when it is.
 local function rebuild(chat)
-	local keep = {}
-	for i = 1, #views do
-		local view = views[i]
+	forgetViews(chat, function(view)
 		if view.bcFresh then
-			discard(chat, view)
-		else
-			local lines = {}
-			for j = 1, #view.chatMessages do
-				lines[j] = lineOf(view.chatMessages[j])
-			end
-			view.chatTextLines = lines
-			view.text = joined(lines)
-			keep[#keep + 1] = view
+			return false
 		end
-	end
-	views = keep
+		local lines = {}
+		for j = 1, #view.chatMessages do
+			lines[j] = lineOf(view.chatMessages[j])
+		end
+		view.chatTextLines = lines
+		view.text = joined(lines)
+		return true
+	end)
 end
 
--- Views of a tab that left the chat go with it.
+-- Views and logs of a tab that is no longer one of the chat's go (the game
+-- replaces its tabs when the chat is set up again, without saying so).
 function View.prune(chat)
-	local keep = {}
-	for i = 1, #views do
-		local present = false
+	local function present(base)
 		for _, tab in ipairs(chat.tabs or {}) do
-			present = present or tab == views[i].bcBase
+			if tab == base then
+				return true
+			end
 		end
-		if present then
-			keep[#keep + 1] = views[i]
-		else
-			discard(chat, views[i])
+		return false
+	end
+	forgetViews(chat, function(view)
+		return present(view.bcBase)
+	end)
+	for base in pairs(logs) do
+		if not present(base) then
+			logs[base] = nil
 		end
 	end
-	views = keep
 end
 
 -- Before History.install, so a view has its line when the history looks.

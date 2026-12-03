@@ -394,6 +394,10 @@ local function enter()
 		chat:unfocus()
 		return
 	end
+	-- The stream tabs may hold an Enter that came with the key that changed the destination.
+	if B.destinationUnseen and B.destinationUnseen() then
+		return
+	end
 	local original = mode == "classic" and line:sub(1, 1) == "/" and line or C.render(d, streams)
 	-- The setting picks what Enter does after a send; Shift does the other.
 	local keepOpen = (B.keepOpen ~= nil and B.keepOpen() or false)

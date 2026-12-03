@@ -108,80 +108,90 @@ function Tabs.reconcile(active, list, current)
 end
 
 -- Unseen lines -----------------------------------------------------------
+-- Counted per stream (and one slot for lines in no stream) for each vanilla
+-- tab. Everything's count is the sum of those, so opening a stream tab can
+-- never hide lines of another stream, whatever the counts have saturated at.
 
 Tabs.UNREAD_MAX = 99
 local SLOTS_MAX = 64
+local NONE = "none"
 
 function Tabs.unread()
-	return { slots = {}, count = 0 }
+	return { byTab = {}, count = 0 }
 end
 
 local function slotOf(u, tabID, key, create)
-	local k = tabID .. ":" .. key
-	local slot = u.slots[k]
+	local per = u.byTab[tabID]
+	if not per then
+		if not create then
+			return nil
+		end
+		per = {}
+		u.byTab[tabID] = per
+	end
+	local slot = per[key]
 	if not slot and create and u.count < SLOTS_MAX then
 		slot = { n = 0, m = 0 }
-		u.slots[k] = slot
+		per[key] = slot
 		u.count = u.count + 1
 	end
 	return slot
-end
-
-local function bump(u, tabID, key, mention)
-	local slot = slotOf(u, tabID, key, true)
-	if slot then
-		slot.n = math.min(Tabs.UNREAD_MAX, slot.n + 1)
-		slot.m = math.min(Tabs.UNREAD_MAX, slot.m + (mention and 1 or 0))
-	end
 end
 
 -- A line of `stream` (nil when it belongs to none) arrived for vanilla tab
 -- `tabID`. `shown` is the id of the view on show in that tab, or nil when the
 -- chat is hidden or shows another vanilla tab. A line the shown view shows
 -- is seen: Everything shows every line, a stream tab its own stream's.
--- Otherwise it is unseen in Everything and in its own stream's tab.
 function Tabs.note(u, tabID, stream, mention, shown)
 	if shown == Tabs.ALL or (shown ~= nil and shown == stream) then
 		return
 	end
-	bump(u, tabID, Tabs.ALL, mention)
-	if stream then
-		bump(u, tabID, stream, mention)
+	local slot = slotOf(u, tabID, stream or NONE, true)
+	if slot then
+		slot.n = math.min(Tabs.UNREAD_MAX, slot.n + 1)
+		slot.m = math.min(Tabs.UNREAD_MAX, slot.m + (mention and 1 or 0))
 	end
 end
 
 -- The view `key` of vanilla tab `tabID` is on show. Everything clears every
--- tab of that vanilla tab (the lines were there to read). A stream tab clears
--- itself and takes its lines off Everything's count.
+-- stream of that vanilla tab (the lines were there to read); a stream tab
+-- clears itself.
 function Tabs.seen(u, tabID, key)
+	local per = u.byTab[tabID]
+	if not per then
+		return
+	end
 	if key == Tabs.ALL then
-		local prefix = tabID .. ":"
-		for k, slot in pairs(u.slots) do
-			if string.sub(k, 1, #prefix) == prefix then
-				slot.n, slot.m = 0, 0
-			end
+		for _, slot in pairs(per) do
+			slot.n, slot.m = 0, 0
 		end
 		return
 	end
-	local own = slotOf(u, tabID, key, false)
-	if not own or own.n == 0 then
-		return
+	local own = per[key]
+	if own then
+		own.n, own.m = 0, 0
 	end
-	local all = slotOf(u, tabID, Tabs.ALL, false)
-	if all then
-		all.n = math.max(0, all.n - own.n)
-		all.m = math.max(0, all.m - own.m)
-	end
-	own.n, own.m = 0, 0
 end
 
--- How many unseen lines, and whether any mentions you, for a view.
+-- How many unseen lines (at most UNREAD_MAX shown), and whether any mentions
+-- you, for a view.
 function Tabs.unseen(u, tabID, key)
-	local slot = slotOf(u, tabID, key, false)
-	if not slot then
+	local per = u.byTab[tabID]
+	if not per then
 		return 0, false
 	end
-	return slot.n, slot.m > 0
+	if key ~= Tabs.ALL then
+		local slot = per[key]
+		if not slot then
+			return 0, false
+		end
+		return slot.n, slot.m > 0
+	end
+	local n, m = 0, 0
+	for _, slot in pairs(per) do
+		n, m = n + slot.n, m + slot.m
+	end
+	return math.min(n, Tabs.UNREAD_MAX), m > 0
 end
 
 -- Strip geometry ---------------------------------------------------------
@@ -248,7 +258,7 @@ end
 -- A whisper from `name` arrived at `at`. `seen` is true when the Whisper tab
 -- was on show, so nothing is waiting. The list keeps the most recent
 -- PARTNERS_MAX names, newest last.
-function Tabs.heardFrom(p, name, at, seen)
+function Tabs.heardFrom(p, name, at, seen, text)
 	local list = p.list
 	local row
 	for i = 1, #list do
@@ -258,7 +268,7 @@ function Tabs.heardFrom(p, name, at, seen)
 		end
 	end
 	row = row or { name = name }
-	row.at, row.unseen = at, not seen
+	row.at, row.unseen, row.text = at, not seen, text
 	list[#list + 1] = row
 	if #list > Tabs.PARTNERS_MAX then
 		table.remove(list, 1)
@@ -291,13 +301,22 @@ function Tabs.conversations(sent, p)
 	end
 	for i = 1, #sent do
 		local r = row(sent[i].partner)
+		if (sent[i].at or 0) >= r.at then
+			r.last, r.outgoing = sent[i].last, sent[i].outgoing
+		end
 		r.at = math.max(r.at, sent[i].at or 0)
 		r.unseen = r.unseen or (sent[i].unread or 0) > 0
 	end
 	for i = 1, #p.list do
 		local r = row(p.list[i].name)
+		if (p.list[i].at or 0) >= r.at then
+			r.last, r.outgoing = p.list[i].text, false
+		end
 		r.at = math.max(r.at, p.list[i].at or 0)
 		r.unseen = r.unseen or p.list[i].unseen == true
+	end
+	for _, r in ipairs(rows) do
+		r.unread = r.unseen and 1 or 0
 	end
 	table.sort(rows, function(a, b)
 		if a.at ~= b.at then

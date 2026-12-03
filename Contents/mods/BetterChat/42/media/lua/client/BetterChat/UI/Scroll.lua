@@ -424,6 +424,11 @@ function Scroll.attach(chat)
 		state.shownButtons, state.shownTrack = nil, nil
 	end
 	raise()
+	-- A second window must not leave the first one's hook behind.
+	if state.raiseHook then
+		Events.OnTabAdded.Remove(state.raiseHook)
+	end
+	state.raiseHook = raise
 	Events.OnTabAdded.Add(raise)
 	state.raise = raise
 	Scroll.raise = raise

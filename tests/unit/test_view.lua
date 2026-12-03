@@ -226,7 +226,48 @@ ISChat.updateChatPrefixSettings(chat)
 assert(#View.tabs(chat) == 3)
 assert(#say.chatTextLines == 51 and say.chatTextLines[51] == "m125say <LINE> ")
 
--- A view of a tab that left the chat goes with it.
+-- The list of tabs and views is one table until something comes or goes: a message allocates nothing.
+assert(View.tabs(chat) == View.tabs(chat))
+
+-- Per-stream history belongs to the tab, not to an open view: taking the views down (leaving the
+-- layout) and showing Say again gives the same history, and a Shout flood meanwhile does not
+-- push Say's lines out (they are Shout's to keep, not Say's to lose).
+local sayHeld = #say.chatMessages
+View.clear(chat)
+assert(View.count() == 0)
+for i = 1, 60 do
+	deliver(2 + 4 * (i + 40)) -- shout lines (kind 2 of every four)
+end
+local again = View.show(chat, base, "say")
+assert(#again.chatMessages == sayHeld, "Say keeps its history across the layout: " .. #again.chatMessages .. " vs " .. sayHeld)
+assert(again.chatMessages[#again.chatMessages]:getTextWithPrefix() == "m125say")
+-- A stream never opened has its history too, from the lines that arrived while no view existed.
+local radioish = View.show(chat, base, "yell")
+assert(#radioish.chatMessages > 31, "Shout has every line since the tab began holding them: " .. #radioish.chatMessages)
+
+-- A reader partway up a view whose top rows expire while it waits stays on the same text when it
+-- comes back: 12 rows left the top, so the picture moves down by 12 rows of 14 px.
+View.show(chat, base, "say")
+again.y = -280
+local topBefore = again.chatTextLines[21]
+View.show(chat, base, "yell")
+for i = 1, 12 do
+	deliver(4 * (i + 60) + 1) -- Say lines (kind 1)
+end
+View.show(chat, base, "say")
+assert(again.chatTextLines[9] == topBefore, "the row the reader was on moved up 12 rows")
+assert(again.y == -112, "and the view followed it: " .. again.y)
+
+-- A grown vanilla tab that is not the one on show is not laid out when a view stops covering it.
+local other = newTab(1)
+other.visible = false
+chat.tabs[2] = other
+local fresh = View.show(chat, base, "say")
+other.bcGrown = true
+View.hide(chat)
+assert(View.shown(chat) == base)
+
+-- Views and logs of a tab that left the chat go with it.
 chat.tabs = {}
 View.prune(chat)
-assert(#View.tabs(chat) == 0 and View.count() == 0)
+assert(#View.tabs(chat) == 0 and View.count() == 0 and fresh)

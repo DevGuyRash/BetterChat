@@ -656,7 +656,10 @@ function History.adopt(tab)
 end
 
 -- Keep a tab's layout waiting (on) or lay out what waited (off). A tab that
--- was at its newest line when it was put aside is at its newest line again.
+-- was at its newest line when it was put aside is at its newest line again;
+-- one that was being read goes through the same repaint as a grown window, so
+-- the reader stays on the text they were reading even when rows expired above
+-- it while the tab waited. A panel never laid out has no picture to keep.
 function History.hold(tab, on)
 	installHold(tab)
 	if on then
@@ -669,9 +672,13 @@ function History.hold(tab, on)
 	end
 	tab.bcHold = false
 	if tab.bcStale then
-		flush(tab)
-		if tab.bcBottomAtHold then
-			tab:setYScroll(-10000)
+		if tab.bcFresh or tab.bcBottomAtHold then
+			flush(tab)
+			if tab.bcBottomAtHold then
+				tab:setYScroll(-10000)
+			end
+		else
+			repaint(tab, {}, 1)
 		end
 	end
 	tab.bcBottomAtHold = nil
@@ -780,6 +787,10 @@ function History.onMessage(_, tabID)
 				else
 					local idx = indexOf(messages, tab.bcOldest)
 					tab.bcOldest = idx and messages[idx + 1] or tab.bcOldest
+					-- A tab waiting to be laid out remembers the row that left its top.
+					if tab.bcFirst then
+						expired(tab, tab.bcFirst)
+					end
 				end
 			end
 			if tab.bcHold then
