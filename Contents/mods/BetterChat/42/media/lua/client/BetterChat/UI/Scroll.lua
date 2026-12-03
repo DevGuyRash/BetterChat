@@ -70,7 +70,7 @@ end
 -- Scroll the tab on show: "top", "bottom", "pageUp" or "pageDown".
 function Scroll.act(action)
 	local chat = state.chat
-	local tab = chat and chat.chatText
+	local tab = chat and History.shown(chat)
 	if not tab then
 		return
 	end
@@ -144,7 +144,7 @@ end
 
 -- The thumb's top and height for the tab on show.
 function Track:thumb()
-	local tab = state.chat.chatText
+	local tab = History.shown(state.chat)
 	return ScrollNav.thumb(self.height, tab:getScrollHeight(), tab:getScrollAreaHeight(), tab:getYScroll())
 end
 
@@ -152,7 +152,7 @@ function Track:prerender()
 	local t = Theme.get()
 	Draw.fill(self, 0, 0, self.width, self.height, t.input)
 	Draw.frame(self, 0, 0, self.width, self.height, t.inputBorder)
-	local tab = state.chat.chatText
+	local tab = History.shown(state.chat)
 	if not tab or not ScrollNav.scrollable(tab:getScrollHeight(), tab:getScrollAreaHeight()) then
 		return
 	end
@@ -171,7 +171,7 @@ function Track:prerender()
 end
 
 function Track:onMouseDown(_x, y)
-	local tab = state.chat.chatText
+	local tab = History.shown(state.chat)
 	if not tab or not ScrollNav.scrollable(tab:getScrollHeight(), tab:getScrollAreaHeight()) then
 		return true
 	end
@@ -189,7 +189,7 @@ function Track:onMouseDown(_x, y)
 end
 
 function Track:drag()
-	local tab = state.chat.chatText
+	local tab = History.shown(state.chat)
 	local _, h = self:thumb()
 	local to = ScrollNav.offsetFromThumb(
 		self:getMouseY() - self.grab,
@@ -296,7 +296,7 @@ local function layoutWidgets(chat, tab)
 			place(state.track, t.x, t.y, t.w, t.h)
 		end
 	end
-	for _, other in ipairs(chat.tabs or {}) do
+	for _, other in ipairs(History.tabs(chat)) do
 		applyReserve(other, layout and layout.reserve or 0)
 	end
 	return layout
@@ -344,7 +344,7 @@ local function pollKeys(chat)
 end
 
 local function tick(chat)
-	local tab = chat.chatText
+	local tab = History.shown(chat)
 	if not tab or not chat:getIsVisible() then
 		releaseDrag()
 		show(false, false)
@@ -391,7 +391,7 @@ function Scroll.configure(mode, bar)
 		-- Wrap or unwrap the text now rather than at the next layout change.
 		state.key.mode = ""
 		if chat.chatText and mode == "off" and not state.bar then
-			for _, tab in ipairs(chat.tabs or {}) do
+			for _, tab in ipairs(History.tabs(chat)) do
 				applyReserve(tab, 0)
 			end
 		end
@@ -426,6 +426,7 @@ function Scroll.attach(chat)
 	raise()
 	Events.OnTabAdded.Add(raise)
 	state.raise = raise
+	Scroll.raise = raise
 	-- A hidden chat draws nothing, so nothing here runs to notice: let go when it is hidden.
 	local setVisible = chat.setVisible
 	chat.setVisible = function(self, visible, ...)
