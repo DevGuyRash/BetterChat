@@ -188,6 +188,27 @@ measure("whisper-frame-scroll-widgets", 512, frameWithScroll, function()
 	assert(scrollWidgets[3].visible and scrollWidgets[1].visible, "scroll widgets shown")
 end)
 Scroll.configure("off", false)
+-- The stream-tabs strip on Everything: the chat's once-a-frame reflow (tab list, active tab, place,
+-- shift of the text, fade) and the strip drawn.
+local StreamTabs = require("BetterChat/UI/StreamTabs")
+StreamTabs.configure(true, false, {})
+local strip
+for _, child in pairs(CHAT.children) do
+	if child.Type == "BCStreamTabs" then
+		strip = child
+	end
+end
+assert(strip, "the strip exists")
+local function frameWithStrip()
+	frame()
+	if strip.visible then
+		strip:prerender()
+	end
+end
+measure("whisper-frame-stream-tabs", 512, frameWithStrip, function()
+	assert(strip.visible and StreamTabs.active() == "all", "the strip is shown on Everything")
+end)
+StreamTabs.configure(false, false, {})
 local toast = require("BetterChat/UI/Toast")
 local cards = {}
 for i = 1, 3 do

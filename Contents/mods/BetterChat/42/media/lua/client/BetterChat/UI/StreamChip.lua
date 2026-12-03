@@ -123,7 +123,7 @@ end
 
 -- Tab in the stream box cycles through the available streams, wrapping.
 function StreamChip:cycleStream(dir)
-	local streams, current = Port.streams(), Port.composition().stream
+	local streams, current = Port.cycleStreams(), Port.composition().stream
 	self:choose(Navigation.step(streams, current, dir) or Navigation.step(streams, "", dir))
 end
 

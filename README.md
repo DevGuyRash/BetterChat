@@ -21,7 +21,9 @@ BetterChat is client-side Lua only. On stock multiplayer clients, the server mus
 
 - **Scrolling.** An optional themed scroll bar (drag the thumb or click the track), optional jump-to-oldest and jump-to-newest buttons (at both ends of the scroll bar, bottom, top or beside the tabs), Page Up and Page Down while typing (with Ctrl for the oldest and newest line), and a setting to keep 50, 100, 200 or 500 lines per tab. Two things are choices rather than the game's limits: 500 is the most offered, and the chat holds at most that many messages per tab for a timestamp, tag or font change to redraw. Vanilla holds every message since you joined, so after one of those changes the chat now shows at most the kept lines instead of the whole session, even at the default 50. Exercised in the game by the lab suite (see docs/verification.md).
 
-Settings are under **Options > Mods > BetterChat**: theme, input layout (segmented, stream chip only, or classic), pop-ups, sounds and extra mention words.
+- **Stream tabs.** An optional fourth layout puts a strip of tabs above the chat text: Everything (every line, as vanilla shows them) and one tab per stream you can use, each showing only that stream's lines. The tab is the stream box: picking a tab sets where you send, and Tab, Shift+Tab and a typed `/command` switch the tab too. Everything keeps the stream chip, so it can still send to any stream, and a setting (on by default) decides whether changing the stream there also moves to that stream's tab. A dot marks a tab with lines you have not seen, `@` one with a mention. The Whisper tab lists the people you have whispered with or who whispered you; picking one sets the recipient. You choose which tabs exist (down to one chat). Vanilla's own chat tabs keep working. Exercised in the game by the lab's tabs suite (see docs/verification.md).
+
+Settings are under **Options > Mods > BetterChat**: theme, input layout (segmented, stream chip only, classic, or stream tabs), pop-ups, sounds and extra mention words.
 
 ## The relay companion (optional)
 

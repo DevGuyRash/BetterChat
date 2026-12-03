@@ -39,6 +39,10 @@ local function mentionsMe(message)
 	return BetterChat.mentionsPlayer(message:getText(), player:getUsername(), player:getFullName())
 end
 
+-- Whether a message mentions the player (the engine's match; never the
+-- player's own lines or server alerts).
+Mentions.mentions = mentionsMe
+
 -- A line as it should read: marked when its message was a mention. For the
 -- history window, which lays older lines out again from their messages.
 function Mentions.decorate(message, line)

@@ -36,6 +36,14 @@ const SCROLL_SCENES: [&str; 6] = [
     "scroll-tabs-single",
     "scroll-tabs",
 ];
+const TABS_SCENES: [&str; 6] = [
+    "tabs-everything",
+    "tabs-unread",
+    "tabs-whisper",
+    "tabs-single",
+    "tabs-admin",
+    "tabs-shout",
+];
 // Keys the scroll suite may ask the host to press on the private display, as X keysyms.
 const SCROLL_KEYS: [&str; 2] = ["Prior", "Next"];
 
@@ -107,6 +115,7 @@ fn scenes(suite: &str) -> &'static [&'static str] {
         "player" => &PLAYER_SCENES,
         "peer" => &PEER_SCENES,
         "scroll" => &SCROLL_SCENES,
+        "tabs" => &TABS_SCENES,
         _ => &[],
     }
 }
@@ -186,7 +195,7 @@ fn composer_input(display: &str, event: &Value) -> Result<()> {
     // need it down at several looks of the game, which are seconds apart here).
     let lead = event["lead"]
         .as_f64()
-        .unwrap_or(0.8)
+        .unwrap_or(2.5)
         .clamp(0.2, 10.0)
         .to_string();
     let mut command = Command::new("timeout");
@@ -397,7 +406,8 @@ pub fn run(suite: Option<&str>) -> Result<()> {
         Some("peer") => ("peer", 2),
         Some("scroll") => ("scroll", 1),
         Some("words") => ("words", 1),
-        _ => return Err("usage: cargo xtask lab [player|peer|scroll|words]".into()),
+        Some("tabs") => ("tabs", 2),
+        _ => return Err("usage: cargo xtask lab [player|peer|scroll|words|tabs]".into()),
     };
     let now = SystemTime::now().duration_since(UNIX_EPOCH)?.as_millis();
     let dir = Path::new(".lab").join(format!("{suite}-{now}-{}", std::process::id()));

@@ -35,6 +35,11 @@
 -- Once as many rows have expired as the picture had, no place can be kept and
 -- the view goes to the newest line (if the reader was on it) or the oldest.
 --
+-- A filtered stream-tab view (UI/View.lua) is a tab of its own as far as this
+-- file is concerned: a panel with its own held messages and rows. The view
+-- module tells this one where to find the tabs and which one is on show
+-- (History.setSource), and gets the same windowing, holding and place keeping.
+--
 -- The pure planning functions take plain numbers. The adapter below is the
 -- only part that touches the chat window. It replaces no vanilla function: it
 -- adds an event listener, an instance-level wrapper on each tab's layout call
@@ -154,6 +159,31 @@ local decorate = function(_, line)
 	return line
 end
 local installed = false
+-- Where the tabs are and which one shows: the chat's own by default, replaced
+-- by UI/View.lua while stream tabs are in use. `rebuild` redoes the rows of
+-- tabs the game does not rebuild itself (after its prefix toggle).
+local source = {
+	tabs = function(chat)
+		return chat.tabs or {}
+	end,
+	shown = function(chat)
+		return chat.chatText
+	end,
+	rebuild = function() end,
+}
+
+function History.setSource(tabs, shown, rebuild)
+	source.tabs = tabs or source.tabs
+	source.shown = shown or source.shown
+	source.rebuild = rebuild or source.rebuild
+end
+
+-- Whether a tab other than the one on show keeps its text unlaid-out: one
+-- grown for reading back, a stream view, or the chat's own tab while a view
+-- covers it. They are laid out when they come back on show.
+local function aside(tab, shown)
+	return tab ~= shown and (tab.bcGrown == true or tab.bcView == true or tab.bcCovered == true)
+end
 
 function History.setDecorator(fn)
 	decorate = fn or function(_, line)
@@ -163,6 +193,20 @@ end
 
 function History.kept()
 	return kept
+end
+
+-- The chat's tabs (stream views included) and the one on show.
+function History.tabs(chat)
+	return source.tabs(chat)
+end
+
+function History.shown(chat)
+	return source.shown(chat)
+end
+
+-- A line as the history paints it, marks included.
+function History.decorate(message, line)
+	return decorate(message, line)
 end
 
 -- Vanilla's own steady state for ISChat.maxLine = M is M + 1 lines.
@@ -180,6 +224,14 @@ local function cap(tab)
 		top = baseLines()
 	end
 	return top
+end
+
+function History.base()
+	return baseLines()
+end
+
+function History.limit(tab)
+	return cap(tab)
 end
 
 local function isGrown(tab)
@@ -595,10 +647,47 @@ function History.toBottom(tab)
 	end
 end
 
+-- A panel made for a stream view becomes a tab of this module: it learns its
+-- oldest painted message and what it holds, and gets the layout hold.
+function History.adopt(tab)
+	installHold(tab)
+	ensureOldest(tab)
+	remember(tab)
+end
+
+-- Keep a tab's layout waiting (on) or lay out what waited (off). A tab that
+-- was at its newest line when it was put aside is at its newest line again;
+-- one that was being read goes through the same repaint as a grown window, so
+-- the reader stays on the text they were reading even when rows expired above
+-- it while the tab waited. A panel never laid out has no picture to keep.
+function History.hold(tab, on)
+	installHold(tab)
+	if on then
+		if not tab.bcHold then
+			local _, bottom = reader(tab)
+			tab.bcBottomAtHold = bottom
+		end
+		tab.bcHold = true
+		return
+	end
+	tab.bcHold = false
+	if tab.bcStale then
+		if tab.bcFresh or tab.bcBottomAtHold then
+			flush(tab)
+			if tab.bcBottomAtHold then
+				tab:setYScroll(-10000)
+			end
+		else
+			repaint(tab, {}, 1)
+		end
+	end
+	tab.bcBottomAtHold = nil
+end
+
 -- Once a frame, for the tab on show. `now` is the time in ms and `dragging`
 -- whether the scroll bar's thumb is held (growth is then paced).
 function History.tick(chat, now, dragging)
-	local tab = chat.chatText
+	local tab = source.shown(chat)
 	if not tab or not tab.chatMessages then
 		return
 	end
@@ -632,7 +721,7 @@ end
 -- where the text they were reading survives.
 function History.setKept(chat, n)
 	kept = clamp(n)
-	for _, tab in ipairs(chat and chat.tabs or {}) do
+	for _, tab in ipairs(chat and source.tabs(chat) or {}) do
 		installHold(tab)
 		ensureOldest(tab)
 		local limit = cap(tab)
@@ -679,7 +768,7 @@ function History.onMessage(_, tabID)
 	if not chat then
 		return
 	end
-	for _, tab in ipairs(chat.tabs or {}) do
+	for _, tab in ipairs(source.tabs(chat)) do
 		local messages = tab.chatMessages
 		local lines = tab.chatTextLines
 		local changed = false
@@ -698,6 +787,10 @@ function History.onMessage(_, tabID)
 				else
 					local idx = indexOf(messages, tab.bcOldest)
 					tab.bcOldest = idx and messages[idx + 1] or tab.bcOldest
+					-- A tab waiting to be laid out remembers the row that left its top.
+					if tab.bcFirst then
+						expired(tab, tab.bcFirst)
+					end
 				end
 			end
 			if tab.bcHold then
@@ -738,7 +831,7 @@ end
 -- Take the rows as they now are (after another listener, such as the mention
 -- marks, changed them) as the ones vanilla's drop is made good from.
 function History.recapture(chat)
-	for _, tab in ipairs(chat.tabs or {}) do
+	for _, tab in ipairs(source.tabs(chat)) do
 		if tab.bcGrown then
 			remember(tab)
 		end
@@ -754,7 +847,7 @@ end
 -- in its height. Grown tabs not on show are held again.
 local function prefixToggle(chat, rebuild, ...)
 	local before = {}
-	for _, tab in ipairs(chat.tabs or {}) do
+	for _, tab in ipairs(source.tabs(chat)) do
 		installHold(tab)
 		local limit = tab.maxLines or 0
 		local cur = tab.chatTextLines
@@ -807,7 +900,8 @@ local function prefixToggle(chat, rebuild, ...)
 		tab.bcHold = true
 	end
 	rebuild(chat, ...)
-	for _, tab in ipairs(chat.tabs or {}) do
+	source.rebuild(chat)
+	for _, tab in ipairs(source.tabs(chat)) do
 		local info = before[tab]
 		if info then
 			local lines = tab.chatTextLines
@@ -855,7 +949,7 @@ local function prefixToggle(chat, rebuild, ...)
 				tab:setYScroll(y or 0)
 			end
 			remember(tab)
-			tab.bcHold = tab.bcGrown and tab ~= chat.chatText or false
+			tab.bcHold = aside(tab, source.shown(chat))
 		end
 	end
 end

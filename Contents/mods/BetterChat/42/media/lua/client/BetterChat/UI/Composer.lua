@@ -3,6 +3,8 @@
 --   segmented  [Whisper v] ["Bob Smith" v] [message .................. 37/200]
 --   chip       [Say v] [message ...............................................]
 --   classic    the vanilla single line, untouched
+--   tabs       as segmented, but the stream tabs (UI/StreamTabs.lua) are the
+--              stream box: the chip shows only on the Everything tab
 --
 -- Vanilla's own text entry stays the message segment, so everything the game
 -- and the engine attach to it keeps working; the composer only adds segments
@@ -69,8 +71,14 @@ function Composer.layout()
 	return state and state.mode or "classic"
 end
 
+-- The stream chip is on show in every layout but classic, and in the tabs
+-- layout only while the stream tabs leave the stream to it (Everything).
+local function chipShown()
+	return state.mode ~= "classic" and not (state.mode == "tabs" and state.chipHidden)
+end
+
 local function wantsRecipient()
-	return state.mode == "segmented" and Port.composition().stream == "whisper"
+	return (state.mode == "segmented" or state.mode == "tabs") and Port.composition().stream == "whisper"
 end
 
 local function chatAlpha(chat)
@@ -97,10 +105,11 @@ local function boxList()
 	if state.mode == "classic" then
 		return { "message" }
 	end
+	local chip = chipShown()
 	if wantsRecipient() then
-		return { "stream", "name", "message" }
+		return chip and { "stream", "name", "message" } or { "name", "message" }
 	end
-	return { "stream", "message" }
+	return chip and { "stream", "message" } or { "message" }
 end
 
 -- Which box has the keyboard: "stream", "name", "message", or nil.
@@ -352,8 +361,8 @@ function Composer.reflow()
 	local y, h = entry:getY(), entry:getHeight()
 	local right = chat:getWidth() - inset
 	local x = inset
-	local showChip = s.mode ~= "classic"
-	local showRecipient = showChip and wantsRecipient()
+	local showChip = chipShown()
+	local showRecipient = s.mode ~= "classic" and wantsRecipient()
 	-- How the row's width is shared (Layout.row): the stream box shrinks to a
 	-- short label before the name box is squeezed, so the start of the name is
 	-- always readable.
@@ -893,9 +902,25 @@ function Composer.setMode(mode)
 	if ISChat.focused then
 		local which = Composer.focusedBox()
 		local boxes = boxList()
-		if which == "stream" and #boxes == 1 or which == "name" and #boxes < 3 then
+		local present = {}
+		for _, box in ipairs(boxes) do
+			present[box] = true
+		end
+		if which and not present[which] then
 			Composer.focusBox("message")
 		end
+	end
+end
+
+-- The stream tabs say whether they are the stream box (a stream tab is on show).
+-- Only the tabs layout looks at it.
+function Composer.setChipHidden(hidden)
+	if not state or state.chipHidden == hidden then
+		return
+	end
+	state.chipHidden = hidden
+	if ISChat.focused and state.mode == "tabs" and hidden and state.chip:isFocused() then
+		Composer.focusBox("message")
 	end
 end
 
