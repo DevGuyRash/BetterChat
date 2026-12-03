@@ -22,6 +22,36 @@ send = '''client0 bc-reset say'''
 expect = "ready"
 
 [[step]]
+name = "Real clock: a box holds three words, caret at the end"
+send = '''client0 bc-wset message foo_bar_baz end'''
+expect = "drawn"
+
+[[step]]
+name = "Real clock: Ctrl+Left goes one character, the lab's frames are far apart (keys: ctrl+Left)"
+send = '''client0 bc-wkeys 5 ctrl+Left'''
+expect = "sent"
+
+[[step]]
+name = "Real clock: Ctrl+Left went one character"
+send = '''client0 bc-wexpect foo_bar_baz 10'''
+expect = "words ok"
+
+[[step]]
+name = "Real clock: Ctrl+Backspace deletes one character (keys: ctrl+BackSpace)"
+send = '''client0 bc-wkeys 5 ctrl+BackSpace'''
+expect = "sent"
+
+[[step]]
+name = "Real clock: Ctrl+Backspace deleted one character"
+send = '''client0 bc-wexpect foo_bar_bz 9'''
+expect = "words ok"
+
+[[step]]
+name = "The clock counts 16 ms a drawn frame from here"
+send = '''client0 bc-wclock frames'''
+expect = "clock frames"
+
+[[step]]
 name = "Message box holds three words, caret at the end"
 send = '''client0 bc-wset message foo_bar_baz end'''
 expect = "drawn"
@@ -615,3 +645,8 @@ expect = "state ok"
 name = "Close the picker (keys: Escape)"
 send = '''client0 bc-wkeys 5 Escape'''
 expect = "sent"
+
+[[step]]
+name = "Put the game's clock back"
+send = '''client0 bc-wclock real'''
+expect = "clock real"

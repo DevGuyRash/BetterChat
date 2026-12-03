@@ -729,10 +729,6 @@ end)
 -- underscores stand for spaces. `bc-wexpect <text> <caret>` requires the box that has the
 -- keyboard to hold that text with the caret there.
 verb("wset", function(args)
-    -- The lab's frames take seconds and its keys are held for seconds, so no press can fall
-    -- unseen between two looks; the mod's 45 ms gap rule would otherwise turn every word step
-    -- into the game's one-character step here.
-    require("BetterChat/UI/WordKeys").gapLimitMs = 1e9
     -- "-" stands for no text.
     local which, text, caret = args[1], args[2] ~= "-" and (args[2] or ""):gsub("_", " ") or "", args[3] or "end"
     local entry
@@ -766,4 +762,23 @@ verb("wexpect", function(args)
     assert(got == text and caret == tonumber(args[2]),
         "expected [" .. text .. "] caret " .. args[2] .. ", the box holds [" .. got .. "] caret " .. caret)
     return "words ok: [" .. got .. "] caret " .. caret
+end)
+
+-- The word keys decide from how far apart the game's looks at the keyboard are: a press that
+-- could fall between two of them unseen rules the evidence out (45 ms, so below about 22 frames
+-- a second Ctrl+arrows go one character). The lab's own frames take seconds, so on the real
+-- clock every word key falls back, which the first steps of the suite check. `bc-wclock frames`
+-- then makes the clock count 16 ms per drawn frame, as a 60 fps game would see it, for the rest
+-- (the lab's keys are held for seconds, so no press can hide in a gap here); `bc-wclock real`
+-- puts the game's clock back.
+local realNow
+verb("wclock", function(args)
+    if args[1] == "frames" then
+        realNow = realNow or getTimestampMs
+        getTimestampMs = function() return frames * 16 end
+    elseif realNow then
+        getTimestampMs = realNow
+        realNow = nil
+    end
+    return "clock " .. args[1]
 end)

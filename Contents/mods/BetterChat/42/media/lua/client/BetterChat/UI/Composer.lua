@@ -195,8 +195,10 @@ local function pollArrows(s, which)
 	s.endFrames = pos >= len and s.endFrames + 1 or 0
 	local left, right = Keyboard.isKeyDown(Keyboard.KEY_LEFT), Keyboard.isKeyDown(Keyboard.KEY_RIGHT)
 	local shift = Keyboard.isKeyDown(Keyboard.KEY_LSHIFT) or Keyboard.isKeyDown(Keyboard.KEY_RSHIFT)
-	-- Ctrl+Left and Ctrl+Right are word moves inside the box (see WordKeys), never a hop.
-	local ctrl = Keyboard.isKeyDown(Keyboard.KEY_LCONTROL) or Keyboard.isKeyDown(Keyboard.KEY_RCONTROL)
+	-- Ctrl+Left and Ctrl+Right are word moves inside a text box (see WordKeys), never a hop;
+	-- the stream box has no text, so they hop from it as before.
+	local ctrl = which ~= "stream"
+		and (Keyboard.isKeyDown(Keyboard.KEY_LCONTROL) or Keyboard.isKeyDown(Keyboard.KEY_RCONTROL))
 	if not shift and not ctrl then
 		-- The key press is still queued for the box that has the keyboard (the game
 		-- delivers it after this frame is drawn), so the move waits for the next
