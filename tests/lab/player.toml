@@ -238,7 +238,7 @@ expect = "sent"
 
 [[step]]
 name = "Shift+Tab into the empty name box"
-send = '''client0 bc-state box=name name= placeholder=name'''
+send = '''client0 bc-state box=name name= note=nil'''
 expect = "state ok"
 
 [[step]]
@@ -258,7 +258,7 @@ expect = "sent"
 
 [[step]]
 name = "No scoreboard reply, so nobody can say it is offline: Tab keeps it and goes to the message"
-send = '''client0 bc-state recipient=ghosty box=message focused=1 placeholder=name'''
+send = '''client0 bc-state recipient=ghosty box=message focused=1 note=nil'''
 expect = "state ok"
 
 [[step]]
@@ -297,7 +297,7 @@ send = '''client0 bc-state name= recipient= box=name focused=1'''
 expect = "state ok"
 
 [[step]]
-name = "The note said Player offline and went back to name after 3 s"
+name = "The note said Player offline and ended after 3 s"
 send = '''client0 bc-note timer'''
 expect = "note ok"
 
@@ -328,7 +328,7 @@ expect = "note ok"
 
 [[step]]
 name = "The typed letter stands in the name box"
-send = '''client0 bc-state name=l recipient=l box=name placeholder=name'''
+send = '''client0 bc-state name=l recipient=l box=name note=nil'''
 expect = "state ok"
 
 [[step]]

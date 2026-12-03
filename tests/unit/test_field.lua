@@ -269,19 +269,25 @@ chosen = "x"
 clockMs = 1000
 gone:tab()
 assert(gone.entry.text == "" and chosen == nil and submitted == 4 and gone:isFocused())
-assert(gone.entry.placeholder == "Player offline", tostring(gone.entry.placeholder))
+assert(gone.note == "Player offline", tostring(gone.note))
+-- Drawn in the box while it has the keyboard (the game hides a focused box's placeholder).
+local drawn = {}
+gone.drawText = function(_, text)
+	drawn[text] = true
+end
 clockMs = 3999
 gone:prerender()
-assert(gone.entry.placeholder == "Player offline")
+assert(gone.note == "Player offline" and drawn["Player offline"], "the note was not drawn")
 clockMs = 4000
+drawn = {}
 gone:prerender()
-assert(gone.entry.placeholder == "name", "the note did not revert after 3 s")
+assert(gone.note == nil and not drawn["Player offline"], "the note did not end after 3 s")
 -- ... or as soon as the player types.
 type_(gone, "Gone Guy")
 gone:tab()
-assert(gone.entry.placeholder == "Player offline")
+assert(gone.note == "Player offline")
 type_(gone, "B")
-assert(gone.entry.placeholder == "name", "the note did not revert on typing")
+assert(gone.note == nil, "the note did not end on typing")
 
 -- Shift+Tab goes back a stream, whatever is typed.
 gone:tab(true)

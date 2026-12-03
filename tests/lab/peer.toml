@@ -264,5 +264,5 @@ expect = "sent"
 
 [[step]]
 name = "Tab on an unknown name keeps it and goes to the message"
-send = '''client0 bc-state recipient=labplayer1 box=message focused=1 placeholder=name'''
+send = '''client0 bc-state recipient=labplayer1 box=message focused=1 note=nil'''
 expect = "state ok"

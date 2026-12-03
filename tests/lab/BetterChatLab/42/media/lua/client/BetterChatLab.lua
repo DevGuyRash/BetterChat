@@ -383,7 +383,7 @@ verb("state", function(args)
         box = tostring(Composer.focusedBox()), focused = tostring(focusCount()),
         chatfocus = tostring(ISChat.focused), name = field.entry:getInternalText(),
         ghost = tostring(field.ghost),
-        placeholder = tostring(field.entry:getPlaceholderText()),
+        note = tostring(field.note),
     }
     local focusedText = focusedEntry()
     state.menu = tostring(widget("BCStreamChip"):isMenuOpen())
@@ -455,7 +455,7 @@ end
 verb("wait", function(args) return afterFrames(tonumber(args[1]) or 4) end)
 -- The "Player offline" note lasts 3 s, shorter than a real key press takes in the lab,
 -- so `bc-notewatch` records it as it happens: what the box said when the note went up
--- (and a capture of it one drawn frame later), and when the note went back, to what, and
+-- (and a capture of it one drawn frame later), and when the note ended, and
 -- whether the box held typed text then. `bc-note timer|typing` checks the record.
 local note
 verb("notewatch", function(args)
@@ -467,14 +467,14 @@ verb("notewatch", function(args)
         field.warnOffline = function(self, ...)
             warn(self, ...)
             if note and not note.shownAt then
-                note.shown, note.shownAt, note.drawAfter = self.entry:getPlaceholderText(), getTimestampMs(), frames + 1
+                note.shown, note.shownAt, note.drawAfter = self.note, getTimestampMs(), frames + 1
             end
         end
         field.endWarning = function(self, ...)
-            local was = self.warnUntil
+            local was = self.note
             done(self, ...)
             if was and note and note.shownAt and not note.endedAt then
-                note.endedAt, note.ended = getTimestampMs(), self.entry:getPlaceholderText()
+                note.endedAt, note.ended = getTimestampMs(), tostring(self.note)
                 note.typed = self.entry:getInternalText() or ""
             end
         end
@@ -496,7 +496,7 @@ verb("note", function(args)
         local elapsed = note.endedAt - note.shownAt
         local text = string.format("shown=[%s] ended=[%s] after=%d ms typed=[%s]", tostring(note.shown),
             tostring(note.ended), elapsed, note.typed)
-        assert(note.shown == "Player offline" and note.ended == "name", text)
+        assert(note.shown == "Player offline" and note.ended == "nil", text)
         if how == "timer" then
             assert(elapsed >= 3000 and note.typed == "", "not the timer: " .. text)
         else

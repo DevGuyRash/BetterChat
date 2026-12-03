@@ -21,7 +21,7 @@ local BUTTON_W = 18
 local CLEAR_W = 14
 -- Layout.row decides the width; this is only the width before the first layout.
 local MIN_W = 90
--- How long "Player offline" stands in the emptied box before "name" returns.
+-- How long "Player offline" stands in the emptied box.
 local OFFLINE_MS = 3000
 
 -- hooks: onSubmit() moves focus to the message, onBack() (Shift+Tab) goes to
@@ -248,19 +248,17 @@ function RecipientField:setName(name)
 	Port.setRecipient(name)
 end
 
--- Empty the box for a name that is not online, and say so in its placeholder
--- until the player types or OFFLINE_MS pass.
+-- Empty the box for a name that is not online, and say so in the box until the
+-- player types or OFFLINE_MS pass. (It is drawn here: the game shows a box's
+-- placeholder only while the box does not have the keyboard, and this one keeps it.)
 function RecipientField:warnOffline()
 	self:setName(nil)
-	self.entry:setPlaceholderText("Player offline")
+	self.note = "Player offline"
 	self.warnUntil = getTimestampMs() + OFFLINE_MS
 end
 
 function RecipientField:endWarning()
-	if self.warnUntil then
-		self.warnUntil = nil
-		self.entry:setPlaceholderText("name")
-	end
+	self.note, self.warnUntil = nil, nil
 end
 
 -- Tab in the name box: a suggestion on show fills in and stays; an empty box,
@@ -368,7 +366,7 @@ function RecipientField:onMouseDown(x, _y)
 end
 
 function RecipientField:prerender()
-	if self.warnUntil and getTimestampMs() >= self.warnUntil then
+	if self.note and getTimestampMs() >= self.warnUntil then
 		self:endWarning()
 	end
 	local t = Theme.get()
@@ -417,6 +415,9 @@ function RecipientField:prerender()
 		end
 	else
 		self.drawnGhost = nil
+	end
+	if self.note and name == "" then
+		Draw.text(self, self:fitted("noteFit", font, self.note, room), PAD + self.inset, ty, t.dim, font)
 	end
 	-- Clear button: only when there is a name to clear, and only when the
 	-- pointer is over the box or it has the keyboard.
