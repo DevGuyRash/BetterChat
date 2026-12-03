@@ -187,7 +187,10 @@ fn composer_input(display: &str, event: &Value) -> Result<()> {
     if event["kind"] == "bc-keys-ready" {
         // Stagehand turns the spaces of an event's text into underscores ("z a t" arrives as
         // "z_a_t", which xdotool would take for one unknown key); key names here have none.
-        let keys = event["keys"].as_str().ok_or("missing keys")?.replace('_', " ");
+        let keys = event["keys"]
+            .as_str()
+            .ok_or("missing keys")?
+            .replace('_', " ");
         let tokens: Vec<&str> = keys.split_whitespace().collect();
         let valid = |k: &&str| {
             !k.is_empty()
