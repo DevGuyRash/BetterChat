@@ -26,3 +26,11 @@ LAB_WAIT_MAX=28800 taskset -c 0,1 env CARGO_TARGET_DIR="$PWD/target" cargo xtask
 ```
 
 One client, as in the player suite. It delivers messages through the game's `OnAddMessage` event, checks the kept and painted line counts at the default and at 500, measures each placement of the scroll bar and buttons, and uses real mouse clicks, a real thumb drag and real Page Up/Down and Ctrl+Page key presses (the host runs `xdotool` on the client's private display and holds each input across several frames, since the lab draws only a few a second). Screenshots of each placement land beside the report.
+
+## Stream tabs
+
+```sh
+LAB_WAIT_MAX=28800 taskset -c 0,1 env CARGO_TARGET_DIR="$PWD/target" cargo xtask lab tabs
+```
+
+Two ordinary clients, as in the peer suite. It turns the Stream tabs layout on, fires fake lines of several chat types and sends real ones from the second account, clicks tabs and a whisper conversation with real mouse input, types and sends with real keys, checks Tab and Shift+Tab, the follow setting, the tab choices, the history window, leaving the layout, and (after granting admin) the strip above the vanilla tab bar. Screenshots land beside the report.

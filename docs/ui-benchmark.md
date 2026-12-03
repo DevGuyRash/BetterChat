@@ -113,6 +113,20 @@ What is left of the cost while reading back is vanilla's own join of the kept li
 
 Run it with `WORKLOAD=history-workload.lua tests/ui-bench/run.sh`.
 
+## A filtered stream tab
+
+The stream-tabs layout shows a stream tab through a filtered view (`UI/View.lua`) over the vanilla panel, which keeps its layout waiting while covered. Half the lines are Say, the Say tab is on show, same harness and vanilla functions as above (two runs, `REPEATS=1`, kept 50, 200 and 500 lines; CPU per operation, ranges across the two runs and the three sizes):
+
+| Case | CPU | Allocated |
+|---|---|---|
+| A Say line while the Say tab shows (vanilla appends and holds, the view appends and lays out its 51 rows) | 6.1 to 6.7 ms, vanilla's own cost at 51 lines | 5.5 MB |
+| A Shout line while the Say tab shows (vanilla appends and holds, the view is untouched) | 0.10 to 0.17 ms | 0.18 MB |
+| The once-a-frame history check on the view | 3 to 5 us | 24 bytes |
+| Picking the tab the first time (the view is built from the held messages and laid out once) | 6.4 to 6.8 ms at 200 and 500 (3.1 ms at 50, whose 26 Say lines make a shorter view) | 1.8 to 5.5 MB |
+| Back to Everything (the vanilla panel lays out what it held, once) | 5.4 to 8.4 ms | 4.9 to 5.1 MB |
+
+So a stream tab costs what a vanilla tab costs for the lines it shows, and a line it does not show costs a table insert and a join, less than vanilla's layout of the same line. As elsewhere, native text measuring and a real frame are not priced.
+
 ## Scroll bar and buttons, per frame
 
 The frame workload times a whisper frame with the scroll bar and both jump buttons shown (the chat's once-a-frame history check, key polling and the three widgets drawn) against the same frame without them: 105 us against 68 us in the typical fixture and 194 us against 124 us in the large one, about 37 to 70 us more.
