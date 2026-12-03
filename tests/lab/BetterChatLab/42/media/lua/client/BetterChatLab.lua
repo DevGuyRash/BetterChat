@@ -769,12 +769,22 @@ end)
 -- a second Ctrl+arrows go one character). The lab's own frames take seconds, so on the game's
 -- clock every word key falls back, which the first steps of the suite check. `bc-wclock frames`
 -- then lends the word keys (and only them: replacing the game's clock stalls Stagehand) a clock
--- that counts 16 ms per drawn frame, as a 60 fps game would see it, for the rest; the lab's
--- keys are held for seconds, so no press can hide in a gap here. `bc-wclock real` takes it back.
+-- that counts 16 ms per look at the keyboard, as a 60 fps game would see it, for the rest; the
+-- lab's keys are held for seconds, so no press can hide in a gap here. `bc-wclock real` takes
+-- it back.
+local looks, counting = 0, false
 verb("wclock", function(args)
     local WordKeys = require("BetterChat/UI/WordKeys")
     if args[1] == "frames" then
-        WordKeys.setClock(function() return frames * 16 end)
+        if not counting then
+            counting = true
+            local poll = WordKeys.poll
+            WordKeys.poll = function(...)
+                looks = looks + 1
+                return poll(...)
+            end
+        end
+        WordKeys.setClock(function() return looks * 16 end)
     else
         WordKeys.setClock(nil)
     end
