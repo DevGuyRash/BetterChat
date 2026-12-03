@@ -12,6 +12,8 @@ local Conversations = require("BetterChat/UI/Conversations")
 local Mentions = require("BetterChat/UI/Mentions")
 local History = require("BetterChat/UI/History")
 local Scroll = require("BetterChat/UI/Scroll")
+local StreamTabs = require("BetterChat/UI/StreamTabs")
+local Port = require("BetterChat/UI/Port")
 
 local UI = { attachedTo = nil, cursor = 0 }
 BetterChatUI = UI
@@ -19,15 +21,17 @@ BetterChatUI = UI
 -- The options page must exist before the Options screen is first built.
 Settings.register()
 
--- Only the segmented layout keeps the message box free of the stream prefix;
--- the stream-chip layout keeps the classic single line (the chip shows and
--- picks its stream), so a whisper there is still typed as /w "Name" text.
+-- The segmented and stream-tabs layouts keep the message box free of the
+-- stream prefix (the tabs layout names its stream with the tab, or the chip on
+-- Everything); the stream-chip layout keeps the classic single line (the chip
+-- shows and picks its stream), so a whisper there is still typed as /w "Name"
+-- text.
 -- The engine refuses a change while a classic slash command is half typed;
 -- the composer only follows once the engine has switched, the player is told
 -- why, and the change is retried on the next focus.
 local function applyLayout()
 	local mode = Settings.layout()
-	local engineMode = mode == "segmented" and "segmented" or "classic"
+	local engineMode = (mode == "segmented" or mode == "tabs") and "segmented" or "classic"
 	if BetterChat.setInputMode(engineMode) then
 		Composer.setMode(mode)
 		UI.pendingLayout = nil
@@ -48,6 +52,7 @@ local function applySettings()
 	BetterChat.setMentionWords(Settings.mentionWords())
 	if UI.attachedTo then
 		applyLayout()
+		StreamTabs.configure(Settings.layout() == "tabs", Settings.tabsFollow(), Settings.tabsShown())
 		History.setKept(UI.attachedTo, Settings.keptLines())
 		Scroll.configure(Settings.jumpButtons(), Settings.flag("scrollBar"))
 	end
@@ -62,6 +67,17 @@ local function attach()
 	Bind.install()
 	Settings.load()
 	ChatSkin.attach(chat)
+	-- Before the composer, which sizes the text panel from where the strip leaves it.
+	StreamTabs.attach(chat, {
+		onPicked = function()
+			Composer.focusNext()
+		end,
+		setChipHidden = Composer.setChipHidden,
+		onMore = Conversations.toggle,
+	})
+	-- Tab and Shift+Tab stay among the tabs on a stream tab.
+	Port.setCycleFilter(StreamTabs.cycles)
+	BetterChat.cycles = StreamTabs.cycles
 	-- Start as the engine is (classic) and let applyLayout move both together,
 	-- so the widgets never claim a layout the engine refused.
 	Composer.attach(chat, "classic")
@@ -170,6 +186,7 @@ Events.OnDisconnect.Add(function()
 	UI.cursor = 0
 	UI.pendingLayout = nil
 	Composer.closePopups()
+	StreamTabs.reset()
 	Conversations.hide()
 	Toast.clear()
 	Bind.reset()

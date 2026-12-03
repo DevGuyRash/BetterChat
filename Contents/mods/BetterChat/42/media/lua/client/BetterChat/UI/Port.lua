@@ -29,6 +29,26 @@ function Port.streams()
 	return call("streams") or {}
 end
 
+-- The streams Tab may land on: all of them, or fewer while the stream tabs
+-- limit it (see UI/StreamTabs.lua). Same rows as streams().
+local cycleFilter = nil
+function Port.setCycleFilter(fn)
+	cycleFilter = fn
+end
+function Port.cycleStreams()
+	local all = Port.streams()
+	if not cycleFilter then
+		return all
+	end
+	local rows = {}
+	for i = 1, #all do
+		if cycleFilter(all[i].id) then
+			rows[#rows + 1] = all[i]
+		end
+	end
+	return rows
+end
+
 -- The current composition: { stream = id, recipient = username|nil, text = string }
 function Port.composition()
 	return call("composition") or { text = "" }

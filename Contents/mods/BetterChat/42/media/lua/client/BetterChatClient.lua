@@ -339,7 +339,8 @@ local function switch(backwards)
 	for offset = 1, #streams do
 		-- Kahlua's % keeps the sign of its left side, so wrap negatives by hand.
 		local s = streams[((start - 1 + dir * offset) % #streams + #streams) % #streams + 1]
-		if not unavailable(s) then
+		-- The stream tabs may limit where Tab lands (B.cycles, set by the UI).
+		if not unavailable(s) and (not B.cycles or B.cycles(s.name)) then
 			d.stream = s.name
 			if s.name == "whisper" then
 				B.prefillRecipient(d)
