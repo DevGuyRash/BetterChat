@@ -26,3 +26,11 @@ LAB_WAIT_MAX=28800 taskset -c 0,1 env CARGO_TARGET_DIR="$PWD/target" cargo xtask
 ```
 
 One client, as in the player suite. It delivers messages through the game's `OnAddMessage` event, checks the kept and painted line counts at the default and at 500, measures each placement of the scroll bar and buttons, and uses real mouse clicks, a real thumb drag and real Page Up/Down and Ctrl+Page key presses (the host runs `xdotool` on the client's private display and holds each input across several frames, since the lab draws only a few a second). Screenshots of each placement land beside the report.
+
+## Word-wise editing
+
+```sh
+LAB_WAIT_MAX=28800 taskset -c 0,1 env CARGO_TARGET_DIR="$PWD/target" cargo xtask lab words
+```
+
+One client. `bc-wset` puts text and a caret in the message, name or search box, `bc-wkeys <seconds> <keys>` presses real keys held for that long (slow frames can miss a shorter modifier and key), `bc-wexpect` checks text and caret. Selections are checked by a plain Backspace afterwards.

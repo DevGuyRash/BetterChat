@@ -61,6 +61,17 @@ Clear (through ISChat:onContextClear, which the game never calls; the lab uses i
 
 Not exercised: the lab renders a few frames a second in software, so it says nothing about frame cost or about key repeat at 60 fps (a unit test covers the repeat arithmetic at 16 ms and 500 ms frames); the Windows and macOS builds; other mods that wrap `addLineInChat`; the Ctrl+Page jumps acting once per press (unit-tested, not counted in the game); a thumb drag past the top of the painted lines (growth while dragging is paced, unit-tested); and prefix (timestamp, tag, font) toggles on a grown tab, which only unit tests cover.
 
+## Word-wise editing (Ctrl+arrows, Ctrl+Backspace, Ctrl+Delete)
+
+Unit tests in the game's Kahlua: `tests/unit/test_words.lua` (boundaries and the key watcher, expectations worked out by hand) and `tests/unit/test_wordkeys.lua` (the effect module against a stand-in for `UITextBox2` written from its bytecode: anchor kept only while Shift is down, selection deletion, repeats, one selected character). In the game, `cargo xtask lab words` (real xdotool key presses on the client's display, Build 42.22.2, one ordinary client) passed with 125 report entries and an empty client Lua log check (`.lab/words-1796268553822-615843`):
+
+- Message box, name box (`Lab [50%] Friend`) and the picker's search box: Ctrl+Left and Ctrl+Right moved by words, Ctrl+Backspace and Ctrl+Delete deleted back and forward to the word boundary (including from a gap, and only the part of a word on one side of the caret).
+- Ctrl+Shift+Left and Ctrl+Shift+Right extended and shrank the selection by words with the anchor kept (a plain Backspace afterwards removed exactly the selected range). Ctrl+Backspace with one or two selected characters removed only the selection.
+- Held with auto-repeat on (several events per slow frame), Ctrl+Left reached the start of a 60-character line and Ctrl+Backspace emptied it, which single-character steps cannot do in that time.
+- Ctrl+Left at the start of the message box (with a name box beside it), of the name box, and Ctrl+Right at the end of the name box did not move to another box or accept a suggestion; a plain Left at the start of the message still moved to the name box.
+
+How it works and its limits: the game's text box does its one-character step and the mod completes it to a word from the state it left. Key state is read live, so a press shorter than one frame is not seen as Ctrl (it stays a one-character step); the lab's frames take up to seconds, so its key holds are 5 s, and earlier runs with shorter holds lost single presses to slow frames. The game does not expose the selection's far end, so whether one character is selected is inferred from Shift and mouse movement. Not exercised: Windows and macOS, a real 60 fps session, Ctrl+Home/End (reasoned to end at the same edge), mouse selection followed by Ctrl+Backspace.
+
 ## Lua, outside the game
 
 - **The game's own interpreter.** `stagehand unit` runs the composer, row, bridge state and relay suites in the installed game's Kahlua. A benchmark harness loads every BetterChat Lua file in that same interpreter and measures frame, keystroke and message costs (see [ui-benchmark.md](ui-benchmark.md)); the relay poll and reader costs are measured the same way (see [bridge-engine.md](bridge-engine.md)).
