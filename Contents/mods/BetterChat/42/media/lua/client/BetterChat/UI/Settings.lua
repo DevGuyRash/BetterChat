@@ -12,7 +12,20 @@ local ID = "BetterChat"
 local RELEASES_URL = "https://github.com/DevGuyRash/BetterChat/releases"
 local GUIDE_URL = "https://github.com/DevGuyRash/BetterChat/blob/main/docs/companion.md"
 
-local LAYOUTS = { "segmented", "chip", "classic" }
+local LAYOUTS = { "segmented", "chip", "classic", "tabs" }
+
+-- The tabs the stream-tabs layout can show, in the engine's stream order (the
+-- order Tab cycles), by the engine's stream ids; "all" is the Everything tab.
+local TAB_CHOICES = {
+	{ id = "all", label = "Everything" },
+	{ id = "say", label = "Say" },
+	{ id = "yell", label = "Shout" },
+	{ id = "whisper", label = "Whisper" },
+	{ id = "faction", label = "Faction" },
+	{ id = "safehouse", label = "Safehouse" },
+	{ id = "general", label = "All (server-wide)" },
+	{ id = "admin", label = "Admin" },
+}
 
 -- The bridge's own record of what this build has verified in a real game.
 local BuildEvidence = require("BetterChat/Bridge/BuildEvidence")
@@ -71,6 +84,22 @@ end
 -- the other one of the two).
 function Settings.keepOpenAfterSend()
 	return value("afterSend") == 2
+end
+
+-- Whether changing the stream on the Everything tab also moves to that
+-- stream's tab (stream tabs layout).
+function Settings.tabsFollow()
+	return value("tabsFollow") == true
+end
+
+-- Which tabs the stream-tabs layout shows: stream id (or "all") to true or false.
+function Settings.tabsShown()
+	local opt = options and options:getOption("tabsShown")
+	local shown = {}
+	for i, choice in ipairs(TAB_CHOICES) do
+		shown[choice.id] = not opt or opt:getValue(i) ~= false
+	end
+	return shown
 end
 
 function Settings.flag(id)
@@ -173,11 +202,27 @@ function Settings.register()
 	local layout = options:addComboBox(
 		"layout",
 		"Input layout",
-		"Segmented: separate boxes for stream, whisper recipient and message.\nStream chip: a stream picker beside one message box.\nClassic: the original single line."
+		"Segmented: separate boxes for stream, whisper recipient and message.\nStream chip: a stream picker beside one message box.\nClassic: the original single line.\nStream tabs: a tab for Everything and one for each stream you can use, above the chat text. The tab you pick is where you send, so there is no stream box, except on Everything."
 	)
 	layout:addItem("Segmented", true)
 	layout:addItem("Stream chip")
 	layout:addItem("Classic")
+	layout:addItem("Stream tabs")
+	options:addTickBox(
+		"tabsFollow",
+		"Stream tabs follow the stream",
+		false,
+		"Stream tabs layout: when you change the stream while on the Everything tab, also go to that stream's tab. Off, Everything stays put (on a stream tab, the tab always follows the stream)."
+	)
+	-- A new id and position-based ticks, like the relay streams below.
+	local tabs = options:addMultipleTickBox(
+		"tabsShown",
+		"Tabs to show",
+		"Stream tabs layout: which tabs get a place in the strip. Untick all but one for a single chat. A stream you cannot use has no tab. Everything also shows while the stream you are sending to has no tab, so a destination is never swapped for another one."
+	)
+	for _, choice in ipairs(TAB_CHOICES) do
+		tabs:addTickBox(choice.label, true)
+	end
 	local after = options:addComboBox(
 		"afterSend",
 		"After sending",
