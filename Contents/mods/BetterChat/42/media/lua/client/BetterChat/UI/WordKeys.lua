@@ -40,6 +40,19 @@ local KEY_LSHIFT, KEY_RSHIFT = 42, 54
 -- 22 frames a second or more Ctrl+arrows work, and below that they go one character.
 local GAP_LIMIT_MS = 45
 
+-- The clock the gap rule reads: the game's, except that the lab (whose frames take seconds, so
+-- on the game's own clock every word key would fall back) can lend it one that counts 16 ms a
+-- drawn frame, as a 60 fps game would see. Nothing else replaces it. It is not a limit: the 45
+-- ms above is the same either way.
+local clock = function()
+	return getTimestampMs()
+end
+function WordKeys.setClock(fn)
+	clock = fn or function()
+		return getTimestampMs()
+	end
+end
+
 -- What was down at the last two looks, whether the last look's gap was wide, when it was, and
 -- whether Ctrl was down at it and the look before (the evidence a deletion can lean on).
 local h1 =
@@ -105,7 +118,7 @@ local function deletionEvidence(entry)
 	if not (ctrlTied and ctrlDown() and entry:isFocused()) or lastGap or lastAt == nil then
 		return false
 	end
-	if getTimestampMs() - lastAt > GAP_LIMIT_MS then
+	if clock() - lastAt > GAP_LIMIT_MS then
 		return false
 	end
 	return not (isMouseButtonDown(0) or shiftAny())
@@ -260,7 +273,7 @@ function WordKeys.poll(message, name, search)
 		ctrlTied = false
 		return
 	end
-	local now = getTimestampMs()
+	local now = clock()
 	local ctrl = ctrlDown()
 	local raw = shiftRaw()
 	local shift = shiftAny()

@@ -766,19 +766,17 @@ end)
 
 -- The word keys decide from how far apart the game's looks at the keyboard are: a press that
 -- could fall between two of them unseen rules the evidence out (45 ms, so below about 22 frames
--- a second Ctrl+arrows go one character). The lab's own frames take seconds, so on the real
+-- a second Ctrl+arrows go one character). The lab's own frames take seconds, so on the game's
 -- clock every word key falls back, which the first steps of the suite check. `bc-wclock frames`
--- then makes the clock count 16 ms per drawn frame, as a 60 fps game would see it, for the rest
--- (the lab's keys are held for seconds, so no press can hide in a gap here); `bc-wclock real`
--- puts the game's clock back.
-local realNow
+-- then lends the word keys (and only them: replacing the game's clock stalls Stagehand) a clock
+-- that counts 16 ms per drawn frame, as a 60 fps game would see it, for the rest; the lab's
+-- keys are held for seconds, so no press can hide in a gap here. `bc-wclock real` takes it back.
 verb("wclock", function(args)
+    local WordKeys = require("BetterChat/UI/WordKeys")
     if args[1] == "frames" then
-        realNow = realNow or getTimestampMs
-        getTimestampMs = function() return frames * 16 end
-    elseif realNow then
-        getTimestampMs = realNow
-        realNow = nil
+        WordKeys.setClock(function() return frames * 16 end)
+    else
+        WordKeys.setClock(nil)
     end
     return "clock " .. args[1]
 end)
