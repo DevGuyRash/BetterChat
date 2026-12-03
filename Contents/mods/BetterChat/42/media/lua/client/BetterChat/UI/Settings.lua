@@ -67,6 +67,12 @@ function Settings.keptLines()
 	return History.SIZES[value("keptLines") or 1] or History.SIZES[1]
 end
 
+-- Whether Enter keeps the chat open for another message (Shift+Enter does
+-- the other one of the two).
+function Settings.keepOpenAfterSend()
+	return value("afterSend") == 2
+end
+
 function Settings.flag(id)
 	return value(id) == true
 end
@@ -172,6 +178,13 @@ function Settings.register()
 	layout:addItem("Segmented", true)
 	layout:addItem("Stream chip")
 	layout:addItem("Classic")
+	local after = options:addComboBox(
+		"afterSend",
+		"After sending",
+		"Close the chat: Enter sends and returns you to the game at once.\nKeep it open: Enter sends and leaves you typing the next message.\nHold Shift while pressing Enter to do the other one."
+	)
+	after:addItem("Close the chat", true)
+	after:addItem("Keep the chat open for another message")
 
 	options:addTitle("Notifications")
 	options:addTickBox("toastMentions", "Pop up mentions while the chat is faded", true)

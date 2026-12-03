@@ -1,7 +1,18 @@
 name = "An ordinary player resolves a whisper before dispatch"
 
+# The chooser opens when a pasted /w line could name two accounts. It has no
+# default row, so the first Enter is consumed by the chooser (the engine never
+# sees it): the scenario walks the keyboard path through the widget instead.
 [[step]]
-send = '''client2 lua local c=ISChat.instance; c:focus(); assert(BetterChat.setInputMode("classic")); BetterChat.snapshot("author", {["labplayer1 meet"]=1}); local e=c.textEntry; e:setText("/w labplayer1 meet outside"); e:onTextChange(); e:onCommandEntered(); assert(BetterChat.lastResult=="ambiguous-recipient"); assert(e:getInternalText()=="/w labplayer1 meet outside"); assert(#BetterChat.history("whisper")==0); local d=BetterChat.composition(); assert(d.recipientSplits[1]=="labplayer1" and d.recipientSplits[2]=="labplayer1 meet"); assert(BetterChat.chooseRecipient(d.message,"labplayer1")); assert(e:getInternalText()=='/w "labplayer1" meet outside'); e:onCommandEntered(); return BetterChat.lastResult'''
+send = '''client2 lua local c=ISChat.instance; c:focus(); assert(BetterChat.setInputMode("classic")); BetterChat.snapshot("author", {["labplayer1 meet"]=1}); local e=c.textEntry; e:setText("/w labplayer1 meet outside"); e:onTextChange(); local d=BetterChat.composition(); assert(d.recipientSplits and d.recipientSplits[1]=="labplayer1" and d.recipientSplits[2]=="labplayer1 meet"); assert(not BetterChat.canSend()); return "chooser open for " .. #d.recipientSplits .. " accounts"'''
+expect = "chooser open for 2 accounts"
+
+[[step]]
+send = '''client2 lua local e=ISChat.instance.textEntry; e:onCommandEntered(); assert(#BetterChat.history("whisper")==0, "an unchosen Enter sent"); assert(e:getInternalText()=="/w labplayer1 meet outside"); assert(BetterChat.composition().recipientSplits, "the split was resolved without a choice"); e:onPressDown(); require("BetterChat/UI/Composer").sampleEnter(true); e:onCommandEntered(); assert(#BetterChat.history("whisper")==0, "choosing sent"); local d=BetterChat.composition(); assert(not d.recipientSplits and d.recipient=="labplayer1" and d.message=="meet outside"); assert(e:getInternalText()=='/w "labplayer1" meet outside'); return "chose labplayer1 with the keyboard, nothing sent"'''
+expect = "chose labplayer1 with the keyboard, nothing sent"
+
+[[step]]
+send = '''client2 lua local e=ISChat.instance.textEntry; e:onCommandEntered(); return BetterChat.lastResult'''
 expect = "handed-to-game"
 
 [[step]]

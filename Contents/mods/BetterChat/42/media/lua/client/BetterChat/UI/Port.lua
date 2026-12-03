@@ -60,8 +60,24 @@ end
 
 -- Completion for a recipient fragment. `step` is 1 (Tab), -1 (Shift+Tab) or
 -- 0 (preview only). Returns the chosen username or nil.
-function Port.complete(fragment, step)
-	return call("complete", fragment, step)
+function Port.confirmedCount()
+	return call("confirmedCount") or 0
+end
+function Port.complete(fragment, step, seed)
+	return call("complete", fragment, step, seed)
+end
+-- The suggestion for a fragment: name, and true when it only starts a word.
+function Port.suggest(fragment)
+	return call("suggest", fragment)
+end
+-- All completion candidates for a fragment, and whether the first is exact.
+function Port.candidates(fragment)
+	return call("candidates", fragment)
+end
+-- Refresh who is online (throttled by the engine); returns a number that
+-- changes whenever the set of known names does.
+function Port.rosterTick()
+	return call("rosterTick") or 0
 end
 function Port.resetCompletion()
 	return call("resetCompletion")

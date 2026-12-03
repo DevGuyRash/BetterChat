@@ -73,7 +73,19 @@ local function exercise(existing)
 		return true
 	end
 	Capability = {}
-	Keyboard = { KEY_TAB = 15 }
+	-- Keyboard.isKeyDown reads the real key state; the global isKeyDown reads
+	-- false while a text box has focus, so nothing here may use it.
+	Keyboard = {
+		KEY_TAB = 15,
+		KEY_LSHIFT = 42,
+		KEY_RSHIFT = 54,
+		isKeyDown = function(key)
+			return SHIFT == true and (key == 42 or key == 54)
+		end,
+	}
+	isKeyDown = function()
+		error("the global isKeyDown is blind while a text box is focused")
+	end
 	getTimestampMs = function()
 		return now
 	end
@@ -614,6 +626,65 @@ local function exercise(existing)
 	assert(B.setComposition(pending))
 	local settled = B.composition()
 	assert(settled.recipient == "Carol" and settled.message == "Bob meet outside" and settled.recipientSplits == nil)
+	c:focus()
+	-- Tab goes to the next stream and Shift+Tab back to the previous one: walk
+	-- forward once around the ring, then walk it backwards.
+	B.setComposition({ stream = "say", recipient = "", message = "" })
+	typeText("")
+	local ring = { "say" }
+	repeat
+		pressTab()
+		local stream = B.composition().stream
+		if stream ~= "say" then
+			ring[#ring + 1] = stream
+		end
+	until B.composition().stream == "say"
+	assert(#ring >= 3)
+	SHIFT = true
+	for i = #ring, 2, -1 do
+		pressTab()
+		assert(B.composition().stream == ring[i], table.concat(ring, ",") .. " at " .. i .. " got " .. B.composition().stream)
+	end
+	pressTab()
+	SHIFT = false
+	assert(B.composition().stream == "say")
+
+	-- Enter closes the chat or keeps it open as the setting says, Shift does the
+	-- other; a refused send never closes it.
+	local keepSetting = false
+	B.keepOpen = function()
+		return keepSetting
+	end
+	B.setComposition({ stream = "faction", recipient = "", message = "" })
+	keepSetting = true
+	now = 200000
+	typeText("one")
+	entry:onCommandEntered()
+	assert(faction == "one" and ISChat.focused and text == "")
+	now = 204000
+	typeText("two")
+	SHIFT = true
+	entry:onCommandEntered()
+	SHIFT = false
+	assert(faction == "two" and not ISChat.focused)
+	c:focus()
+	keepSetting = false
+	now = 208000
+	typeText("three")
+	SHIFT = true
+	entry:onCommandEntered()
+	SHIFT = false
+	assert(faction == "three" and ISChat.focused and text == "")
+	now = 212000
+	typeText("four")
+	entry:onCommandEntered()
+	assert(faction == "four" and not ISChat.focused)
+	c:focus()
+	typeText("five")
+	SHIFT = false
+	entry:onCommandEntered()
+	assert(B.lastResult == "slow-mode" and ISChat.focused and text == "five")
+	B.keepOpen = nil
 end
 exercise(true)
 exercise(false)

@@ -55,7 +55,7 @@ local function commandFor(name)
 end
 
 -- The roster section for a name: the freshest observation's source.
-local function sourceOf(row)
+function Bind.sourceOf(row, now)
 	local best, at = "author", -1
 	for source, t in pairs(row.sources or {}) do
 		if t > at then
@@ -64,6 +64,12 @@ local function sourceOf(row)
 	end
 	if best == "author" then
 		return "seen"
+	end
+	-- A scoreboard reply that has gone stale no longer says the name is online.
+	-- The name falls back to its remaining evidence: seen in chat, or, when the
+	-- scoreboard was the only evidence, listed earlier.
+	if not BetterChatRoster.confirmedOnline(row.sources, now) then
+		return row.sources and row.sources.author and "seen" or "listed"
 	end
 	return best
 end
@@ -100,6 +106,17 @@ local function compose(changes)
 	BetterChat.setComposition(d)
 end
 
+-- The words a typed letter may start for a stream, built once per stream.
+local namesFor = {}
+local function streamNames(name)
+	local names = namesFor[name]
+	if not names then
+		names = { name, (string.gsub(commandFor(name) or "", "^/", "")) }
+		namesFor[name] = names
+	end
+	return names
+end
+
 local api = {}
 
 function api.streams()
@@ -114,6 +131,9 @@ function api.streams()
 				id = s.name,
 				label = LABELS[s.name],
 				command = commandFor(s.name),
+				-- Other words a typed letter may start: the stream's id and
+				-- command word ("yell" for the stream labelled "Shout").
+				names = streamNames(s.name),
 				available = s.available,
 				reason = Bind.reason(s.reason),
 			}
@@ -139,7 +159,8 @@ function api.composition()
 end
 
 function api.setStream(id)
-	compose({ stream = id })
+	-- The engine pre-fills the last whisper partner when this becomes a whisper.
+	return BetterChat.selectStream(id)
 end
 function api.setRecipient(name)
 	local d = BetterChat.composition()
@@ -157,13 +178,37 @@ function api.setText(text)
 	compose({ message = text or "" })
 end
 
-function api.complete(fragment, step)
+function api.complete(fragment, step, seed)
 	if not fragment or fragment == "" then
 		return nil
 	end
 	-- The engine ranks candidates once; step 0 previews exactly what the next
 	-- Tab will pick without moving the cycle.
-	return BetterChat.cycle(fragment, step)
+	return BetterChat.cycle(fragment, step, seed)
+end
+
+-- The name to show as a suggestion for what was typed, and whether it only
+-- matches the start of a later word (so it does not extend the typed text).
+function api.suggest(fragment)
+	return BetterChat.suggest(fragment)
+end
+
+-- Candidates for a fragment and whether the first is exactly the fragment.
+function api.candidates(fragment)
+	return BetterChat.candidates(fragment)
+end
+
+-- Poll the game for who is online (the engine throttles the work) and say
+-- whether the set of known names changed since `seen`; returns the new version.
+function api.rosterTick()
+	if BetterChat.refreshRoster then
+		BetterChat.refreshRoster()
+	end
+	return BetterChat.rosterVersion()
+end
+
+function api.confirmedCount()
+	return BetterChat.confirmedCount(getTimestampMs())
 end
 
 function api.resetCompletion()
@@ -177,7 +222,7 @@ function api.roster(query)
 	for _, r in ipairs(BetterChat.roster(query, "recent")) do
 		rows[#rows + 1] = {
 			username = r.name,
-			source = sourceOf(r),
+			source = Bind.sourceOf(r, now),
 			seenAgo = r.lastSeen and math.max(0, math.floor((now - r.lastSeen) / 1000)) or nil,
 			pinned = pinned[r.name] == true,
 			recent = recent[r.name] == true,

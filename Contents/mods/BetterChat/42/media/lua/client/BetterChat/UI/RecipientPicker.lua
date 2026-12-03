@@ -15,6 +15,7 @@ local SECTIONS = {
 	{ id = "online", title = "ONLINE" },
 	{ id = "nearby", title = "NEARBY" },
 	{ id = "seen", title = "SEEN IN CHAT" },
+	{ id = "listed", title = "LISTED EARLIER" },
 }
 
 local function sectionOf(entry)
@@ -29,6 +30,9 @@ local function sectionOf(entry)
 	end
 	if entry.source == "nearby" then
 		return "nearby"
+	end
+	if entry.source == "listed" then
+		return "listed"
 	end
 	return "seen"
 end
@@ -84,7 +88,7 @@ local function buildRows(query, picker)
 				rows[#rows + 1] = {
 					key = e.username,
 					username = e.username,
-					label = '"' .. e.username .. '"',
+					label = e.username,
 					hint = hintFor(e),
 					disabled = problem ~= nil,
 					reason = problem,
@@ -108,7 +112,7 @@ end
 -- Open a picker anchored to `anchor` (an ISUIElement). `onPick(username)`
 -- receives the choice; typing a name nobody knows and pressing Enter uses it
 -- as typed, because the roster can be incomplete.
-function RecipientPicker.open(anchor, initialQuery, onPick, onClose)
+function RecipientPicker.open(anchor, initialQuery, onPick, onClose, freshEnter)
 	local t = Theme.get()
 	local fh = getTextManager():getFontHeight(t.font)
 	local searchH = fh + 10
@@ -144,6 +148,9 @@ function RecipientPicker.open(anchor, initialQuery, onPick, onClose)
 	popup:initialise()
 	popup:instantiate()
 
+	-- Exposed so the lab can read the rows and the search box's focus.
+	picker.popup, picker.search = popup, search
+
 	function picker:refresh()
 		popup:setRows(buildRows(search:getInternalText() or "", picker))
 	end
@@ -166,6 +173,10 @@ function RecipientPicker.open(anchor, initialQuery, onPick, onClose)
 		popup:move(1)
 	end
 	search.onCommandEntered = function()
+		-- A held Enter repeats; only the press itself picks.
+		if freshEnter and not freshEnter() then
+			return
+		end
 		if not popup:activate() then
 			local typed = search:getInternalText()
 			if typed and typed ~= "" and not Port.recipientProblem(typed) then

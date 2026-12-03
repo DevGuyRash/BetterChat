@@ -12,7 +12,22 @@ use std::{
 };
 
 type Result<T> = std::result::Result<T, Box<dyn Error>>;
-const PLAYER_SCENES: [&str; 3] = ["composer", "stream-menu", "recipient-picker"];
+const PLAYER_SCENES: [&str; 12] = [
+    "composer",
+    "stream-menu",
+    "recipient-picker",
+    "tab-say",
+    "tab-whisper-empty",
+    "name-filled",
+    "name-suggest",
+    "name-selected",
+    "name-long",
+    "name-200",
+    "stream-focused",
+    "picker-after-pick",
+];
+// The pre-filled name needs a real whisper partner, so the peer suite captures it.
+const PEER_SCENES: [&str; 1] = ["tab-whisper-prefilled"];
 const SCROLL_SCENES: [&str; 6] = [
     "scroll-bar",
     "scroll-ends",
@@ -90,6 +105,7 @@ fn flag(v: &Value) -> bool {
 fn scenes(suite: &str) -> &'static [&'static str] {
     match suite {
         "player" => &PLAYER_SCENES,
+        "peer" => &PEER_SCENES,
         "scroll" => &SCROLL_SCENES,
         _ => &[],
     }
@@ -146,6 +162,78 @@ fn capture(dir: &Path, display: &str, scene: &str) -> Result<()> {
     Ok(())
 }
 
+/// Run one host input action for the client: real key presses or a real mouse click on the
+/// client's private X display, so the scenario drives the game the way a player does.
+fn composer_input(display: &str, event: &Value) -> Result<()> {
+    display
+        .strip_prefix(':')
+        .ok_or("expected a local X display")?
+        .parse::<u32>()?;
+    // Held keys do not auto-repeat unless a step asks for it (a repeat would switch streams
+    // twice): set it on the client's private display. A missing xset only means the shorter
+    // holds below matter more.
+    let repeat = event["repeat_on"].as_f64() == Some(1.0);
+    let _ = Command::new("xset")
+        .env("DISPLAY", display)
+        .args(["r", if repeat { "on" } else { "off" }])
+        .status();
+    let hold = event["hold"]
+        .as_f64()
+        .unwrap_or(1.0)
+        .clamp(0.2, 5.0)
+        .to_string();
+    let mut command = Command::new("timeout");
+    command.env("DISPLAY", display).args(["120", "xdotool"]);
+    if event["kind"] == "bc-keys-ready" {
+        // Stagehand turns the spaces of an event's text into underscores ("z a t" arrives as
+        // "z_a_t", which xdotool would take for one unknown key); key names here have none.
+        let keys = event["keys"].as_str().ok_or("missing keys")?.replace('_', " ");
+        let tokens: Vec<&str> = keys.split_whitespace().collect();
+        let valid = |k: &&str| {
+            !k.is_empty()
+                && k.chars()
+                    .all(|c| c.is_ascii_alphanumeric() || c == '+' || c == '_')
+        };
+        if tokens.is_empty() || tokens.len() > 40 || !tokens.iter().all(valid) {
+            return Err("refused key list".into());
+        }
+        // The game reads key state once per frame and the lab renders at a few frames a second,
+        // so each key is held for a second (auto-repeat is off) and a
+        // modifier is down well before its key: an instant tap can be missed entirely, and a
+        // Shift pressed together with Tab can be read as not held.
+        for token in tokens {
+            let parts: Vec<&str> = token.split('+').collect();
+            let (key, mods) = parts.split_last().ok_or("empty key")?;
+            for m in mods {
+                command.args(["keydown", m, "sleep", "0.8"]);
+            }
+            command.args(["keydown", key, "sleep", &hold, "keyup", key]);
+            for m in mods.iter().rev() {
+                command.args(["keyup", m]);
+            }
+            command.args(["sleep", "0.2"]);
+        }
+    } else {
+        let x = event["x"].as_f64().ok_or("missing x")? as u64;
+        let y = event["y"].as_f64().ok_or("missing y")? as u64;
+        if x > 4000 || y > 4000 {
+            return Err("click outside the display".into());
+        }
+        // Let the game see the pointer there for a few frames before the click lands.
+        command.args(["mousemove", &x.to_string(), &y.to_string(), "sleep", "1.0"]);
+        if event["move_only"].as_f64() != Some(1.0) {
+            // Hold the button for half a second: the game reads the button state once per frame,
+            // and an instant press and release between two frames is never seen.
+            command.args(["mousedown", "1", "sleep", "1.0", "mouseup", "1"]);
+        }
+    }
+    let status = command.status()?;
+    if !status.success() {
+        return Err(format!("xdotool failed: {status}").into());
+    }
+    Ok(())
+}
+
 #[derive(Default)]
 struct Screens {
     offset: u64,
@@ -174,6 +262,18 @@ impl Screens {
                     .as_str()
                     .ok_or("missing spawn display")?
                     .into();
+            }
+            if (event["kind"] == "bc-keys-ready" || event["kind"] == "bc-click-ready")
+                && event["source"] == "client0"
+            {
+                // Stagehand serialises Lua numbers as floats (1.0), so read the id as one.
+                let id = event["id"].as_f64().ok_or("missing input id")? as u64;
+                let result = composer_input(&self.display, &event);
+                let ack = dir.join(format!("client0-cache/Lua/bc-input-{id}.txt"));
+                let tmp = ack.with_extension("tmp");
+                fs::write(&tmp, if result.is_ok() { "sent\n" } else { "failed\n" })?;
+                fs::rename(tmp, ack)?;
+                result?;
             }
             if event["kind"] == "bc-shot-ready" && event["source"] == "client0" {
                 let scene = event["scene"].as_str().ok_or("missing screenshot name")?;
@@ -241,9 +341,20 @@ fn check_lua(dir: &Path, clients: usize) -> Result<()> {
         for suffix in ["-full.log", ".log"] {
             let path = dir.join(format!("client{client}{suffix}"));
             let log = File::open(&path)?;
-            for (index, line) in BufReader::new(log).split(b'\n').enumerate() {
-                let bytes = line?;
-                let line = String::from_utf8_lossy(&bytes);
+            let lines: Vec<String> = BufReader::new(log)
+                .split(b'\n')
+                .map(|l| l.map(|bytes| String::from_utf8_lossy(&bytes).into_owned()))
+                .collect::<std::io::Result<_>>()?;
+            for (index, line) in lines.iter().enumerate() {
+                // Once the server has kicked a client (the peer suite does, to see a player
+                // leave), vanilla's own version watermark fails every frame without a connection.
+                if line.contains("STACK TRACE")
+                    && lines[index + 1..lines.len().min(index + 4)]
+                        .iter()
+                        .any(|l| l.contains("ISVersionWaterMark"))
+                {
+                    continue;
+                }
                 // Vanilla logs this map-data diagnostic at startup even without BetterChat.
                 if line.contains("Lua(Vanilla).handleMannequinZone")
                     && line.contains("Mannequin zone missing properties")
@@ -325,11 +436,9 @@ pub fn run(suite: Option<&str>) -> Result<()> {
     };
     let mut capture_error = false;
     let status = loop {
-        if suite == "player" || suite == "scroll" {
-            if let Err(e) = screens.poll(&dir) {
-                eprintln!("Screenshot monitor: {e}");
-                capture_error = true;
-            }
+        if let Err(e) = screens.poll(&dir) {
+            eprintln!("Screenshot monitor: {e}");
+            capture_error = true;
         }
         if let Some(status) = child.try_wait()? {
             break status;

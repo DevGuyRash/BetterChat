@@ -24,6 +24,25 @@ Each number is the median of five JVMs' batch means after the roster change. Tim
 
 The small frame differences are within run-to-run variation. For example, the large whisper frame ranged from 95 to 545 µs and the same frame with three toasts ranged from 103 to 636 µs. The empty Lua callback loop had a median of 1.3 µs per iteration. All figures include loop and instrumentation overhead. The individual batch sizes, CPU and elapsed times, and allocations for all 280 measurements are in the [raw results](../tests/ui-bench/build-42.22.2.tsv).
 
+## Composer row keyboard and focus work
+
+A paired run of main (before the keyboard, focus and name-box work, but with the scroll widgets) against this branch, five repetitions per size on a busy machine, medians of the batch means (CPU µs per operation, the range is the minimum to the maximum of the five):
+
+| Operation | Typical before | Typical after | Large before | Large after |
+|---|---:|---:|---:|---:|
+| Say frame | 49 (48–68) | 64 (61–125) | 48 (47–78) | 91 (62–399) |
+| Whisper frame, measured again after the first | not measured | 85 (77–96) | not measured | 83 (71–94) |
+| Whisper frame, name box focused (new) | not measured | 93 (91–122) | not measured | 97 (89–98) |
+| Whisper frame, 50-letter name cut with an ellipsis (new) | not measured | 94 (89–127) | not measured | 91 (81–97) |
+| Whisper frame with the scroll widgets | 127 (103–135) | 124 (106–128) | 98 (97–135) | 107 (94–110) |
+| Whisper frame with three toasts | 133 (123–148) | 145 (118–161) | 132 (106–140) | 118 (103–141) |
+| Type a letter in the message body | 13 | 13 | 14 | 13 |
+| Recipient edit, narrow prefix | 57 | 61 | 374 | 404 |
+| Recipient edit, no matches (now also tries word-start names) | 41 | 47 | 368 | 378 |
+| Rank the whole roster by recency | 136 | 133 | 2,135 | 2,390 |
+
+The first whisper frame measured in a JVM is slow after the change (median 248 µs typical and 300 large, against 78 and 70 before; its minimum is 80), but the identical frame measured again straight after is 85 and 83, about 10 to 15 µs above before; the first measurement is the JVM still compiling the interpreter for the new paths, which the 150 ms warm-up does not always cover. The per-frame work grew by about 20 to 40 bytes and a few dozen Lua calls (the single-caret check, the arrow-key edge check, the Enter release check, the chat text and click-catcher placement). The name box focused, which adds the arrow-key edge check and the once-a-second roster follow, costs about the same as an unfocused whisper frame. A clipped name costs the same as an unclipped one because the fitted text is cached per name, width and font; the stream box's width is compared label by label without building a string. A frame costs well under 1 % of a 16.7 ms budget either way.
+
 ## Roster ranking
 
 The installed game's `stdlib.lua` implements comparator-based `table.sort` in Lua with the left element as the pivot. A separate untimed run counted calls inside the actual ranking comparator. For the ordered large fixture it made 73,536 comparisons for 384 matching player names, exactly 384 × 383 / 2. Ranking all 512 distinct players and authors took 110,591 comparisons. The replacement merge sort checks whether adjacent sorted halves are already in order and reuses one scratch table per search. It took 383 and 639 comparisons respectively. The ranking rules for partner history, recency, folded names and exact names are shared across both measurements.

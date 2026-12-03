@@ -11,6 +11,15 @@ local confirmedTypes = { say = "say", shout = "shout", general = "general" }
 local sequence, cycle, cursor = 0, {}, 0
 local mentionWords = {}
 local streams = {}
+-- Bumped whenever the set of known names changes, so widgets showing names
+-- can tell stale from current without comparing lists every frame.
+local rosterVersion = 0
+-- Moves on any change to what ranks names (a roster, a time stamp, a whisper sent),
+-- so a remembered suggestion never outlives the order it came from.
+local rankVersion = 0
+-- The game's clock, bound with the send gate; the pre-fill needs it to tell a
+-- fresh scoreboard reply from a stale one.
+local clock = nil
 
 local function copyDraft(d)
 	local copy = { stream = d.stream, recipient = d.recipient, message = d.message }
@@ -101,8 +110,91 @@ function B.chooseRecipient(raw, name)
 	return false
 end
 
+local function sameNames(a, b)
+	local count = 0
+	for name in pairs(a) do
+		if not b[name] then
+			return false
+		end
+		count = count + 1
+	end
+	for _ in pairs(b) do
+		count = count - 1
+	end
+	return count == 0
+end
+
 function B.snapshot(source, names)
+	if not sources[source] or not sameNames(sources[source], names) then
+		rosterVersion = rosterVersion + 1
+	end
+	rankVersion = rankVersion + 1
 	sources[source] = names
+end
+
+function B.rosterVersion()
+	return rosterVersion
+end
+
+-- The most recent whisper partner, when confirmed online: in the nearby list as
+-- of now, or in a scoreboard reply no older than BetterChatRoster.SCOREBOARD_FRESH_MS. Otherwise
+-- nil. Only whispers the game accepted from this player count, plus incoming
+-- ones once the engine classifies them (it does not yet, so none do).
+-- See BetterChatRoster.lastPartner.
+function B.lastWhisperPartner()
+	if B.refreshRoster then
+		B.refreshRoster()
+	end
+	local online = {}
+	for name in pairs(sources.nearby) do
+		online[name] = true
+	end
+	if clock then
+		local now = clock()
+		for name, at in pairs(sources.scoreboard) do
+			if now - at <= BetterChatRoster.SCOREBOARD_FRESH_MS then
+				online[name] = true
+			end
+		end
+	end
+	return BetterChatRoster.lastPartner(histories.whisper, observed, online)
+end
+
+-- Fill an empty whisper recipient with the last partner. Never replaces a
+-- recipient that is there and never touches a pending split.
+function B.prefillRecipient(d)
+	if d.stream == "whisper" and d.recipient == "" and not d.recipientSplits then
+		d.recipient = B.lastWhisperPartner() or ""
+	end
+	return d
+end
+
+-- A stream the player picked (chip, drop-up, Tab, stream box). Becoming a
+-- whisper pre-fills the last partner. Returns what setComposition returns.
+function B.selectStream(name)
+	local d = B.composition()
+	local becomes = name == "whisper" and d.stream ~= "whisper"
+	d.stream = name
+	if becomes then
+		B.prefillRecipient(d)
+	end
+	return B.setComposition(d)
+end
+
+-- How many names are confirmed online at `now` (nearby, or a fresh scoreboard
+-- reply). It changes as time passes without any new roster, which is how an open
+-- picker learns that a name stopped being confirmed.
+function B.confirmedCount(now)
+	local count = 0
+	for _ in pairs(sources.nearby) do
+		count = count + 1
+	end
+	for name, at in pairs(sources.scoreboard) do
+		if not sources.nearby[name] and now - at <= BetterChatRoster.SCOREBOARD_FRESH_MS then
+			count = count + 1
+		end
+	end
+	return count
 end
 
 function B.roster(prefix, order)
@@ -117,12 +209,31 @@ end
 function B.resetSession()
 	sources = { nearby = {}, scoreboard = {}, author = {} }
 	histories, observed, authorOrder = {}, {}, {}
+	rosterVersion = rosterVersion + 1
+	rankVersion = rankVersion + 1
 	B.resetCycle()
 	setDraft({ stream = "say", recipient = "", message = "" })
 end
 
+-- The ranked names starting with `prefix`, from every source and the whispers
+-- sent. A fresh lookup each time; the Tab cycle and the suggestion each keep
+-- their own copy so one never disturbs the other.
+local function completionRows(prefix)
+	local partners, attemptedAt = {}, {}
+	for i, attempt in ipairs(histories.whisper or {}) do
+		if attempt.outcome == "handed-to-game" then
+			partners[attempt.recipient] = i
+			attemptedAt[attempt.recipient] = attempt.at
+		end
+	end
+	B.refreshRoster()
+	local completionSources =
+		{ nearby = sources.nearby, scoreboard = sources.scoreboard, author = sources.author, partner = attemptedAt }
+	return BetterChatRoster.search(completionSources, prefix, "recent", partners)
+end
+
 local function matches(prefix)
-	local refresh = prefix ~= cycle.prefix or #cycle.rows == 0
+	local refresh = prefix ~= cycle.prefix or #cycle.rows == 0 or cycle.version ~= rosterVersion
 	if not refresh and cursor == 0 and cycle.rows[1].name ~= prefix then
 		for _, names in pairs(sources) do
 			if names[prefix] then
@@ -132,18 +243,19 @@ local function matches(prefix)
 		end
 	end
 	if refresh then
-		local partners, attemptedAt = {}, {}
-		for i, attempt in ipairs(histories.whisper or {}) do
-			if attempt.outcome == "handed-to-game" then
-				partners[attempt.recipient] = i
-				attemptedAt[attempt.recipient] = attempt.at
+		-- A refresh because the roster changed keeps Tab where it is when the
+		-- name it stands on is still a candidate for the same prefix.
+		local standing = prefix == cycle.prefix and cursor > 0 and cycle.rows[cursor] and cycle.rows[cursor].name
+		cycle = { prefix = prefix, rows = completionRows(prefix), version = rosterVersion }
+		cursor = 0
+		if standing then
+			for i, row in ipairs(cycle.rows) do
+				if row.name == standing then
+					cursor = i
+					break
+				end
 			end
 		end
-		B.refreshRoster()
-		local completionSources =
-			{ nearby = sources.nearby, scoreboard = sources.scoreboard, author = sources.author, partner = attemptedAt }
-		cycle = { prefix = prefix, rows = BetterChatRoster.search(completionSources, prefix, "recent", partners) }
-		cursor = 0
 	end
 	return cycle.rows
 end
@@ -156,18 +268,69 @@ function B.candidates(prefix)
 	return names, names[1] ~= nil and names[1] == prefix
 end
 
-function B.cycle(prefix, step)
+-- The one name to suggest for what was typed: the best name that starts with
+-- it, otherwise the best in which it starts a word ("zat" suggests "Luca Zat"),
+-- otherwise nothing. The second result is true for a word-start suggestion.
+-- Suggesting never moves the Tab cycle.
+local suggestions, suggestionCount, suggestionVersion = {}, 0, -1
+function B.suggest(fragment)
+	fragment = fragment or ""
+	if fragment == "" then
+		return nil
+	end
+	-- Remembered per fragment (a few, until the names change), so retyping or
+	-- deleting a letter does not rescan the roster.
+	if suggestionVersion ~= rankVersion or suggestionCount >= 16 then
+		suggestions, suggestionCount, suggestionVersion = {}, 0, rankVersion
+	end
+	local cached = suggestions[fragment]
+	if cached == nil then
+		local rows = completionRows(fragment)
+		local loose = false
+		if not rows[1] then
+			rows = BetterChatRoster.search(
+				{ nearby = sources.nearby, scoreboard = sources.scoreboard, author = sources.author },
+				fragment,
+				"recent",
+				nil,
+				true
+			)
+			loose = true
+		end
+		cached = rows[1] and { name = rows[1].name, loose = loose } or false
+		suggestions[fragment] = cached
+		suggestionCount = suggestionCount + 1
+	end
+	if cached then
+		return cached.name, cached.loose
+	end
+	return nil, false
+end
+
+-- `seed` is the name the player is looking at as a suggestion: the first Tab
+-- of a session takes exactly that name, whatever the ranking has done since.
+function B.cycle(prefix, step, seed)
 	local rows = matches(prefix or "")
 	if #rows == 0 then
 		return nil
 	end
 	local index
-	if cursor == 0 and (step ~= -1 or rows[1].folded == (prefix or ""):lower()) then
-		index = 1
-	elseif step == -1 then
-		index = cursor <= 1 and #rows or cursor - 1
-	else
-		index = cursor % #rows + 1
+	if cursor == 0 and step == 1 and seed then
+		for i, row in ipairs(rows) do
+			if row.name == seed then
+				index = i
+				break
+			end
+		end
+	end
+	if not index then
+		if cursor == 0 and (step ~= -1 or rows[1].folded == (prefix or ""):lower()) then
+			index = 1
+		elseif step == -1 then
+			index = cursor <= 1 and #rows or cursor - 1
+		else
+			index = cursor % #rows + 1
+		end
 	end
 	if step ~= 0 then
 		cursor = index
@@ -238,12 +401,15 @@ function B.observe(record, username, character)
 	local name = record.author
 	if name and name ~= "" and not record.serverAlert and not record.serverAuthor and not record.fromDiscord then
 		if not sources.author[name] then
+			rosterVersion = rosterVersion + 1
+			rankVersion = rankVersion + 1
 			if #authorOrder == 128 then
 				sources.author[table.remove(authorOrder, 1)] = nil
 			end
 			authorOrder[#authorOrder + 1] = name
 		end
 		sources.author[name] = record.at
+		rankVersion = rankVersion + 1
 	end
 end
 
@@ -274,6 +440,7 @@ end
 function B.bindSend(chatStreams, policyFor, dispatch, now, onLocalSend)
 	assert(not B.send, "send gate already installed")
 	streams = chatStreams
+	clock = now
 	function B.canSend()
 		local wire, reason = C.payload(draft, policyFor(draft.stream))
 		return wire ~= nil, reason
@@ -330,6 +497,11 @@ function B.bindSend(chatStreams, policyFor, dispatch, now, onLocalSend)
 		if ok then
 			if onLocalSend then
 				pcall(onLocalSend, d, body)
+			end
+			if d.stream == "whisper" then
+				-- A new partner changes how names rank, so cached suggestions are stale.
+				rosterVersion = rosterVersion + 1
+				rankVersion = rankVersion + 1
 			end
 			B.setComposition({ stream = d.stream, recipient = d.recipient, message = "" })
 			return true, d.outcome, id

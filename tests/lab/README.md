@@ -13,6 +13,10 @@ The lab fixture connects client zero as the ordinary account `Lab [50%] Friend` 
 
 Find `composer.png`, `stream-menu.png` and `recipient-picker.png` beside the player report. The fixture holds each state after rendering until the host acknowledges the capture. The host gets the X display from this run's `display0` spawn event. The peer suite teleports the second ordinary player near the named account, completes its quoted username with Tab, and sends a general message containing the receiver's configured mention word. The receiver checks the actual marked vanilla chat line and the matching engine record.
 
+The player suite also drives the composer row with real input. A `bc-keys` or `bc-click` step asks the host (the `xtask` monitor) to press keys or a mouse button on the client's X display with `xdotool`, holding each for about a second with auto-repeat off, because the game reads key and button state once per frame and the lab draws only a few frames a second. `bc-hold` holds a key with auto-repeat on, for the held-Enter steps. `bc-type` types letters the same way and fails unless they arrive in the focused box (appended, or replacing a selection with `replace`) and the player has not moved. Stagehand turns the spaces in a step's words into underscores, so `bc-keys` turns them back before it hands a key list to `xdotool`. The peer suite adds the last-partner pre-fill with a real roster and a real whisper hand-off. `tab-whisper-prefilled.png` comes from the peer suite, the other new screenshots from the player suite.
+
+The shared lab slot is held by other sessions at times. `LAB_WAIT_MAX=<seconds>` makes the run queue for it instead of exiting 75.
+
 The two TOMLs and `BetterChatLab/` are development fixtures. For the player scenario, use the command above so the screenshot steps have a host to capture and acknowledge them.
 
 ## Scroll bar, jump buttons, keys and history

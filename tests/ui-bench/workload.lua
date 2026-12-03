@@ -56,9 +56,74 @@ for i = 1, retained do
 end
 assert(#B.messages() == retained and #B.roster("") == population * 1.5 + authors)
 
-local chip, field = CHAT.children[1], CHAT.children[2]
+-- The row re-adds its widgets to stay above the chat text, so find them by what they hold.
+local chip, field
+for _, child in ipairs(CHAT.children) do
+	if child.sink then
+		chip = child
+	elseif child.entry and child.ghost == nil and child.picker == nil then
+		field = child
+	end
+end
 local entry = CHAT.textEntry
 assert(chip and field and field.entry and BetterChatUI.attachedTo == CHAT)
+-- Nothing may keep the keyboard in a chat nobody can see: Close and the lock release the
+-- game's own message box when they act, and the tick guard does it for a hidden chat on
+-- the ticks a paused game still runs. The draft stays.
+do
+	local function reset()
+		CHAT.visible, ISChat.focused, entry.focusedFlag = true, true, true
+	end
+	entry.text = "draft kept"
+	CHAT.closeButton.onclick(CHAT)
+	assert(not entry.focusedFlag and entry.text == "draft kept", "Close left the message box focused")
+	reset()
+	CHAT.lockButton.onclick(CHAT)
+	assert(not entry.focusedFlag and entry.text == "draft kept", "the lock left the message box focused")
+	reset()
+	CHAT.visible = false
+	Events.OnTickEvenPaused.fire()
+	assert(not entry.focusedFlag and entry.text == "draft kept", "a paused tick left the hidden chat's box focused")
+	reset()
+	Events.OnTickEvenPaused.fire()
+	assert(entry.focusedFlag, "the guard took the keyboard from a visible, focused chat")
+	entry.text = ""
+end
+-- The Enter latch counts rendered frames, not reflows: after a handoff, one sampled
+-- release seen twice in one frame (a layout update and the prerender) is still one
+-- frame, so the next repeat is refused. Up on two distinct frames releases it.
+do
+	local Composer = require("BetterChat/UI/Composer")
+	local held = false
+	Keyboard.isKeyDown = function()
+		return held
+	end
+	assert(Composer.freshEnter() == true, "the press did not act")
+	held = false
+	Composer.reflow()
+	Composer.sampleEnter()
+	Composer.reflow()
+	assert(Composer.freshEnter() == false, "one frame with Enter up (and a reflow) released the latch")
+	Composer.sampleEnter()
+	Composer.reflow()
+	Composer.sampleEnter()
+	Composer.reflow()
+	assert(Composer.freshEnter() == true, "two frames with Enter up did not release the latch")
+	held = true
+	Composer.sampleEnter()
+	Composer.reflow()
+	Composer.sampleEnter()
+	Composer.reflow()
+	assert(Composer.freshEnter() == false, "a held Enter acted again")
+	held = false
+	Composer.sampleEnter()
+	Composer.reflow()
+	Composer.sampleEnter()
+	Composer.reflow()
+	Keyboard.isKeyDown = function()
+		return false
+	end
+end
 local function draft(stream, recipient, message)
 	assert(B.setComposition({ stream = stream, recipient = recipient, message = message }))
 end
@@ -81,6 +146,25 @@ draft("whisper", "Player 001", string.rep("x", 165))
 measure("whisper-frame", 512, frame, function()
 	assert(field.visible and entry.text:len() == 165)
 end)
+-- The same frame again: tells a slow first measurement (the JVM still compiling the
+-- interpreter for these paths) from a slow frame.
+measure("whisper-frame-second", 512, frame, function()
+	assert(field.visible and entry.text:len() == 165)
+end)
+-- The name box has the keyboard: the single-caret check, the arrow-key edge check and the
+-- roster follow run in every frame, as does the suggestion's drawing.
+entry.focusedFlag, field.entry.focusedFlag = false, true
+draft("whisper", "Player 001", "hello")
+measure("whisper-frame-name-focused", 512, frame, function()
+	assert(field.visible and require("BetterChat/UI/Composer").focusedBox() == "name")
+end)
+field.entry.focusedFlag, entry.focusedFlag = false, true
+-- A name too long for its box, shown cut with an ellipsis: the cut is cached.
+draft("whisper", string.rep("Long Account Name ", 3), "hi")
+measure("whisper-frame-long-name", 512, frame, function()
+	assert(field.visible and field.cut)
+end)
+draft("whisper", "Player 001", string.rep("x", 165))
 -- The scroll bar and both jump buttons shown: the chat's tick, the history
 -- check, the key polling and the three widgets drawn.
 local Scroll = require("BetterChat/UI/Scroll")
@@ -223,7 +307,12 @@ chip.drawText = capture
 field.drawText = capture
 draft("whisper", "Player 001", string.rep("x", 165))
 frame()
-assert(labels["178/200"] and labels["Whisper"] and labels['"'], "whisper frame draw calls")
+-- The count is of what goes on the wire: 165 body characters, the 10-letter name,
+-- one separator and two quotes for the space in "Player 001". The name itself is
+-- plain: no quote marks are drawn around it.
+assert(labels["178/200"], "character count draw call")
+assert(labels["Whisper"], "stream label draw call")
+assert(not labels['"'], "no quote marks around the name")
 
 -- A preview only exposes one name. Check the full list that Tab and the
 -- picker consume as well, after re-inserting the overlapping sources.
