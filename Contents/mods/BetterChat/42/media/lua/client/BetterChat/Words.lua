@@ -6,12 +6,26 @@
 --
 -- A caret position counts characters before the caret (0 is the start, #text
 -- the end), as the text box's own getCursorPos does. A word is a run of
--- letters, digits and underscores (anything outside ASCII counts as a letter,
--- so accented and non-Latin words stay whole) with an apostrophe between two
--- of them ("don't"). Every other run, spaces and punctuation alike, is a gap.
+-- letters, digits and underscores (a letter outside ASCII counts, so accented
+-- and non-Latin words stay whole; non-ASCII spaces and punctuation do not) with
+-- an apostrophe between two of them ("don't"). Every other run, spaces and
+-- punctuation alike, is a gap.
 -- That makes a name such as `Lab [50%] Friend` three words, and `"Bob Smith"`
 -- two with the quotes in the gaps.
 local Words = {}
+
+-- Characters above ASCII that separate words: no-break space and the Latin-1 punctuation
+-- and symbols (but not the letters among them), general punctuation and spaces
+-- (U+2000-U+206F), supplemental punctuation and CJK symbols and punctuation. Every other
+-- character above ASCII is a letter, so accented and non-Latin words stay whole.
+local function separator(byte)
+	return (byte >= 0xA0 and byte <= 0xBF and byte ~= 0xAA and byte ~= 0xB5 and byte ~= 0xBA)
+		or byte == 0xD7
+		or byte == 0xF7
+		or (byte >= 0x2000 and byte <= 0x206F)
+		or (byte >= 0x2E00 and byte <= 0x2E7F)
+		or (byte >= 0x3000 and byte <= 0x303F)
+end
 
 local function plain(byte)
 	return byte ~= nil
@@ -20,7 +34,7 @@ local function plain(byte)
 			or (byte >= 65 and byte <= 90)
 			or (byte >= 97 and byte <= 122)
 			or byte == 95
-			or byte >= 128
+			or (byte >= 128 and not separator(byte))
 		)
 end
 
@@ -73,78 +87,113 @@ function Words.step(text, pos, dir, count)
 	return pos
 end
 
--- Watching one box between frames. `rec` is that box's record: the text and
--- caret last seen, and whether a selection may exist (the game keeps the
--- selection's far end private, so this is inferred from what moved it).
--- `input` says what was held: ctrl, shift, mouse (the left button is down),
--- mousePrev (it was down at the last look too) and selectKey (A). Each key flag
--- counts a key held now or at the last look, since the game delivers a key
--- press after the frame that drew before it.
+-- Watching one box between frames. `rec` is that box's record: the text and caret
+-- last seen, and `unsure`, whether a selection may exist. The game keeps the
+-- selection's far end private, so a selection is ruled out only when nothing that
+-- could make one was possible: unsure turns on when Shift, the left mouse button
+-- or Ctrl+A was seen down, when the caret moved in a gap between looks too long to
+-- rule out a press that came and went unseen (`input.gap`), and when the text was
+-- replaced without the box's change notice. Only an edit through the box's own key
+-- handling (its change notice) turns it off.
 --
--- When the caret has moved with Ctrl held and the text is the same, the game
--- took that many single-character steps for Ctrl+Left or Ctrl+Right (the arrow
--- is not looked for: at a low frame rate it can be up again by the next look,
--- and Ctrl+Home and Ctrl+End, which end at an edge either way, come out the
--- same). This returns the position that many whole words away (the caret is
--- then taken to be there, and the caller moves it); otherwise nil.
+-- `input`: ctrl, left, right, mouse and selectKey say a key or the button was down
+-- now or at the last look (the game delivers a key press after the frame that drew
+-- before it); shiftNow and shiftLast say Shift was down at each look; gap says
+-- the looks were too far apart to be sure no press fell between them.
+--
+-- When the caret has moved under Ctrl and exactly one arrow key, with the text the
+-- same, the game took that many single-character steps for Ctrl+Left or
+-- Ctrl+Right; this returns the position that many whole words away (the caret is
+-- then taken to be there, and the caller moves it). Otherwise nil, and the game's
+-- steps stand: with both arrows seen (opposite steps in one go), Ctrl+A or the
+-- mouse involved, Shift not held at both looks or, with no Shift, a gap between
+-- looks that could hide one.
 function Words.observe(rec, text, pos, input)
 	local oldText, oldPos = rec.text, rec.pos
 	rec.text, rec.pos = text, pos
 	if oldText == nil then
-		rec.sel = false
 		return nil
 	end
+	local shiftSeen = input.shiftNow or input.shiftLast
+	if shiftSeen or input.mouse or (input.ctrl and input.selectKey) then
+		rec.unsure = true
+	end
 	if text ~= oldText then
-		-- Every edit leaves the caret alone at its place.
-		rec.sel = false
+		rec.unsure = true
 		return nil
 	end
 	if pos == oldPos then
 		return nil
 	end
-	if input.ctrl and input.selectKey then
-		-- Ctrl+A selects everything.
-		rec.sel = true
+	if input.gap then
+		rec.unsure = true
+	end
+	if not input.ctrl or input.mouse or input.selectKey then
 		return nil
 	end
-	if input.ctrl and not input.mouse then
-		local dir = pos < oldPos and -1 or 1
-		local target = Words.step(text, oldPos, dir, math.abs(pos - oldPos))
-		rec.sel = input.shift == true
-		if target ~= pos then
-			rec.pos = target
-			return target
+	local arrow, other = input.right, input.left
+	local dir = 1
+	if pos < oldPos then
+		arrow, other, dir = input.left, input.right, -1
+	end
+	if not arrow or other then
+		return nil
+	end
+	if shiftSeen then
+		-- Java keeps the selection's anchor only while Shift is down as it steps.
+		if not (input.shiftNow and input.shiftLast) then
+			return nil
 		end
+	elseif input.gap then
 		return nil
 	end
-	if input.shift then
-		rec.sel = true
-	elseif input.mouse then
-		-- A press places the caret; moving with the button already down drags.
-		rec.sel = input.mousePrev == true
-	else
-		rec.sel = false
+	local target = Words.step(text, oldPos, dir, math.abs(pos - oldPos))
+	if target == pos then
+		return nil
 	end
-	return nil
+	rec.pos = target
+	return target
 end
 
--- How many more characters to delete after the game deleted one under Ctrl
--- with Backspace (dir < 0) or Delete (dir > 0), so that the whole word goes.
--- `before` and `after` are the text either side of the game's deletion and
--- `pos` the caret after it. nil leaves the game's deletion alone: it was not a
--- single character at the caret (a selection went, or the text changed some
--- other way), or a selection may have held that one character.
-function Words.deletion(rec, before, after, pos, dir)
-	if rec.sel or #before - #after ~= 1 then
+-- After the game deleted one character under Ctrl with Backspace (dir < 0) or Delete
+-- (dir > 0): the text and caret with the whole word gone, or nil to leave the game's
+-- deletion as it is. `after` and `pos` are what the box holds now; `rec` holds what it
+-- held before the key. Only a deletion that is provably that one character is
+-- extended: the box held a snapshot (nothing replaced it behind our back), no
+-- selection may exist, and `after` is exactly the snapshot minus the character on the
+-- key's side of the snapshot's caret, with the caret where that leaves it. Anything
+-- else (a selection went, a caret move came first in the same go, the text was
+-- replaced) is not.
+function Words.deletion(rec, after, pos, dir)
+	local before, caret = rec.text, rec.pos
+	if rec.unsure or before == nil or caret == nil then
 		return nil
 	end
-	if string.sub(before, 1, pos) .. string.sub(before, pos + 2) ~= after then
+	local cut, to
+	if dir < 0 then
+		if caret < 1 or pos ~= caret - 1 then
+			return nil
+		end
+		cut, to = caret - 1, Words.left(before, caret)
+	else
+		if caret >= #before or pos ~= caret then
+			return nil
+		end
+		cut, to = caret, Words.right(before, caret)
+	end
+	if string.sub(before, 1, cut) .. string.sub(before, cut + 2) ~= after then
 		return nil
 	end
 	if dir < 0 then
-		return pos - Words.left(before, pos + 1)
+		if to >= cut then
+			return nil
+		end
+		return string.sub(before, 1, to) .. string.sub(before, caret + 1), to
 	end
-	return Words.right(before, pos) - pos - 1
+	if to <= cut + 1 then
+		return nil
+	end
+	return string.sub(before, 1, caret) .. string.sub(before, to + 1), caret
 end
 
 return Words

@@ -729,6 +729,10 @@ end)
 -- underscores stand for spaces. `bc-wexpect <text> <caret>` requires the box that has the
 -- keyboard to hold that text with the caret there.
 verb("wset", function(args)
+    -- The lab's frames take seconds and its keys are held for seconds, so no press can fall
+    -- unseen between two looks; the mod's 45 ms gap rule would otherwise turn every word step
+    -- into the game's one-character step here.
+    require("BetterChat/UI/WordKeys").gapLimitMs = 1e9
     -- "-" stands for no text.
     local which, text, caret = args[1], args[2] ~= "-" and (args[2] or ""):gsub("_", " ") or "", args[3] or "end"
     local entry
