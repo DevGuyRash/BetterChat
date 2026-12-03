@@ -36,6 +36,7 @@ for _, name in ipairs({
 	"SwitchChatStream",
 	"OnChatWindowInit",
 	"OnTabAdded",
+	"OnTabRemoved",
 	"OnTick",
 	"OnTickEvenPaused",
 }) do

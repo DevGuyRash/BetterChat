@@ -52,6 +52,38 @@ end
 function base:setYScroll(y)
 	self.yScroll = y
 end
+function base:setVisible(v)
+	self.bcVisible = v
+end
+function base:getIsVisible()
+	return self.bcVisible == true
+end
+function base:getAbsoluteX()
+	return 10
+end
+function base:getAbsoluteY()
+	return 60
+end
+function base:getX()
+	return self.bcX or 0
+end
+function base:getY()
+	return self.bcY or 0
+end
+function base:getWidth()
+	return self.width or 480
+end
+function base:setX(x)
+	self.bcX = x
+end
+function base:setY(y)
+	self.bcY = y
+end
+function base:setWidth(w)
+	self.width = w
+end
+function base:setHeight() end
+function base:setUIName() end
 ISPanel = base
 loadstring(panelSource, "ISRichTextPanel.lua")()
 ISChat = {}
@@ -90,6 +122,14 @@ local function message(i)
 		end,
 		getAuthor = function()
 			return "a"
+		end,
+		-- Even numbers are Say lines, odd ones are Shout lines (for the filtered views).
+		getChat = function()
+			return {
+				getType = function()
+					return i % 2 == 0 and "say" or "shout"
+				end,
+			}
 		end,
 	}
 end
@@ -260,4 +300,67 @@ for _, kept in ipairs({ 50, 100, 200, 500 }) do
 end
 for _, kept in ipairs({ 50, 100, 200, 500, 1000 }) do
 	measure(kept, 50)
+end
+
+-- A filtered stream tab (UI/View.lua) on show: the vanilla tab is covered and its layout waits, the
+-- view gets the lines of its stream. Half the lines are Say. `in` is a Say line while the Say view
+-- shows (the vanilla tab appends and holds, the view appends and lays out its 51 rows), `out` a Shout
+-- line (vanilla appends and holds, the view is untouched), `show` the first time a stream tab is picked
+-- (the view is built from the held messages and laid out once), `back` the return to Everything (the
+-- vanilla panel lays out what waited, once).
+Events = { OnAddMessage = { Add = function() end }, OnTabRemoved = { Add = function() end } }
+local View = require("BetterChat/UI/View")
+View.install()
+chat.createTab = function()
+	local tab = newTab()
+	tab.tabTitle = "General"
+	return tab
+end
+chat.addChild = function() end
+chat.removeChild = function() end
+chat.getAbsoluteX = function()
+	return 0
+end
+chat.getAbsoluteY = function()
+	return 40
+end
+for _, kept in ipairs({ 50, 200, 500 }) do
+	local tabs = fresh(kept, 1)
+	local base = tabs[1]
+	base.tabTitle = "General"
+	base.bcVisible = true
+	-- An even number of lines, so the counts below are exact.
+	serial = 0
+	fill(base, kept + 20)
+	local function deliverKind(say)
+		serial = serial + 1
+		if (serial % 2 == 0) ~= say then
+			serial = serial + 1
+		end
+		local m = message(serial)
+		vanillaAdd(m, base.tabID)
+		View.onMessage(m, base.tabID)
+		History.onMessage(m, base.tabID)
+	end
+	local t0, w0, b0 = cpu(), wall(), bytes()
+	local view = View.show(chat, base, "say")
+	result("view-show", kept, #view.chatTextLines, 1, cpu() - t0, wall() - w0, bytes() - b0)
+	assert(#view.chatTextLines <= 51, "the view paints at most vanilla's 51 rows")
+	local spent, elapsed, allocated = time(100, function()
+		deliverKind(true)
+	end)
+	result("view-in", kept, #view.chatTextLines, 100, spent, elapsed, allocated)
+	spent, elapsed, allocated = time(100, function()
+		deliverKind(false)
+	end)
+	result("view-out", kept, #view.chatTextLines, 100, spent, elapsed, allocated)
+	spent, elapsed, allocated = time(1000, function()
+		History.tick(chat)
+	end)
+	result("view-tick", kept, #view.chatTextLines, 1000, spent, elapsed, allocated)
+	t0, w0, b0 = cpu(), wall(), bytes()
+	View.hide(chat)
+	result("view-back", kept, #base.chatTextLines, 1, cpu() - t0, wall() - w0, bytes() - b0)
+	assert(base.bcStale == false and base.bcVisible, "the vanilla panel is laid out and shown again")
+	View.clear(chat)
 end
