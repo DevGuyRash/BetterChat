@@ -1,0 +1,652 @@
+name = "BetterChat word-wise editing: Ctrl+arrows, Ctrl+Backspace and Ctrl+Delete, with Shift"
+keep_going = true
+
+[[step]]
+name = "Load the engine and attach the UI to vanilla chat"
+send = '''client0 bc-load'''
+expect = "attached"
+
+[[step]]
+name = "Control the roster"
+send = '''client0 bc-roster'''
+expect = "roster set"
+
+[[step]]
+name = "Draw the chat rectangle"
+send = '''client0 bc-place 20 40 500 200'''
+expect = "drawn"
+
+[[step]]
+name = "Say, message box focused"
+send = '''client0 bc-reset say'''
+expect = "ready"
+
+[[step]]
+name = "Real clock: a box holds three words, caret at the end"
+send = '''client0 bc-wset message foo_bar_baz end'''
+expect = "drawn"
+
+[[step]]
+name = "Real clock: Ctrl+Left goes one character, the lab's frames are far apart (keys: ctrl+Left)"
+send = '''client0 bc-wkeys 5 ctrl+Left'''
+expect = "sent"
+
+[[step]]
+name = "Real clock: Ctrl+Left went one character"
+send = '''client0 bc-wexpect foo_bar_baz 10'''
+expect = "words ok"
+
+[[step]]
+name = "Real clock: Ctrl+Backspace deletes one character (keys: ctrl+BackSpace)"
+send = '''client0 bc-wkeys 5 ctrl+BackSpace'''
+expect = "sent"
+
+[[step]]
+name = "Real clock: Ctrl+Backspace deleted one character"
+send = '''client0 bc-wexpect foo_bar_bz 9'''
+expect = "words ok"
+
+[[step]]
+name = "The clock counts 16 ms a drawn frame from here"
+send = '''client0 bc-wclock frames'''
+expect = "clock frames"
+
+[[step]]
+name = "Message box holds three words, caret at the end"
+send = '''client0 bc-wset message foo_bar_baz end'''
+expect = "drawn"
+
+[[step]]
+name = "Ctrl+Left goes to the start of baz (keys: ctrl+Left)"
+send = '''client0 bc-wkeys 5 ctrl+Left'''
+expect = "sent"
+
+[[step]]
+name = "Ctrl+Left goes to the start of baz: text and caret"
+send = '''client0 bc-wexpect foo_bar_baz 8'''
+expect = "words ok"
+
+[[step]]
+name = "Ctrl+Left goes to the start of bar (keys: ctrl+Left)"
+send = '''client0 bc-wkeys 5 ctrl+Left'''
+expect = "sent"
+
+[[step]]
+name = "Ctrl+Left goes to the start of bar: text and caret"
+send = '''client0 bc-wexpect foo_bar_baz 4'''
+expect = "words ok"
+
+[[step]]
+name = "Ctrl+Left goes to the start of foo (keys: ctrl+Left)"
+send = '''client0 bc-wkeys 5 ctrl+Left'''
+expect = "sent"
+
+[[step]]
+name = "Ctrl+Left goes to the start of foo: text and caret"
+send = '''client0 bc-wexpect foo_bar_baz 0'''
+expect = "words ok"
+
+[[step]]
+name = "Ctrl+Left at the start stays (keys: ctrl+Left)"
+send = '''client0 bc-wkeys 5 ctrl+Left'''
+expect = "sent"
+
+[[step]]
+name = "Ctrl+Left at the start stays: text and caret"
+send = '''client0 bc-wexpect foo_bar_baz 0'''
+expect = "words ok"
+
+[[step]]
+name = "Still the message box on Say, nothing moved on"
+send = '''client0 bc-state stream=say box=message focused=1'''
+expect = "state ok"
+
+[[step]]
+name = "Ctrl+Right goes to the end of foo (keys: ctrl+Right)"
+send = '''client0 bc-wkeys 5 ctrl+Right'''
+expect = "sent"
+
+[[step]]
+name = "Ctrl+Right goes to the end of foo: text and caret"
+send = '''client0 bc-wexpect foo_bar_baz 3'''
+expect = "words ok"
+
+[[step]]
+name = "Ctrl+Right goes to the end of bar (keys: ctrl+Right)"
+send = '''client0 bc-wkeys 5 ctrl+Right'''
+expect = "sent"
+
+[[step]]
+name = "Ctrl+Right goes to the end of bar: text and caret"
+send = '''client0 bc-wexpect foo_bar_baz 7'''
+expect = "words ok"
+
+[[step]]
+name = "Ctrl+Right goes to the end of baz (keys: ctrl+Right)"
+send = '''client0 bc-wkeys 5 ctrl+Right'''
+expect = "sent"
+
+[[step]]
+name = "Ctrl+Right goes to the end of baz: text and caret"
+send = '''client0 bc-wexpect foo_bar_baz 11'''
+expect = "words ok"
+
+[[step]]
+name = "Ctrl+Right at the end stays (keys: ctrl+Right)"
+send = '''client0 bc-wkeys 5 ctrl+Right'''
+expect = "sent"
+
+[[step]]
+name = "Ctrl+Right at the end stays: text and caret"
+send = '''client0 bc-wexpect foo_bar_baz 11'''
+expect = "words ok"
+
+[[step]]
+name = "A plain Left still moves one character (keys: Left)"
+send = '''client0 bc-wkeys 5 Left'''
+expect = "sent"
+
+[[step]]
+name = "A plain Left still moves one character: text and caret"
+send = '''client0 bc-wexpect foo_bar_baz 10'''
+expect = "words ok"
+
+[[step]]
+name = "Still the message box on Say"
+send = '''client0 bc-state stream=say box=message focused=1'''
+expect = "state ok"
+
+[[step]]
+name = "Caret at the end of three words"
+send = '''client0 bc-wset message foo_bar_baz end'''
+expect = "drawn"
+
+[[step]]
+name = "Ctrl+Backspace deletes baz (keys: ctrl+BackSpace)"
+send = '''client0 bc-wkeys 5 ctrl+BackSpace'''
+expect = "sent"
+
+[[step]]
+name = "Ctrl+Backspace deletes baz: text and caret"
+send = '''client0 bc-wexpect foo_bar_ 8'''
+expect = "words ok"
+
+[[step]]
+name = "Ctrl+Backspace deletes the space and bar (keys: ctrl+BackSpace)"
+send = '''client0 bc-wkeys 5 ctrl+BackSpace'''
+expect = "sent"
+
+[[step]]
+name = "Ctrl+Backspace deletes the space and bar: text and caret"
+send = '''client0 bc-wexpect foo_ 4'''
+expect = "words ok"
+
+[[step]]
+name = "Ctrl+Backspace deletes foo (keys: ctrl+BackSpace)"
+send = '''client0 bc-wkeys 5 ctrl+BackSpace'''
+expect = "sent"
+
+[[step]]
+name = "Ctrl+Backspace deletes foo: text and caret"
+send = '''client0 bc-wexpect - 0'''
+expect = "words ok"
+
+[[step]]
+name = "Caret at the start of three words"
+send = '''client0 bc-wset message foo_bar_baz start'''
+expect = "drawn"
+
+[[step]]
+name = "Ctrl+Delete deletes foo (keys: ctrl+Delete)"
+send = '''client0 bc-wkeys 5 ctrl+Delete'''
+expect = "sent"
+
+[[step]]
+name = "Ctrl+Delete deletes foo: text and caret"
+send = '''client0 bc-wexpect _bar_baz 0'''
+expect = "words ok"
+
+[[step]]
+name = "Ctrl+Delete deletes the space and bar (keys: ctrl+Delete)"
+send = '''client0 bc-wkeys 5 ctrl+Delete'''
+expect = "sent"
+
+[[step]]
+name = "Ctrl+Delete deletes the space and bar: text and caret"
+send = '''client0 bc-wexpect _baz 0'''
+expect = "words ok"
+
+[[step]]
+name = "Ctrl+Delete deletes the space and baz (keys: ctrl+Delete)"
+send = '''client0 bc-wkeys 5 ctrl+Delete'''
+expect = "sent"
+
+[[step]]
+name = "Ctrl+Delete deletes the space and baz: text and caret"
+send = '''client0 bc-wexpect - 0'''
+expect = "words ok"
+
+[[step]]
+name = "Caret inside bar, after ba"
+send = '''client0 bc-wset message foo_bar_baz 6'''
+expect = "drawn"
+
+[[step]]
+name = "Ctrl+Backspace deletes only the part before the caret (keys: ctrl+BackSpace)"
+send = '''client0 bc-wkeys 5 ctrl+BackSpace'''
+expect = "sent"
+
+[[step]]
+name = "Ctrl+Backspace deletes only the part before the caret: text and caret"
+send = '''client0 bc-wexpect foo_r_baz 4'''
+expect = "words ok"
+
+[[step]]
+name = "Caret inside bar, after ba, again"
+send = '''client0 bc-wset message foo_bar_baz 6'''
+expect = "drawn"
+
+[[step]]
+name = "Ctrl+Delete deletes only the part after the caret (keys: ctrl+Delete)"
+send = '''client0 bc-wkeys 5 ctrl+Delete'''
+expect = "sent"
+
+[[step]]
+name = "Ctrl+Delete deletes only the part after the caret: text and caret"
+send = '''client0 bc-wexpect foo_ba_baz 6'''
+expect = "words ok"
+
+[[step]]
+name = "A plain Backspace still deletes one character (keys: BackSpace)"
+send = '''client0 bc-wkeys 5 BackSpace'''
+expect = "sent"
+
+[[step]]
+name = "A plain Backspace still deletes one character: text and caret"
+send = '''client0 bc-wexpect foo_b_baz 5'''
+expect = "words ok"
+
+[[step]]
+name = "Caret at the end of three words (selection)"
+send = '''client0 bc-wset message foo_bar_baz end'''
+expect = "drawn"
+
+[[step]]
+name = "Ctrl+Shift+Left selects back to the start of baz (keys: ctrl+shift+Left)"
+send = '''client0 bc-wkeys 5 ctrl+shift+Left'''
+expect = "sent"
+
+[[step]]
+name = "Ctrl+Shift+Left selects back to the start of baz: text and caret"
+send = '''client0 bc-wexpect foo_bar_baz 8'''
+expect = "words ok"
+
+[[step]]
+name = "Ctrl+Shift+Left selects back to the start of bar (keys: ctrl+shift+Left)"
+send = '''client0 bc-wkeys 5 ctrl+shift+Left'''
+expect = "sent"
+
+[[step]]
+name = "Ctrl+Shift+Left selects back to the start of bar: text and caret"
+send = '''client0 bc-wexpect foo_bar_baz 4'''
+expect = "words ok"
+
+[[step]]
+name = "A plain Backspace deletes what is selected, so the anchor stayed at the end (keys: BackSpace)"
+send = '''client0 bc-wkeys 5 BackSpace'''
+expect = "sent"
+
+[[step]]
+name = "A plain Backspace deletes what is selected, so the anchor stayed at the end: text and caret"
+send = '''client0 bc-wexpect foo_ 4'''
+expect = "words ok"
+
+[[step]]
+name = "Caret at the end of three words (shrink)"
+send = '''client0 bc-wset message foo_bar_baz end'''
+expect = "drawn"
+
+[[step]]
+name = "Ctrl+Shift+Left twice (keys: ctrl+shift+Left ctrl+shift+Left)"
+send = '''client0 bc-wkeys 5 ctrl+shift+Left ctrl+shift+Left'''
+expect = "sent"
+
+[[step]]
+name = "Ctrl+Shift+Left twice: caret at 4"
+send = '''client0 bc-wexpect foo_bar_baz 4'''
+expect = "words ok"
+
+[[step]]
+name = "Ctrl+Shift+Right shrinks the selection to the end of bar (keys: ctrl+shift+Right)"
+send = '''client0 bc-wkeys 5 ctrl+shift+Right'''
+expect = "sent"
+
+[[step]]
+name = "Ctrl+Shift+Right shrinks the selection to the end of bar: text and caret"
+send = '''client0 bc-wexpect foo_bar_baz 7'''
+expect = "words ok"
+
+[[step]]
+name = "A plain Backspace deletes what is still selected, the end of the text (keys: BackSpace)"
+send = '''client0 bc-wkeys 5 BackSpace'''
+expect = "sent"
+
+[[step]]
+name = "A plain Backspace deletes what is still selected, the end of the text: text and caret"
+send = '''client0 bc-wexpect foo_bar 7'''
+expect = "words ok"
+
+[[step]]
+name = "Caret at the end of three words (one character selected)"
+send = '''client0 bc-wset message foo_bar_baz end'''
+expect = "drawn"
+
+[[step]]
+name = "Shift+Left selects the last character (keys: shift+Left)"
+send = '''client0 bc-wkeys 5 shift+Left'''
+expect = "sent"
+
+[[step]]
+name = "Shift+Left selects the last character: text and caret"
+send = '''client0 bc-wexpect foo_bar_baz 10'''
+expect = "words ok"
+
+[[step]]
+name = "Ctrl+Backspace deletes only the selected character (keys: ctrl+BackSpace)"
+send = '''client0 bc-wkeys 5 ctrl+BackSpace'''
+expect = "sent"
+
+[[step]]
+name = "Ctrl+Backspace deletes only the selected character: text and caret"
+send = '''client0 bc-wexpect foo_bar_ba 10'''
+expect = "words ok"
+
+[[step]]
+name = "Caret at the end of three words (two characters selected)"
+send = '''client0 bc-wset message foo_bar_baz end'''
+expect = "drawn"
+
+[[step]]
+name = "Shift+Left twice (keys: shift+Left shift+Left)"
+send = '''client0 bc-wkeys 5 shift+Left shift+Left'''
+expect = "sent"
+
+[[step]]
+name = "Ctrl+Backspace deletes the two selected characters (keys: ctrl+BackSpace)"
+send = '''client0 bc-wkeys 5 ctrl+BackSpace'''
+expect = "sent"
+
+[[step]]
+name = "Ctrl+Backspace deletes the two selected characters: text and caret"
+send = '''client0 bc-wexpect foo_bar_b 9'''
+expect = "words ok"
+
+[[step]]
+name = "Six words of nine letters (held Ctrl+Left)"
+send = '''client0 bc-wset message aaaaaaaaa_aaaaaaaaa_aaaaaaaaa_aaaaaaaaa_aaaaaaaaa_aaaaaaaaa_ end'''
+expect = "drawn"
+
+[[step]]
+name = "Hold Ctrl+Left with auto-repeat: every repeat is a word, the caret reaches the start (keys: ctrl+Left held)"
+send = '''client0 bc-hold ctrl+Left 5'''
+expect = "sent"
+
+[[step]]
+name = "Held Ctrl+Left reached the start"
+send = '''client0 bc-wexpect aaaaaaaaa_aaaaaaaaa_aaaaaaaaa_aaaaaaaaa_aaaaaaaaa_aaaaaaaaa_ 0'''
+expect = "words ok"
+
+[[step]]
+name = "Six words of nine letters (held Ctrl+Backspace)"
+send = '''client0 bc-wset message aaaaaaaaa_aaaaaaaaa_aaaaaaaaa_aaaaaaaaa_aaaaaaaaa_aaaaaaaaa_ end'''
+expect = "drawn"
+
+[[step]]
+name = "Hold Ctrl+Backspace with auto-repeat: every repeat is a word, all six go (keys: ctrl+BackSpace held)"
+send = '''client0 bc-hold ctrl+BackSpace 5'''
+expect = "sent"
+
+[[step]]
+name = "Held Ctrl+Backspace emptied the box"
+send = '''client0 bc-wexpect - 0'''
+expect = "words ok"
+
+[[step]]
+name = "Whisper to Bob Smith"
+send = '''client0 bc-setdraft whisper Bob_Smith -'''
+expect = "drawn"
+
+[[step]]
+name = "Message box with caret at the start"
+send = '''client0 bc-wset message foo_bar start'''
+expect = "drawn"
+
+[[step]]
+name = "Ctrl+Left at the start of the message does not move to the name box (keys: ctrl+Left)"
+send = '''client0 bc-wkeys 5 ctrl+Left'''
+expect = "sent"
+
+[[step]]
+name = "Ctrl+Left at the start of the message does not move to the name box: text and caret"
+send = '''client0 bc-wexpect foo_bar 0'''
+expect = "words ok"
+
+[[step]]
+name = "Still the message box"
+send = '''client0 bc-state stream=whisper box=message focused=1 recipient=Bob_Smith'''
+expect = "state ok"
+
+[[step]]
+name = "Plain Left at the start moves to the name box (keys: Left)"
+send = '''client0 bc-wkeys 5 Left'''
+expect = "sent"
+
+[[step]]
+name = "Plain Left hopped to the name box"
+send = '''client0 bc-state box=name focused=1'''
+expect = "state ok"
+
+[[step]]
+name = "Name box holds a name with brackets and a percent sign"
+send = '''client0 bc-wset name Lab_[50%]_Friend end'''
+expect = "drawn"
+
+[[step]]
+name = "Ctrl+Left in the name goes to the start of Friend (keys: ctrl+Left)"
+send = '''client0 bc-wkeys 5 ctrl+Left'''
+expect = "sent"
+
+[[step]]
+name = "Ctrl+Left in the name goes to the start of Friend: text and caret"
+send = '''client0 bc-wexpect Lab_[50%]_Friend 10'''
+expect = "words ok"
+
+[[step]]
+name = "Ctrl+Left goes to the start of 50 (keys: ctrl+Left)"
+send = '''client0 bc-wkeys 5 ctrl+Left'''
+expect = "sent"
+
+[[step]]
+name = "Ctrl+Left goes to the start of 50: text and caret"
+send = '''client0 bc-wexpect Lab_[50%]_Friend 5'''
+expect = "words ok"
+
+[[step]]
+name = "Ctrl+Left goes to the start of Lab (keys: ctrl+Left)"
+send = '''client0 bc-wkeys 5 ctrl+Left'''
+expect = "sent"
+
+[[step]]
+name = "Ctrl+Left goes to the start of Lab: text and caret"
+send = '''client0 bc-wexpect Lab_[50%]_Friend 0'''
+expect = "words ok"
+
+[[step]]
+name = "Ctrl+Left at the start of the name does not move to the stream box (keys: ctrl+Left)"
+send = '''client0 bc-wkeys 5 ctrl+Left'''
+expect = "sent"
+
+[[step]]
+name = "Ctrl+Left at the start of the name does not move to the stream box: text and caret"
+send = '''client0 bc-wexpect Lab_[50%]_Friend 0'''
+expect = "words ok"
+
+[[step]]
+name = "Still the name box"
+send = '''client0 bc-state box=name focused=1 name=Lab_[50%]_Friend'''
+expect = "state ok"
+
+[[step]]
+name = "Ctrl+Right goes to the end of Lab (keys: ctrl+Right)"
+send = '''client0 bc-wkeys 5 ctrl+Right'''
+expect = "sent"
+
+[[step]]
+name = "Ctrl+Right goes to the end of Lab: text and caret"
+send = '''client0 bc-wexpect Lab_[50%]_Friend 3'''
+expect = "words ok"
+
+[[step]]
+name = "Ctrl+Right goes to the end of 50 (keys: ctrl+Right)"
+send = '''client0 bc-wkeys 5 ctrl+Right'''
+expect = "sent"
+
+[[step]]
+name = "Ctrl+Right goes to the end of 50: text and caret"
+send = '''client0 bc-wexpect Lab_[50%]_Friend 7'''
+expect = "words ok"
+
+[[step]]
+name = "Ctrl+Right goes to the end of Friend (keys: ctrl+Right)"
+send = '''client0 bc-wkeys 5 ctrl+Right'''
+expect = "sent"
+
+[[step]]
+name = "Ctrl+Right goes to the end of Friend: text and caret"
+send = '''client0 bc-wexpect Lab_[50%]_Friend 16'''
+expect = "words ok"
+
+[[step]]
+name = "Ctrl+Right at the end of the name does not leave the box (keys: ctrl+Right)"
+send = '''client0 bc-wkeys 5 ctrl+Right'''
+expect = "sent"
+
+[[step]]
+name = "Ctrl+Right at the end of the name does not leave the box: text and caret"
+send = '''client0 bc-wexpect Lab_[50%]_Friend 16'''
+expect = "words ok"
+
+[[step]]
+name = "Still the name box with the same name"
+send = '''client0 bc-state box=name focused=1 name=Lab_[50%]_Friend'''
+expect = "state ok"
+
+[[step]]
+name = "Ctrl+Backspace deletes Friend (keys: ctrl+BackSpace)"
+send = '''client0 bc-wkeys 5 ctrl+BackSpace'''
+expect = "sent"
+
+[[step]]
+name = "Ctrl+Backspace deletes Friend: text and caret"
+send = '''client0 bc-wexpect Lab_[50%]_ 10'''
+expect = "words ok"
+
+[[step]]
+name = "Ctrl+Backspace deletes 50 with the gap after it, the opening bracket stays (keys: ctrl+BackSpace)"
+send = '''client0 bc-wkeys 5 ctrl+BackSpace'''
+expect = "sent"
+
+[[step]]
+name = "Ctrl+Backspace deletes 50 with the gap after it, the opening bracket stays: text and caret"
+send = '''client0 bc-wexpect Lab_[ 5'''
+expect = "words ok"
+
+[[step]]
+name = "The name box is still focused with the shortened name"
+send = '''client0 bc-state box=name focused=1 name=Lab_['''
+expect = "state ok"
+
+[[step]]
+name = "Whisper with an empty name for the picker"
+send = '''client0 bc-reset whisper'''
+expect = "ready"
+
+[[step]]
+name = "Click the picker button"
+send = '''client0 bc-click picker'''
+expect = "clicked"
+
+[[step]]
+name = "The picker's search box has the keyboard"
+send = '''client0 bc-state box=nil focused=1'''
+expect = "state ok"
+
+[[step]]
+name = "Search box holds three words"
+send = '''client0 bc-wset search luca_zat_bob end'''
+expect = "drawn"
+
+[[step]]
+name = "Ctrl+Left in the search goes to the start of bob (keys: ctrl+Left)"
+send = '''client0 bc-wkeys 5 ctrl+Left'''
+expect = "sent"
+
+[[step]]
+name = "Ctrl+Left in the search goes to the start of bob: text and caret"
+send = '''client0 bc-wexpect luca_zat_bob 9'''
+expect = "words ok"
+
+[[step]]
+name = "Ctrl+Left in the search goes to the start of zat (keys: ctrl+Left)"
+send = '''client0 bc-wkeys 5 ctrl+Left'''
+expect = "sent"
+
+[[step]]
+name = "Ctrl+Left in the search goes to the start of zat: text and caret"
+send = '''client0 bc-wexpect luca_zat_bob 5'''
+expect = "words ok"
+
+[[step]]
+name = "Ctrl+Right in the search goes to the end of zat (keys: ctrl+Right)"
+send = '''client0 bc-wkeys 5 ctrl+Right'''
+expect = "sent"
+
+[[step]]
+name = "Ctrl+Right in the search goes to the end of zat: text and caret"
+send = '''client0 bc-wexpect luca_zat_bob 8'''
+expect = "words ok"
+
+[[step]]
+name = "Ctrl+Delete in the search deletes the space and bob (keys: ctrl+Delete)"
+send = '''client0 bc-wkeys 5 ctrl+Delete'''
+expect = "sent"
+
+[[step]]
+name = "Ctrl+Delete in the search deletes the space and bob: text and caret"
+send = '''client0 bc-wexpect luca_zat 8'''
+expect = "words ok"
+
+[[step]]
+name = "Ctrl+Backspace in the search deletes zat (keys: ctrl+BackSpace)"
+send = '''client0 bc-wkeys 5 ctrl+BackSpace'''
+expect = "sent"
+
+[[step]]
+name = "Ctrl+Backspace in the search deletes zat: text and caret"
+send = '''client0 bc-wexpect luca_ 5'''
+expect = "words ok"
+
+[[step]]
+name = "The picker is still open with one caret"
+send = '''client0 bc-state box=nil focused=1'''
+expect = "state ok"
+
+[[step]]
+name = "Close the picker (keys: Escape)"
+send = '''client0 bc-wkeys 5 Escape'''
+expect = "sent"
+
+[[step]]
+name = "Put the game's clock back"
+send = '''client0 bc-wclock real'''
+expect = "clock real"

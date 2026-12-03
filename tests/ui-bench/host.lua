@@ -43,6 +43,8 @@ for _, name in ipairs({
 end
 
 Keyboard = { KEY_LEFT = 203, KEY_RIGHT = 205, KEY_LSHIFT = 42, KEY_RSHIFT = 54, KEY_TAB = 15, KEY_ESCAPE = 1, KEY_RETURN = 28, KEY_NUMPADENTER = 156 }
+Keyboard.KEY_A = 30
+isMouseButtonDown = no
 Keyboard.isKeyDown = no
 
 NOW = 100000

@@ -39,6 +39,6 @@ fn main() -> Result<(), Box<dyn Error>> {
             fs::copy("workshop/preview.png", out.join("preview.png"))?;
             Ok(())
         }
-        _ => Err("usage: cargo xtask <lint|test|package|lab [player|peer|scroll]>".into()),
+        _ => Err("usage: cargo xtask <lint|test|package|lab [player|peer|scroll|words]>".into()),
     }
 }
