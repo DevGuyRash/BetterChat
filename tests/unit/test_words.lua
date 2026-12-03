@@ -58,13 +58,18 @@ assert(W.observe(rec, "foo bar", 4, { ctrl = true, right = true }) == 7 and rec.
 -- Repeats past the start land where the word steps end anyway: nothing to add.
 rec = { text = "foo", pos = 2, sel = false }
 assert(W.observe(rec, "foo", 0, { ctrl = true, left = true }) == nil and rec.pos == 0)
--- Without Ctrl, or with the wrong arrow, or with the mouse down, the game's step stands.
+-- Without Ctrl, or with the mouse down, the game's step stands.
 rec = { text = "foo bar", pos = 7, sel = false }
 assert(W.observe(rec, "foo bar", 6, { left = true }) == nil and rec.pos == 6)
-assert(W.observe(rec, "foo bar", 5, { ctrl = true, right = true }) == nil)
 assert(W.observe(rec, "foo bar", 4, { ctrl = true, left = true, mouse = true }) == nil)
--- A jump (Home, a click) with Ctrl held but no arrow is left alone.
+-- The arrow itself is not needed (it may be up again by the next look); the direction is the
+-- caret's: one step left under Ctrl is a word left.
+rec = { text = "foo bar", pos = 7, sel = false }
+assert(W.observe(rec, "foo bar", 6, { ctrl = true }) == 4 and rec.pos == 4)
+-- Ctrl+Home and Ctrl+End are jumps to an edge, which the word steps reach too: nothing to add.
+rec = { text = "foo bar", pos = 6, sel = false }
 assert(W.observe(rec, "foo bar", 0, { ctrl = true }) == nil and rec.pos == 0)
+assert(W.observe(rec, "foo bar", 7, { ctrl = true }) == nil and rec.pos == 7)
 -- Typing is not movement.
 rec = { text = "foo", pos = 3, sel = false }
 assert(W.observe(rec, "fooX", 4, { ctrl = true, left = true }) == nil and rec.text == "fooX")

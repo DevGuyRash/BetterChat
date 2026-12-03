@@ -76,14 +76,17 @@ end
 -- Watching one box between frames. `rec` is that box's record: the text and
 -- caret last seen, and whether a selection may exist (the game keeps the
 -- selection's far end private, so this is inferred from what moved it).
--- `input` says what was held: ctrl, left, right, shift, mouse (the left button
--- is down), mousePrev (it was down at the last look too) and selectKey (A).
--- Each flag counts a key held now or at the last look, since the game delivers
--- a key press after the frame that drew before it.
+-- `input` says what was held: ctrl, shift, mouse (the left button is down),
+-- mousePrev (it was down at the last look too) and selectKey (A). Each key flag
+-- counts a key held now or at the last look, since the game delivers a key
+-- press after the frame that drew before it.
 --
--- When the game has moved the caret by single characters under Ctrl and an
--- arrow key, this returns the position that many whole words away (the caret
--- is then taken to be there, and the caller moves it); otherwise nil.
+-- When the caret has moved with Ctrl held and the text is the same, the game
+-- took that many single-character steps for Ctrl+Left or Ctrl+Right (the arrow
+-- is not looked for: at a low frame rate it can be up again by the next look,
+-- and Ctrl+Home and Ctrl+End, which end at an edge either way, come out the
+-- same). This returns the position that many whole words away (the caret is
+-- then taken to be there, and the caller moves it); otherwise nil.
 function Words.observe(rec, text, pos, input)
 	local oldText, oldPos = rec.text, rec.pos
 	rec.text, rec.pos = text, pos
@@ -99,12 +102,13 @@ function Words.observe(rec, text, pos, input)
 	if pos == oldPos then
 		return nil
 	end
-	local dir = pos < oldPos and -1 or 1
-	local arrow = input.right
-	if dir < 0 then
-		arrow = input.left
+	if input.ctrl and input.selectKey then
+		-- Ctrl+A selects everything.
+		rec.sel = true
+		return nil
 	end
-	if input.ctrl and arrow and not input.mouse then
+	if input.ctrl and not input.mouse then
+		local dir = pos < oldPos and -1 or 1
 		local target = Words.step(text, oldPos, dir, math.abs(pos - oldPos))
 		rec.sel = input.shift == true
 		if target ~= pos then
@@ -113,7 +117,7 @@ function Words.observe(rec, text, pos, input)
 		end
 		return nil
 	end
-	if (input.ctrl and input.selectKey) or input.shift then
+	if input.shift then
 		rec.sel = true
 	elseif input.mouse then
 		-- A press places the caret; moving with the button already down drags.

@@ -12,6 +12,7 @@ local Port = require("BetterChat/UI/Port")
 local StreamChip = require("BetterChat/UI/StreamChip")
 local RecipientField = require("BetterChat/UI/RecipientField")
 local ListPopup = require("BetterChat/UI/ListPopup")
+local WordKeys = require("BetterChat/UI/WordKeys")
 local Draw = require("BetterChat/UI/Draw")
 local Navigation = require("BetterChat/Navigation")
 local Layout = require("BetterChat/Layout")
@@ -194,7 +195,9 @@ local function pollArrows(s, which)
 	s.endFrames = pos >= len and s.endFrames + 1 or 0
 	local left, right = Keyboard.isKeyDown(Keyboard.KEY_LEFT), Keyboard.isKeyDown(Keyboard.KEY_RIGHT)
 	local shift = Keyboard.isKeyDown(Keyboard.KEY_LSHIFT) or Keyboard.isKeyDown(Keyboard.KEY_RSHIFT)
-	if not shift then
+	-- Ctrl+Left and Ctrl+Right are word moves inside the box (see WordKeys), never a hop.
+	local ctrl = Keyboard.isKeyDown(Keyboard.KEY_LCONTROL) or Keyboard.isKeyDown(Keyboard.KEY_RCONTROL)
+	if not shift and not ctrl then
 		-- The key press is still queued for the box that has the keyboard (the game
 		-- delivers it after this frame is drawn), so the move waits for the next
 		-- frame: otherwise the same press would also act in the box it moves to.
@@ -830,6 +833,15 @@ function Composer.attach(chat, mode)
 		-- must not count as frames the key was seen up in.
 		Composer.sampleEnter()
 		Composer.reflow()
+		-- Word-wise keys in whichever box has the keyboard, once the focus has settled.
+		local s = state
+		if s then
+			WordKeys.poll(
+				s.chat.textEntry,
+				s.recipient.entry,
+				s.recipient:isPickerOpen() and s.recipient.picker.search or nil
+			)
+		end
 	end
 	local render = chat.render
 	chat.render = function(self)
