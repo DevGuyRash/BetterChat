@@ -141,9 +141,11 @@ local function describe()
     for _, tab in ipairs(s.list or {}) do ids[#ids + 1] = tab.id end
     local d = BetterChat.composition()
     local view = shown()
-    return string.format("active=%s tabs=%s stream=%s recipient=[%s] chip=%s lines=%d held=%d", tostring(StreamTabs.active()),
-        table.concat(ids, ","), d.stream, d.recipient, tostring(widget("BCStreamChip"):getIsVisible()),
-        #view.chatTextLines, #view.chatMessages)
+    local base = chat().chatText
+    return string.format("active=%s tabs=%s stream=%s recipient=[%s] chip=%s lines=%d held=%d base[y=%d h=%d rows=%d hold=%s grown=%s]",
+        tostring(StreamTabs.active()), table.concat(ids, ","), d.stream, d.recipient, tostring(widget("BCStreamChip"):getIsVisible()),
+        #view.chatTextLines, #view.chatMessages, base:getYScroll(), base:getScrollHeight(), #base.chatTextLines,
+        tostring(base.bcHold), tostring(base.bcGrown))
 end
 
 local function chipNames()
@@ -246,6 +248,11 @@ end)
 
 -- A real click at the middle of a tab (a stream id or all) or of a conversation chip (chip:<name>).
 verb("click", function(args)
+    -- The player has the chat open when they click, unless the step says it is faded.
+    local wasFocused = ISChat.focused
+    if args[2] ~= "faded" and not wasFocused then
+        chat():focus()
+    end
     local s = strip()
     local w = s.widget
     local target = args[1]
@@ -279,7 +286,7 @@ verb("click", function(args)
         assert(ack[1] == "done", "host click failed")
         settled = settled or frames + 6
         if frames < settled then return end
-        return "clicked " .. target .. " at " .. x .. "," .. y .. " " .. describe()
+        return "clicked " .. target .. " at " .. x .. "," .. y .. " wasfocused=" .. tostring(wasFocused) .. " " .. describe()
     end)
 end)
 
@@ -421,25 +428,26 @@ verb("tab-enter", function()
     c:focus()
     assert(BetterChat.setComposition({stream = "say", recipient = "", message = "replay"}))
     local before = #BetterChat.history("yell") + #BetterChat.history("say")
-    -- Let the frame that shows Say go by, so the draft's destination has been seen.
-    local target = frames + 4
+    -- Let the frame that shows Say go by, so the draft's destination has been seen; then
+    -- the Tab and the Enter in one call; then wait for frames again.
+    local phase, target = 1, frames + 4
     return later(function()
         if frames < target then return end
-        assert(StreamTabs.active() == "say", "not on the Say tab: " .. tostring(StreamTabs.active()))
-        e:onOtherKey(Keyboard.KEY_TAB)
-        assert(BetterChat.composition().stream == "yell", "Tab did not move to Shout")
-        assert(StreamTabs.active() == "yell", "the strip did not follow at once")
-        assert(View.current and View.current.bcStream == "yell", "the view did not follow at once")
-        assert(StreamTabs.destinationUnseen(), "the new destination counts as seen before a frame")
-        e:onCommandEntered()
-        assert(#BetterChat.history("yell") + #BetterChat.history("say") == before, "the Enter sent")
-        assert(BetterChat.composition().message == "replay", "the draft was lost")
-        local again = frames + 4
-        return later(function()
-            if frames < again then return end
-            assert(not StreamTabs.destinationUnseen(), "still unseen after frames")
-            return "swallowed, draft kept, stream " .. BetterChat.composition().stream
-        end)
+        if phase == 1 then
+            assert(StreamTabs.active() == "say", "not on the Say tab: " .. tostring(StreamTabs.active()))
+            e:onOtherKey(Keyboard.KEY_TAB)
+            assert(BetterChat.composition().stream == "yell", "Tab did not move to Shout")
+            assert(StreamTabs.active() == "yell", "the strip did not follow at once")
+            assert(View.current and View.current.bcStream == "yell", "the view did not follow at once")
+            assert(StreamTabs.destinationUnseen(), "the new destination counts as seen before a frame")
+            e:onCommandEntered()
+            assert(#BetterChat.history("yell") + #BetterChat.history("say") == before, "the Enter sent")
+            assert(BetterChat.composition().message == "replay", "the draft was lost")
+            phase, target = 2, frames + 4
+            return
+        end
+        assert(not StreamTabs.destinationUnseen(), "still unseen after frames")
+        return "swallowed, draft kept, stream " .. BetterChat.composition().stream
     end)
 end)
 

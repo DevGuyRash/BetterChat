@@ -271,3 +271,40 @@ assert(View.shown(chat) == base)
 chat.tabs = {}
 View.prune(chat)
 assert(#View.tabs(chat) == 0 and View.count() == 0 and fresh)
+
+-- Everything after a long stay under a view: 150 lines arrived while it was covered (more than its
+-- 51 rows), and the reader had been at its newest line. It comes back at its newest line with its 51
+-- rows, and the history's check does not take it for a reader at the top.
+do
+	local b2 = newTab(0)
+	b2.visible = true
+	chat.tabs = { b2 }
+	chat.chatText = b2
+	local function deliver2(i)
+		local m = message(i)
+		local lines = b2.chatTextLines
+		if #lines > ISChat.maxLine then
+			table.remove(lines, 1)
+		end
+		lines[#lines + 1] = "m" .. i .. " <LINE> "
+		b2.text = (table.concat(lines):gsub(" <LINE> $", ""))
+		b2.chatMessages[#b2.chatMessages + 1] = m
+		b2:paginate()
+		View.onMessage(m, 0)
+		H.onMessage(m, 0)
+	end
+	for i = 1, 60 do
+		deliver2(i)
+	end
+	b2:setYScroll(-10000)
+	View.show(chat, b2, "say")
+	-- (the game's prefix toggle while the view covers it)
+	ISChat.updateChatPrefixSettings(chat)
+	for i = 61, 220 do
+		deliver2(i)
+	end
+	View.hide(chat)
+	H.tick(chat, 0, false)
+	assert(#b2.chatTextLines == 51, "Everything has its 51 rows: " .. #b2.chatTextLines)
+	assert(b2.y == -(b2.height - 200), "at its newest line: " .. b2.y)
+end

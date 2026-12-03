@@ -334,7 +334,7 @@ expect = "unfocused"
 
 [[step]]
 name = "A click on a faded chat's strip only opens the chat"
-send = '''client0 bc-tabs-click yell'''
+send = '''client0 bc-tabs-click yell faded'''
 expect = "clicked"
 
 [[step]]
@@ -582,6 +582,11 @@ send = '''client0 lua require("BetterChat/UI/Composer").focusBox("message"); ret
 expect = "focused"
 
 [[step]]
+name = "Clear the draft left from the command"
+send = '''client0 lua local d=BetterChat.composition(); d.message=""; BetterChat.setComposition(d); return "cleared"'''
+expect = "cleared"
+
+[[step]]
 name = "Type with real keys"
 send = '''client0 bc-type everysay'''
 expect = "typed"
@@ -609,6 +614,11 @@ expect = "stream=say views=say"
 name = "A real click on the Say tab"
 send = '''client0 bc-tabs-click say'''
 expect = "clicked"
+
+[[step]]
+name = "Say is shown"
+send = '''client0 bc-tabs-expect active=say only=say'''
+expect = "state ok"
 
 [[step]]
 name = "Remember what the Say view holds"
