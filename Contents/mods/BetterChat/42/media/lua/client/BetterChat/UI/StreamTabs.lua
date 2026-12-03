@@ -59,22 +59,30 @@ local function measure(text)
 	return getTextManager():MeasureStringX(font(), text)
 end
 
--- A label cut to fit, remembered per (label, width, font): cutting measures
--- once per letter, and the same few labels are drawn every frame.
+-- A label cut to fit, remembered per label and width (until the font changes):
+-- cutting measures once per letter, and the same few labels are drawn every
+-- frame, so a frame allocates nothing for them.
 local function fitted(text, w)
 	local f = font()
-	local cache = s.fits
-	local key = f .. "|" .. w .. "|" .. text
-	local hit = cache[key]
+	if s.fitFont ~= f then
+		s.fits, s.fitCount, s.fitFont = {}, 0, f
+	end
+	local byWidth = s.fits[text]
+	local hit = byWidth and byWidth[w]
 	if hit then
 		return hit
 	end
 	if s.fitCount >= 64 then
-		cache, s.fits, s.fitCount = {}, {}, 0
-		cache = s.fits
+		s.fits, s.fitCount = {}, 0
+		byWidth = nil
+	end
+	byWidth = s.fits[text]
+	if not byWidth then
+		byWidth = {}
+		s.fits[text] = byWidth
 	end
 	hit = Draw.fit(f, text, w)
-	cache[key] = hit
+	byWidth[w] = hit
 	s.fitCount = s.fitCount + 1
 	return hit
 end
@@ -145,7 +153,7 @@ function StreamTabs:prerender()
 				Draw.fill(self, chip.x, y + 1, chip.w, h - 3, t.hover)
 			end
 			Draw.frame(self, chip.x, y + 1, chip.w, h - 3, current and t.inputFocus or t.inputBorder)
-			local label = chip.partner and fitted('"' .. chip.partner .. '"', chip.w - PAD * 2 - DOT) or MORE
+			local label = chip.label and fitted(chip.label, chip.w - PAD * 2 - DOT) or MORE
 			Draw.text(self, label, chip.x + PAD, y + ty, chip.partner and accent or t.dim, f)
 			if chip.unseen then
 				drawDot(self, chip.x + chip.w - PAD - DOT + 3, y + math.floor((h - DOT) / 2), accent)
@@ -302,6 +310,11 @@ local function shift(chat, rows)
 	end
 end
 
+-- Room kept in every tab for the "@" of a mention, so a mention never cuts a label.
+local function mentionWidth()
+	return measure("@ ")
+end
+
 -- The tabs' places in the strip, redone only when what they depend on changed.
 local function placeTabs(width)
 	local key = s.placeKey
@@ -310,7 +323,7 @@ local function placeTabs(width)
 	end
 	local widths, index = {}, 1
 	for i, tab in ipairs(s.list) do
-		widths[i] = measure(tab.label) + PAD * 2 + DOT
+		widths[i] = measure(tab.label) + PAD * 2 + DOT + mentionWidth()
 		if tab.id == s.active then
 			index = i
 		end
@@ -343,7 +356,13 @@ local function placeChips(width)
 	local placed, more = Tabs.chips(rows, widths, width - PAD, GAP, moreW, comp.recipient)
 	local out, x = {}, PAD
 	for _, i in ipairs(placed) do
-		out[#out + 1] = { x = x, w = widths[i], partner = rows[i].partner, unseen = rows[i].unseen }
+		out[#out + 1] = {
+			x = x,
+			w = widths[i],
+			partner = rows[i].partner,
+			label = '"' .. rows[i].partner .. '"',
+			unseen = rows[i].unseen,
+		}
 		x = x + widths[i] + GAP
 	end
 	if more then
