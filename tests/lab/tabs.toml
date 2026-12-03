@@ -553,6 +553,46 @@ send = '''client0 bc-tabs-expect active=whisper stream=whisper'''
 expect = "state ok"
 
 [[step]]
+name = "Landing on the Whisper tab puts the keyboard in the name box first"
+send = '''client0 bc-state stream=whisper box=name focused=1'''
+expect = "state ok"
+
+[[step]]
+name = "Tab from the name goes to the message on the same tab (keys: Tab)"
+send = '''client0 bc-keys Tab'''
+expect = "sent"
+
+[[step]]
+name = "Tab from the name goes to the message on the same tab"
+send = '''client0 bc-state stream=whisper box=message focused=1'''
+expect = "state ok"
+
+[[step]]
+name = "Shift+Tab on Whisper goes back to the name box (keys: shift+Tab)"
+send = '''client0 bc-keys shift+Tab'''
+expect = "sent"
+
+[[step]]
+name = "Shift+Tab on Whisper goes back to the name box"
+send = '''client0 bc-state stream=whisper box=name focused=1'''
+expect = "state ok"
+
+[[step]]
+name = "Shift+Tab from the name goes back to the Say tab (keys: shift+Tab)"
+send = '''client0 bc-keys shift+Tab'''
+expect = "sent"
+
+[[step]]
+name = "Shift+Tab from the name goes back to the Say tab"
+send = '''client0 bc-tabs-expect active=say stream=say'''
+expect = "state ok"
+
+[[step]]
+name = "Shift+Tab from the name leaves the keyboard in the message"
+send = '''client0 bc-state stream=say box=message focused=1'''
+expect = "state ok"
+
+[[step]]
 name = "Every tab on again"
 send = '''client0 bc-tabs-shown all,say,yell,whisper,faction,safehouse,general,admin'''
 expect = "shown"
