@@ -240,6 +240,8 @@ function RecipientField:acceptGhost(any)
 end
 
 function RecipientField:setName(name)
+	-- Any name put in (a pick, a fill, the x) ends an offline note.
+	self:endWarning()
 	self.settingText = true
 	self.entry:setText(name or "")
 	self.settingText = false
@@ -273,13 +275,17 @@ function RecipientField:tab(backwards)
 		return
 	end
 	local text = self.entry:getInternalText() or ""
+	-- A listed name typed whole (in any case) is complete: no suggestion, even one
+	-- drawn for fewer letters, replaces it.
+	local names = text ~= "" and Port.candidates(text)
+	local listed = names and names[1] and string.lower(names[1]) == string.lower(text) and names[1]
 	-- The suggestion last drawn, while it still extends what is typed (an edit
 	-- since may have changed it unseen), otherwise the current one.
 	local pick = self.drawnGhost
 	if not pick or #pick <= #text or string.lower(string.sub(pick, 1, #text)) ~= string.lower(text) then
 		pick = self.ghost
 	end
-	if text ~= "" and pick then
+	if text ~= "" and pick and not listed then
 		self:setName(pick)
 		return
 	end
@@ -288,9 +294,8 @@ function RecipientField:tab(backwards)
 		return
 	end
 	-- A listed name typed in another case takes its exact spelling.
-	local names = text ~= "" and Port.candidates(text)
-	if names and names[1] and names[1] ~= text and string.lower(names[1]) == string.lower(text) then
-		self:setName(names[1])
+	if listed and listed ~= text then
+		self:setName(listed)
 	end
 	self.ghost = nil
 	if self.hooks.onSubmit then
@@ -416,7 +421,8 @@ function RecipientField:prerender()
 	else
 		self.drawnGhost = nil
 	end
-	if self.note and name == "" then
+	-- Only while focused: without the keyboard the game draws its own "name" there.
+	if self.note and focused and name == "" then
 		Draw.text(self, self:fitted("noteFit", font, self.note, room), PAD + self.inset, ty, t.dim, font)
 	end
 	-- Clear button: only when there is a name to clear, and only when the

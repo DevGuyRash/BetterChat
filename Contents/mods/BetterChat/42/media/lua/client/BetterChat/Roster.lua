@@ -33,6 +33,8 @@ end
 -- A scoreboard reply vouches for who is online for its refresh interval (30 s)
 -- plus a margin; after that a name seen only there is not known to be online.
 R.SCOREBOARD_FRESH_MS = 45000
+-- The most names the client keeps from one scoreboard reply (BetterChatClient).
+R.SCOREBOARD_CAP = 256
 
 -- Whether a roster row, given its `sources` (source name to observation time)
 -- and the current time, is confirmed online: in the nearby list (replaced on
@@ -60,17 +62,24 @@ function R.presence(sources, name, now)
 			return "online"
 		end
 	end
-	local fresh = false
+	local count = 0
 	for n, at in pairs(sources.scoreboard or {}) do
 		if now - at > R.SCOREBOARD_FRESH_MS then
 			return "unknown"
 		end
-		fresh = true
+		count = count + 1
 		if string.lower(n) == folded then
 			return "online"
 		end
 	end
-	return fresh and "offline" or "unknown"
+	-- One name may be the player alone (all a server with DisableScoreboard tells an
+	-- ordinary player), and a reply at the cap may have lost names: neither is the
+	-- whole server. (Someone who joined since the reply, or an admin the server
+	-- hides, still reads as offline until the next reply.)
+	if count < 2 or count >= R.SCOREBOARD_CAP then
+		return "unknown"
+	end
+	return "offline"
 end
 
 -- Whether `fragment` (already lower-cased) starts a word of `folded`: it

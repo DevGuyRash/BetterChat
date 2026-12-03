@@ -292,3 +292,34 @@ assert(gone.note == nil, "the note did not end on typing")
 -- Shift+Tab goes back a stream, whatever is typed.
 gone:tab(true)
 assert(backed == 1 and submitted == 4 and gone.entry.text == "B")
+
+-- Review fixes. A complete listed name wins over a suggestion drawn for fewer
+-- letters: with Bob and Bobby online, "Bo" drew Bobby; "b" and Tab before a repaint
+-- keeps Bob and moves on.
+listed = { "Bob", "Bobby" }
+suggestions["Bo"] = { "Bobby", false }
+local exact = tabField(hooks)
+type_(exact, "Bo")
+exact:prerender()
+type_(exact, "Bob")
+local before = submitted
+exact:tab()
+assert(exact.entry.text == "Bob" and submitted == before + 1, "a stale drawn Bobby replaced the complete Bob")
+listed = { "Bob Able", "Bob Baker" }
+
+-- The note is drawn only while the box has the keyboard (unfocused, the game draws
+-- its own "name" placeholder there), and filling a name ends it.
+online["Gone Guy"] = "offline"
+local away = tabField(hooks)
+type_(away, "Gone Guy")
+away:tab()
+assert(away.note == "Player offline")
+local seen = {}
+away.drawText = function(_, text)
+	seen[text] = true
+end
+away.entry.focusedFlag = false
+away:prerender()
+assert(not seen["Player offline"], "the note was drawn over the unfocused placeholder")
+away:setName("Bob Able")
+assert(away.note == nil, "a filled name kept the note")

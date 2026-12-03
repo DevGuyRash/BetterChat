@@ -243,9 +243,9 @@ send = '''client0 bc-state name=labp'''
 expect = "state ok"
 
 [[step]]
-name = "The server's scoreboard reply (an ordinary player gets one unless DisableScoreboard is set) no longer lists the gone partner"
+name = "The server's reply now lists only this player, as a server with DisableScoreboard would, so the gone partner is unknown"
 send = '''client0 lua return "presence="..BetterChat.presence("labplayer1", getTimestampMs())'''
-expect = "presence=offline"
+expect = "presence=unknown"
 
 [[step]]
 name = "Tab takes the suggestion of the gone partner (keys: Tab)"
@@ -258,21 +258,11 @@ send = '''client0 bc-state name=labplayer1 recipient=labplayer1 box=name'''
 expect = "state ok"
 
 [[step]]
-name = "Watch the note"
-send = '''client0 bc-notewatch'''
-expect = "watching"
-
-[[step]]
-name = "Tab on the logged-off name clears it (keys: Tab)"
+name = "Tab on an unknown name keeps it and goes to the message (keys: Tab)"
 send = '''client0 bc-keys Tab'''
 expect = "sent"
 
 [[step]]
-name = "Tab on the logged-off name clears it and keeps the keyboard in the name box"
-send = '''client0 bc-state name= recipient= box=name focused=1'''
+name = "Tab on an unknown name keeps it and goes to the message"
+send = '''client0 bc-state recipient=labplayer1 box=message focused=1 note=nil'''
 expect = "state ok"
-
-[[step]]
-name = "The note said Player offline and ended after 3 s"
-send = '''client0 bc-note timer'''
-expect = "note ok"
