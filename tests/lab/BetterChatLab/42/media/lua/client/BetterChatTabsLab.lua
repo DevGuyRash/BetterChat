@@ -97,6 +97,7 @@ local function shown()
 end
 
 local original
+local noted
 -- Place the chat and remember where the vanilla panel sits with the layout off.
 verb("place", function()
     local c = chat()
@@ -200,7 +201,12 @@ verb("expect", function(args)
                 local want = value == "held" and #view.chatMessages or tonumber(value)
                 assert(#view.chatTextLines == want, "painted rows " .. #view.chatTextLines .. ": " .. text)
             elseif key == "held" then
-                assert(#view.chatMessages == tonumber(value), "held " .. #view.chatMessages .. ": " .. text)
+                local want = value == "noted" and noted or tonumber(value)
+                assert(#view.chatMessages == want, "held " .. #view.chatMessages .. " vs " .. tostring(want) .. ": " .. text)
+            elseif key == "message" then
+                assert(d.message == value, "message is [" .. d.message .. "]: " .. text)
+            elseif key == "focused" then
+                assert(tostring(ISChat.focused) == value, "chat focused is " .. tostring(ISChat.focused) .. ": " .. text)
             elseif key == "unseen" then
                 local tab, n, mention = value:match("^(%w+):(%d+)(m?)$")
                 local got, gotMention = Tabs.unseen(s.unread, c.chatText.tabID, tab)
@@ -334,7 +340,10 @@ verb("geometry", function()
         local last = {}
         for i, tab in ipairs(s.list) do
             local at = s.place[i]
-            assert(at.x >= -1 and at.x + at.w <= w:getWidth() + 1, "tab " .. tab.id .. " outside the strip: " .. at.x .. "+" .. at.w)
+            -- A strip too narrow for its tabs is shifted: the tab on show must be in view whole.
+            if tab.id == s.active or s.place[#s.place].x + s.place[#s.place].w <= w:getWidth() + 1 then
+                assert(at.x >= -1 and at.x + at.w <= w:getWidth() + 1, "tab " .. tab.id .. " outside the strip: " .. at.x .. "+" .. at.w)
+            end
             last[#last + 1] = tab.id .. "@" .. at.x .. "+" .. at.w
         end
         return "placed strip=" .. table.concat(strip_, ",") .. " text=" .. table.concat(text, ",") .. " tabs=" .. table.concat(last, " ") .. bar
@@ -395,4 +404,66 @@ verb("vanilla", function(args)
         c:onActivateView()
         return "tab " .. want .. " of " .. #c.tabs .. " bar=" .. tostring(c.panel:getIsVisible())
     end)
+end)
+
+-- Remember how many messages the view on show holds.
+verb("note", function()
+    noted = #shown().chatMessages
+    return "noted " .. noted
+end)
+
+-- The reviewer's sequence: a Tab and an Enter delivered in one go, before a frame is drawn. The
+-- strip and the view follow the stream at once, the Enter must not send (the player has not seen
+-- the new destination), and the draft stays.
+verb("tab-enter", function()
+    local c = chat()
+    local e = c.textEntry
+    c:focus()
+    assert(BetterChat.setComposition({stream = "say", recipient = "", message = "replay"}))
+    local before = #BetterChat.history("yell") + #BetterChat.history("say")
+    -- Let the frame that shows Say go by, so the draft's destination has been seen.
+    local target = frames + 4
+    return later(function()
+        if frames < target then return end
+        assert(StreamTabs.active() == "say", "not on the Say tab: " .. tostring(StreamTabs.active()))
+        e:onOtherKey(Keyboard.KEY_TAB)
+        assert(BetterChat.composition().stream == "yell", "Tab did not move to Shout")
+        assert(StreamTabs.active() == "yell", "the strip did not follow at once")
+        assert(View.current and View.current.bcStream == "yell", "the view did not follow at once")
+        assert(StreamTabs.destinationUnseen(), "the new destination counts as seen before a frame")
+        e:onCommandEntered()
+        assert(#BetterChat.history("yell") + #BetterChat.history("say") == before, "the Enter sent")
+        assert(BetterChat.composition().message == "replay", "the draft was lost")
+        local again = frames + 4
+        return later(function()
+            if frames < again then return end
+            assert(not StreamTabs.destinationUnseen(), "still unseen after frames")
+            return "swallowed, draft kept, stream " .. BetterChat.composition().stream
+        end)
+    end)
+end)
+
+verb("command", function(args)
+    local e = chat().textEntry
+    chat():focus()
+    e:setText((args[1]:gsub("_", " ")))
+    e:onTextChange()
+    return afterFrames(4, function() return "typed " .. describe() end)
+end)
+
+-- The game's own timestamp toggle, as its menu runs it.
+verb("prefix", function()
+    ISChat.onToggleTimestampPrefix()
+    return afterFrames(6, function() return "toggled " .. describe() end)
+end)
+
+verb("unfocus", function()
+    chat():unfocus()
+    return afterFrames(6, function() return "unfocused" end)
+end)
+
+verb("width", function(args)
+    local c = chat()
+    c:setWidth(tonumber(args[1]))
+    return afterFrames(6, function() return "width " .. args[1] end)
 end)

@@ -362,5 +362,16 @@ for _, kept in ipairs({ 50, 200, 500 }) do
 	View.hide(chat)
 	result("view-back", kept, #base.chatTextLines, 1, cpu() - t0, wall() - w0, bytes() - b0)
 	assert(base.bcStale == false and base.bcVisible, "the vanilla panel is laid out and shown again")
+	if kept == 500 then
+		-- A view painted whole (a jump to its oldest line) and then put aside: each Say line still joins its rows.
+		local grown = View.show(chat, base, "say")
+		History.revealAll(grown)
+		View.show(chat, base, "yell")
+		assert(#grown.chatTextLines > 51 and grown.bcHold, "the grown view waits")
+		spent, elapsed, allocated = time(100, function()
+			deliverKind(true)
+		end)
+		result("view-held-grown", kept, #grown.chatTextLines, 100, spent, elapsed, allocated)
+	end
 	View.clear(chat)
 end

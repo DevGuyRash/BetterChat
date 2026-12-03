@@ -126,6 +126,8 @@ for _, name in ipairs({
 	"setTextRGBA",
 	"drawRect",
 	"drawRectBorder",
+	"setStencilRect",
+	"clearStencilRect",
 	"drawText",
 	"drawTextRight",
 	"setAlwaysOnTop",
@@ -139,6 +141,10 @@ for _, name in ipairs({
 	panel[name] = noop
 end
 panel.isMouseOver = no
+panel.getMouseX = function()
+	return 0
+end
+panel.getMouseY = panel.getMouseX
 -- A box reports focus when it was focused (or the workload set focusedFlag on it).
 panel.focus = function(self)
 	self.focusedFlag = true
@@ -273,6 +279,11 @@ CHAT.chatText.getY = function()
 	return 30
 end
 CHAT.chatText.setHeight = noop
+CHAT.chatText.setY = noop
+CHAT.titleBarHeight = function()
+	return 16
+end
+CHAT.inset, CHAT.minimumHeight = 2, 90
 -- What the chat's scroll code reads from a text panel: the game's own margins
 -- (ISRichTextPanel:new), geometry and scroll state, the reader at the newest line.
 CHAT.chatText.marginLeft, CHAT.chatText.marginRight = 20, 10

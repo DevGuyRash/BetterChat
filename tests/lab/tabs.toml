@@ -278,6 +278,101 @@ send = '''client0 bc-tabs-expect active=say stream=say'''
 expect = "state ok"
 
 [[step]]
+name = "A Tab and an Enter in one batch, before a frame is drawn: the tab follows at once and the Enter does not send"
+send = '''client0 bc-tabs-tab-enter'''
+expect = "swallowed"
+
+[[step]]
+name = "The draft is kept on the Shout tab"
+send = '''client0 bc-tabs-expect active=yell stream=yell message=replay'''
+expect = "state ok"
+
+[[step]]
+name = "Back to Say"
+send = '''client0 bc-tabs-stream say'''
+expect = "stream"
+
+[[step]]
+name = "A typed command moves the tab"
+send = '''client0 bc-tabs-command /y_hello_there'''
+expect = "typed"
+
+[[step]]
+name = "The Shout tab shows and the message is what followed the command"
+send = '''client0 bc-tabs-expect active=yell stream=yell message=hello_there'''
+expect = "state ok"
+
+[[step]]
+name = "Back to Say"
+send = '''client0 bc-tabs-stream say'''
+expect = "stream"
+
+[[step]]
+name = "The game's own timestamp toggle with the Say view on show"
+send = '''client0 bc-tabs-prefix'''
+expect = "toggled"
+
+[[step]]
+name = "The view is still Say, still covering, rows kept"
+send = '''client0 bc-tabs-expect active=say only=say covered=true'''
+expect = "state ok"
+
+[[step]]
+name = "Toggle it back"
+send = '''client0 bc-tabs-prefix'''
+expect = "toggled"
+
+[[step]]
+name = "Same view after the second toggle"
+send = '''client0 bc-tabs-expect active=say only=say covered=true'''
+expect = "state ok"
+
+[[step]]
+name = "The chat fades (loses focus)"
+send = '''client0 bc-tabs-unfocus'''
+expect = "unfocused"
+
+[[step]]
+name = "A click on a faded chat's strip only opens the chat"
+send = '''client0 bc-tabs-click yell'''
+expect = "clicked"
+
+[[step]]
+name = "The chat is open and the tab did not change"
+send = '''client0 bc-tabs-expect focused=true active=say'''
+expect = "state ok"
+
+[[step]]
+name = "The next click acts"
+send = '''client0 bc-tabs-click yell'''
+expect = "clicked"
+
+[[step]]
+name = "Shout is shown"
+send = '''client0 bc-tabs-expect active=yell stream=yell'''
+expect = "state ok"
+
+[[step]]
+name = "A real click on Say"
+send = '''client0 bc-tabs-click say'''
+expect = "clicked"
+
+[[step]]
+name = "A narrow chat: 260 px"
+send = '''client0 bc-tabs-width 260'''
+expect = "width"
+
+[[step]]
+name = "Every tab sits in the strip, shifted when it must be, and the strip stays inside the chat"
+send = '''client0 bc-tabs-geometry'''
+expect = "placed"
+
+[[step]]
+name = "Back to 520 px"
+send = '''client0 bc-tabs-width 520'''
+expect = "width"
+
+[[step]]
 name = "A real click on Everything"
 send = '''client0 bc-tabs-click all'''
 expect = "clicked"
@@ -463,6 +558,64 @@ send = '''client0 bc-tabs-shown all,say,yell,whisper,faction,safehouse,general,a
 expect = "shown"
 
 [[step]]
+name = "Wait out the slow mode before sending from Everything"
+wait_s = 22
+
+[[step]]
+name = "A real click on Everything"
+send = '''client0 bc-tabs-click all'''
+expect = "clicked"
+
+[[step]]
+name = "Everything has the stream chip and sends to any stream"
+send = '''client0 bc-tabs-stream say'''
+expect = "stream"
+
+[[step]]
+name = "Say is the destination on Everything"
+send = '''client0 bc-tabs-expect active=all stream=say chip=true'''
+expect = "state ok"
+
+[[step]]
+name = "The message box has the keyboard"
+send = '''client0 lua require("BetterChat/UI/Composer").focusBox("message"); return "focused"'''
+expect = "focused"
+
+[[step]]
+name = "Type with real keys"
+send = '''client0 bc-type everysay'''
+expect = "typed"
+
+[[step]]
+name = "Send with a real Enter"
+send = '''client0 bc-keys Return'''
+expect = "sent"
+
+[[step]]
+name = "It was sent to Say from Everything"
+send = '''client0 bc-tabs-sent say everysay'''
+expect = "sent everysay"
+
+[[step]]
+name = "Settle"
+wait_s = 3
+
+[[step]]
+name = "The line is in the Say view's history"
+send = '''client0 bc-tabs-where everysay'''
+expect = "stream=say views=say"
+
+[[step]]
+name = "A real click on the Say tab"
+send = '''client0 bc-tabs-click say'''
+expect = "clicked"
+
+[[step]]
+name = "Remember what the Say view holds"
+send = '''client0 bc-tabs-note'''
+expect = "noted"
+
+[[step]]
 name = "Back to the Segmented layout"
 send = '''client0 bc-tabs-layout 1'''
 expect = "layout"
@@ -481,6 +634,16 @@ expect = "state ok"
 name = "Stream tabs again"
 send = '''client0 bc-tabs-layout 4'''
 expect = "layout"
+
+[[step]]
+name = "A real click on the Say tab"
+send = '''client0 bc-tabs-click say'''
+expect = "clicked"
+
+[[step]]
+name = "Leaving and re-entering the layout kept the Say history exactly"
+send = '''client0 bc-tabs-expect active=say only=say held=noted'''
+expect = "state ok"
 
 [[step]]
 name = "Grant the disposable player admin access for a second vanilla tab"
@@ -535,3 +698,13 @@ expect = "placed"
 name = "Capture: the strip above the vanilla tab bar"
 send = '''client0 bc-tabs-shot tabs-admin'''
 expect = "captured"
+
+[[step]]
+name = "Switch the vanilla tab to General while the Admin stream tab is active"
+send = '''client0 bc-tabs-vanilla 1'''
+expect = "bar=true"
+
+[[step]]
+name = "The strip falls back to Everything, the destination stays Admin, and the chip is back"
+send = '''client0 bc-tabs-expect tabs=all,say,yell,whisper,general active=all stream=admin chip=true covered=false'''
+expect = "state ok"
