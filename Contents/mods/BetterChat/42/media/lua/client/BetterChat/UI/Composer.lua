@@ -47,6 +47,7 @@ local PLACEHOLDERS = {
 
 local state = nil
 local listening = false
+local quietSlowMode
 
 -- Vanilla's unfocus makes the message entry non-editable, so every path that
 -- puts the keyboard into the composer goes through the chat's own focus first.
@@ -536,6 +537,24 @@ function Composer.renderStatus()
 	end
 end
 
+-- Whether the composer shows the slow-mode countdown itself (renderStatus):
+-- in every layout but classic, which keeps the game's own.
+function Composer.ownsSlowMode()
+	return state ~= nil and state.mode ~= "classic"
+end
+
+-- The game shows its slow-mode countdown as the window title with a red border
+-- (ISChat.ontick, while showSlowModeFeedback is set: its own command handler
+-- sets it on a refused line). Where the composer shows the countdown itself,
+-- put the title and the border back as the game leaves them when it ends.
+quietSlowMode = function(chat)
+	if chat.showSlowModeFeedback and Composer.ownsSlowMode() then
+		chat.showSlowModeFeedback = false
+		chat:setTitle(nil)
+		chat.borderColor = { r = 1, g = 1, b = 1, a = 0 }
+	end
+end
+
 -- Keys arriving at the message entry go to an open popup first.
 -- The chooser for an ambiguous /w line ("Bob" or "Bob meet"?). It follows
 -- the engine: open while the composition lists splits, closed otherwise.
@@ -860,6 +879,7 @@ function Composer.attach(chat, mode)
 
 	local prerender = chat.prerender
 	chat.prerender = function(self)
+		quietSlowMode(self)
 		prerender(self)
 		-- Once per rendered frame: reflow also runs for layout updates, and those
 		-- must not count as frames the key was seen up in.

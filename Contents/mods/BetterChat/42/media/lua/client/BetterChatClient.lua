@@ -425,7 +425,11 @@ local function enter()
 			end
 		end
 	elseif reason == "slow-mode" then
-		chat.showSlowModeFeedback = true
+		-- The game's countdown (window title and red border), unless the
+		-- composer shows its own beside the message.
+		if not (B.ownsSlowMode and B.ownsSlowMode()) then
+			chat.showSlowModeFeedback = true
+		end
 	else
 		rejectionHalo(reason)
 	end

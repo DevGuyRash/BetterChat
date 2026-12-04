@@ -56,6 +56,11 @@ BetterChat.keepOpen = function()
 	return Settings.keepOpenAfterSend()
 end
 
+-- Whether the composer shows the slow-mode countdown itself, asked by the send path.
+BetterChat.ownsSlowMode = function()
+	return Composer.ownsSlowMode()
+end
+
 local function applySettings()
 	BetterChat.setMentionWords(Settings.mentionWords())
 	if UI.attachedTo then

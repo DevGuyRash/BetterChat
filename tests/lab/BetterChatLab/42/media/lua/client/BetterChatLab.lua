@@ -250,7 +250,8 @@ verb("slow", function()
     -- A second Enter in the same instant would read as a held key's repeat.
     require("BetterChat/UI/Composer").sampleEnter(true)
     c.textEntry:onCommandEntered()
-    assert(BetterChat.lastResult == "slow-mode" and c.showSlowModeFeedback, "missing slow-mode refusal")
+    -- Refused, with the countdown at the message box rather than the game's title countdown.
+    assert(BetterChat.lastResult == "slow-mode" and not c.showSlowModeFeedback, "missing slow-mode refusal")
     assert(BetterChat.composition().message == "second probe", "lost rate-limited draft")
     return statusAfterRender(function(text) return tostring(text):match("^[1-9]%d*s$") end)
 end)
