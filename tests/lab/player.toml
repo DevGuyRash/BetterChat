@@ -1377,8 +1377,8 @@ send = '''client0 bc-snap gear-options'''
 expect = "captured"
 
 [[step]]
-name = "Gear menu: a real click on Back leaves the options screen for the pause menu"
-send = '''client0 bc-gear-back'''
+name = "Gear menu: a real click on Accept leaves the options screen for the pause menu"
+send = '''client0 bc-gear-accept'''
 expect = "back pause=true bottomPanel=true"
 
 [[step]]
@@ -1390,6 +1390,11 @@ expect = "sent"
 name = "Gear menu: back in the game"
 send = '''client0 bc-gear-ingame'''
 expect = "in game"
+
+[[step]]
+name = "Gear menu: the page's own Accept kept the bar and placement the menu set"
+send = '''client0 bc-gear-state'''
+expect = "layout=segmented strip=false say=false bar=true jump=ends up=true down=true saved.layout=1 saved.scrollBar=true saved.jumpButtons=2 "
 
 [[step]]
 name = "Gear menu: the game's own load reads emptied mention words and an unloaded mod's lines"

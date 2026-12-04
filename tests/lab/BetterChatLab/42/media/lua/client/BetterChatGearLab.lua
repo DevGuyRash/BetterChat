@@ -220,13 +220,25 @@ verb("gear-options", function()
     end)
 end)
 
--- Leave the options screen with a real click on its Back button.
-verb("gear-back", function()
-    local main = MainScreen.instance.mainOptions
-    local b = main.backButton
+local function covers(el, x, y)
+    return el and el:getIsVisible() and x >= el:getAbsoluteX() and x < el:getAbsoluteX() + el:getWidth()
+        and y >= el:getAbsoluteY() and y < el:getAbsoluteY() + el:getHeight()
+end
+
+-- Leave the options screen with a real click on its Accept button, which
+-- applies and saves every page, BetterChat's included. In the lab's 800x600
+-- window the pause menu's version button and seed label (children of the
+-- pause screen added after the options screen) lie over Back and the left of
+-- Accept, so the click goes near Accept's right edge, clear of both.
+verb("gear-accept", function()
+    local screen = MainScreen.instance
+    local main = screen.mainOptions
+    local b = main.acceptButton
+    local x, y = b:getAbsoluteX() + b:getWidth() - 6, b:getAbsoluteY() + b:getHeight() / 2
+    assert(not covers(screen.versionBtn, x, y) and not covers(screen.seedLabel, x, y), "Accept is covered at " .. x .. "," .. y)
     local step
     return later(function()
-        step = step or pointer(b:getAbsoluteX() + b:getWidth() / 2, b:getAbsoluteY() + b:getHeight() / 2, false, function()
+        step = step or pointer(x, y, false, function()
             assert(not main:isVisible(), "the options screen stayed open")
             return "back pause=" .. tostring(MainScreen.instance:isVisible())
                 .. " bottomPanel=" .. tostring(MainScreen.instance.bottomPanel:getIsVisible())
