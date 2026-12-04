@@ -272,6 +272,16 @@ send = '''client0 bc-look-shot look-slow-segmented'''
 expect = "captured"
 
 [[step]]
+name = "Slow mode: switching to classic without a new send moves the running countdown to the game's title"
+send = '''client0 bc-look-slow switch'''
+expect = "slow switch"
+
+[[step]]
+name = "Slow mode, after the switch: capture"
+send = '''client0 bc-look-shot look-slow-switch'''
+expect = "captured"
+
+[[step]]
 name = "Slow mode, classic: the game's own title countdown stays"
 send = '''client0 bc-look-slow classic'''
 expect = "slow classic"
@@ -285,6 +295,21 @@ expect = "captured"
 name = "Slow mode, segmented: a local slash command raises the game's countdown, which the composer clears"
 send = '''client0 bc-look-slow command'''
 expect = "slow command"
+
+[[step]]
+name = "Slow mode, a 128 px chat with a whisper: no room for the composer's countdown, so the game's title shows it"
+send = '''client0 bc-look-slownarrow'''
+expect = "slow narrow"
+
+[[step]]
+name = "Slow mode, narrow: capture"
+send = '''client0 bc-look-shot look-slow-narrow'''
+expect = "captured"
+
+[[step]]
+name = "Back to the default size"
+send = '''client0 bc-look-size 20 40 500 300 medium'''
+expect = "sized"
 
 [[step]]
 name = "Back to the segmented layout"

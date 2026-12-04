@@ -55,7 +55,7 @@ const TABS_SCENES: [&str; 11] = [
 ];
 // Every theme in each scene, the right edge at three sizes, the buttons without the bar, and the
 // slow-mode countdown in the segmented and classic layouts.
-const LOOK_SCENES: [&str; 26] = [
+const LOOK_SCENES: [&str; 28] = [
     "look-t1-row",
     "look-t1-picker",
     "look-t1-gear",
@@ -82,6 +82,8 @@ const LOOK_SCENES: [&str; 26] = [
     "look-arrows-nobar",
     "look-slow-segmented",
     "look-slow-classic",
+    "look-slow-switch",
+    "look-slow-narrow",
 ];
 // Keys the scroll suite may ask the host to press on the private display, as X keysyms.
 const SCROLL_KEYS: [&str; 2] = ["Prior", "Next"];

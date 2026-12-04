@@ -299,7 +299,8 @@ verb("slow", function(args)
         c.textEntry:onCommandEntered()
         assert(BetterChat.lastResult == "handed-to-game", "first send: " .. tostring(BetterChat.lastResult))
         c:focus()
-        typeText(c.textEntry, "second look probe")
+        -- Long enough to run under the countdown at the box's right edge (the lab's limit is 64).
+        typeText(c.textEntry, "a long draft that runs right under the countdown at the edge")
         Composer.sampleEnter(true)
         c.textEntry:onCommandEntered()
         assert(BetterChat.lastResult == "slow-mode", "second send: " .. tostring(BetterChat.lastResult))
@@ -319,6 +320,11 @@ verb("slow", function(args)
         c.textEntry:onCommandEntered()
         ISChat.onCommandEntered = handler
         assert(raised, "the game's handler did not raise its countdown")
+    elseif phase == "switch" then
+        -- No new send: the countdown the composer was showing moves to the game's title.
+        assert(c.timerMessageSlowMode > getTimestampMs(), "slow mode ended before this step")
+        setOption("layout", 3)
+        c:focus()
     else
         assert(c.timerMessageSlowMode > getTimestampMs(), "slow mode ended before this step")
         setOption("layout", 3)
@@ -328,27 +334,77 @@ verb("slow", function(args)
         c.textEntry:onCommandEntered()
         assert(BetterChat.lastResult == "slow-mode", "classic send: " .. tostring(BetterChat.lastResult))
     end
-    local side
-    local original = c.drawTextRight
-    c.drawTextRight = function(self, text, ...)
-        if tostring(text):match("^[1-9]%d*s$") then side = text end
-        return original(self, text, ...)
+    local side, backed, lastRect
+    local original, originalRect = c.drawTextRight, c.drawRect
+    c.drawRect = function(self, x, y, w, h, ...)
+        lastRect = {x, w}
+        return originalRect(self, x, y, w, h, ...)
+    end
+    c.drawTextRight = function(self, text, x, ...)
+        if tostring(text):match("^[1-9]%d*s$") then
+            side = text
+            -- The countdown sits on a backing in the box's colour, drawn just before it.
+            local tw = getTextManager():MeasureStringX(UIFont.Small, text)
+            backed = lastRect ~= nil and lastRect[1] <= x - tw and lastRect[1] + lastRect[2] >= x
+        end
+        return original(self, text, x, ...)
     end
     return afterFrames(6, function()
-        c.drawTextRight = original
+        c.drawTextRight, c.drawRect = original, originalRect
         local title = c.title
         local border = c.borderColor and c.borderColor.a or -1
         local detail = string.format("title=%s flag=%s border=%.2f side=%s", tostring(title),
             tostring(c.showSlowModeFeedback), border, tostring(side))
-        if phase == "classic" then
+        if phase == "classic" or phase == "switch" then
             assert(title and tostring(title):find("%(%d+%)"), "classic lost the game's countdown: " .. detail)
             assert(not side, "classic drew a second countdown: " .. detail)
         else
             assert(title == nil and not c.showSlowModeFeedback and border < 0.01,
                 "the game's countdown shows beside the composer's: " .. detail)
             assert(side, "the composer's countdown was not drawn: " .. detail)
+            assert(backed, "the composer's countdown has no backing: " .. detail)
         end
         return "slow " .. phase .. " " .. detail
+    end)
+end)
+
+-- A row too narrow for the composer's countdown (a 128 px chat with a whisper):
+-- the countdown that was showing passes to the game's title before any send,
+-- and a refused send there keeps it; the composer draws none of its own.
+verb("slownarrow", function()
+    local c = chat()
+    closeAll()
+    assert(c.timerMessageSlowMode > getTimestampMs(), "slow mode ended before this step")
+    assert(not c.showSlowModeFeedback, "the game's countdown was already up")
+    c:focus()
+    draft("whisper", "Zed Carter", "narrow probe")
+    c:setWidth(128)
+    local side
+    local original = c.drawTextRight
+    c.drawTextRight = function(self, text, ...)
+        if tostring(text):match("^[1-9]%d*s$") then side = text end
+        return original(self, text, ...)
+    end
+    local stage, handed, target = 1, nil, frames + 4
+    return later(function()
+        if frames < target then return end
+        if stage == 1 then
+            handed = c.showSlowModeFeedback == true
+            Composer.sampleEnter(true)
+            c.textEntry:onCommandEntered()
+            stage, target = 2, frames + 6
+            return
+        end
+        c.drawTextRight = original
+        local detail = string.format("box=%d handed=%s result=%s title=%s flag=%s side=%s",
+            c.textEntry:getWidth(), tostring(handed), tostring(BetterChat.lastResult), tostring(c.title),
+            tostring(c.showSlowModeFeedback), tostring(side))
+        assert(handed, "the countdown was not handed to the game's title: " .. detail)
+        assert(BetterChat.lastResult == "slow-mode", "the narrow send was not refused: " .. detail)
+        assert(c.title and tostring(c.title):find("%(%d+%)") and c.showSlowModeFeedback,
+            "the game's countdown is not shown: " .. detail)
+        assert(not side, "the composer drew a countdown it has no room for: " .. detail)
+        return "slow narrow " .. detail
     end)
 end)
 
