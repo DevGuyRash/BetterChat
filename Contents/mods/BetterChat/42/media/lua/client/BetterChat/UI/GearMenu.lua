@@ -31,6 +31,14 @@ function GearMenu.openOptions()
 	if not main then
 		return
 	end
+	-- The pause menu's toggle would only drop a build or item placement in
+	-- progress, so that is left alone and the player told why.
+	if getCell() and getCell():getDrag(0) then
+		if getPlayer() then
+			getPlayer():setHaloNote("BetterChat: finish placing first, then open the settings")
+		end
+		return
+	end
 	if ISChat.instance then
 		ISChat.instance:unfocus()
 	end
@@ -44,6 +52,10 @@ function GearMenu.openOptions()
 	main:toUI()
 	main:setVisible(true)
 	main.tabs:activateView(getText("UI_mainscreen_mods"))
+	-- As the pause menu does after opening any of its screens.
+	if screen.bottomPanel then
+		screen.bottomPanel:setVisible(false)
+	end
 end
 
 -- Add BetterChat's part to the open gear menu. `onConversations` opens the

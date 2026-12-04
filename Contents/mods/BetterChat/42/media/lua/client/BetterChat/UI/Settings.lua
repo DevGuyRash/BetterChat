@@ -333,7 +333,12 @@ end
 -- Options page only.
 function Settings.menu(get)
 	get = get or value
-	local tabs = { toggle("Follow the stream", "tabsFollow", get) }
+	-- The tab rows only matter in the Stream tabs layout, so the submenu
+	-- starts with the way to turn that layout on.
+	local tabs = {
+		{ label = "Use stream tabs", checked = get("layout") == 4, change = { id = "layout", value = 4 } },
+		toggle("Follow the stream", "tabsFollow", get),
+	}
 	for i, choice in ipairs(TAB_CHOICES) do
 		tabs[#tabs + 1] = toggle(choice.label .. " tab", "tabsShown", get, i)
 	end
@@ -360,6 +365,28 @@ function Settings.menu(get)
 	}
 end
 
+-- Save ModOptions.ini as the Options page would leave it. Vanilla's load
+-- turns an empty text entry into nil (the page's text box turns it back into
+-- "", where a plain save would write the word "nil"), and keeps the lines of
+-- mods not loaded now without their line ends (a plain save writes them run
+-- together, losing them), so both are put right first.
+local function save()
+	for _, page in ipairs(PZAPI.ModOptions.Data) do
+		for _, opt in ipairs(page.data) do
+			if opt.type == "textentry" and opt.value == nil then
+				opt.value = ""
+			end
+		end
+	end
+	local others = PZAPI.ModOptions.OtherOptions
+	for i, line in ipairs(others) do
+		if not string.find(line, "\n$") then
+			others[i] = line .. "\r\n"
+		end
+	end
+	PZAPI.ModOptions:save()
+end
+
 -- Make one change from the gear menu to the same ModOptions value the Options
 -- page shows, apply it at once the way the page does, and save it to the
 -- game's ModOptions.ini so it survives a restart.
@@ -374,7 +401,7 @@ function Settings.set(change)
 		opt:setValue(change.value)
 	end
 	options:apply()
-	PZAPI.ModOptions:save()
+	save()
 	return true
 end
 

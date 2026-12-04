@@ -59,17 +59,28 @@ assert(labels(layout) == "Segmented;Stream chip;Classic;Stream tabs", labels(lay
 assert(tickedLabels(layout) == "Stream tabs")
 assert(change(layout[1]) == "layout:nil:1" and change(layout[4]) == "layout:nil:4")
 
--- Stream tabs: follow is off, so its row turns it on; the Say tab (2) and the
--- Admin tab (8) are hidden, so their rows show them, the others hide theirs.
+-- Stream tabs: the layout is Stream tabs (4), so "Use stream tabs" is ticked;
+-- follow is off, so its row turns it on; the Say tab (2) and the Admin tab (8)
+-- are hidden, so their rows show them, the others hide theirs.
 local tabs = menu[2].children
 assert(
-	labels(tabs) == "Follow the stream;Everything tab;Say tab;Shout tab;Whisper tab;Faction tab;Safehouse tab;All tab;Admin tab",
+	labels(tabs)
+		== "Use stream tabs;Follow the stream;Everything tab;Say tab;Shout tab;Whisper tab;Faction tab;Safehouse tab;All tab;Admin tab",
 	labels(tabs)
 )
-assert(tickedLabels(tabs) == "Everything tab;Shout tab;Whisper tab;Faction tab;Safehouse tab;All tab", tickedLabels(tabs))
-assert(change(tabs[1]) == "tabsFollow:nil:true")
-assert(change(tabs[2]) == "tabsShown:1:false" and change(tabs[3]) == "tabsShown:2:true")
-assert(change(tabs[9]) == "tabsShown:8:true")
+assert(
+	tickedLabels(tabs) == "Use stream tabs;Everything tab;Shout tab;Whisper tab;Faction tab;Safehouse tab;All tab",
+	tickedLabels(tabs)
+)
+assert(change(tabs[1]) == "layout:nil:4" and change(tabs[2]) == "tabsFollow:nil:true")
+assert(change(tabs[3]) == "tabsShown:1:false" and change(tabs[4]) == "tabsShown:2:true")
+assert(change(tabs[10]) == "tabsShown:8:true")
+
+-- On another layout "Use stream tabs" is not ticked and still turns it on.
+values.layout = 1
+local useTabs = Settings.menu(get)[2].children[1]
+assert(not useTabs.checked and change(useTabs) == "layout:nil:4")
+values.layout = 4
 
 -- Theme: the second theme, Midnight.
 local theme = menu[3].children
