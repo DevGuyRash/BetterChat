@@ -31,9 +31,10 @@ const PLAYER_SCENES: [&str; 15] = [
 ];
 // The pre-filled name needs a real whisper partner, so the peer suite captures it.
 const PEER_SCENES: [&str; 1] = ["tab-whisper-prefilled"];
-const SCROLL_SCENES: [&str; 6] = [
+const SCROLL_SCENES: [&str; 7] = [
     "scroll-bar",
     "scroll-ends",
+    "scroll-ends-nobar",
     "scroll-bottom",
     "scroll-top",
     "scroll-tabs-single",

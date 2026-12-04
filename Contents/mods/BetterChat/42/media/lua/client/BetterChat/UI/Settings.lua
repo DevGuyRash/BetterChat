@@ -18,7 +18,7 @@ local LAYOUTS = { "segmented", "chip", "classic", "tabs" }
 -- The names of each list's choices, shared by the Options page and the gear
 -- menu so the two always offer the same thing under the same name.
 local LAYOUT_NAMES = { "Segmented", "Stream chip", "Classic", "Stream tabs" }
-local JUMP_NAMES = { "Off", "At both ends of the scroll bar", "Bottom only", "Top only", "Beside the chat tabs" }
+local JUMP_NAMES = { "Off", "At both ends", "Bottom only", "Top only", "Beside the chat tabs" }
 local AFTER_SEND_NAMES = { "Close the chat", "Keep the chat open for another message" }
 
 local function themeNames()
@@ -211,12 +211,12 @@ function Settings.register()
 		"scrollBar",
 		"Show a scroll bar",
 		false,
-		"A themed scroll bar at the right of the chat text: drag the thumb or click the track to page. Vanilla hides it. The jump button placements below that sit at the bar's ends show it too."
+		"A themed scroll bar at the right of the chat text: drag the thumb or click the track to page. Vanilla hides it. Only this box shows it; the jump buttons below are a separate choice."
 	)
 	local jump = options:addComboBox(
 		"jumpButtons",
 		"Jump to top/bottom buttons",
-		"Two small arrow buttons that scroll the chat to its oldest or newest line. At both ends of the scroll bar, Bottom only and Top only put them in the bar's column and show the bar. Beside the chat tabs puts them in the tab bar; with a single tab there is no tab bar, so they go to the top of the text, and if the tabs fill the bar they are not shown.\nPage Up and Page Down scroll a page, and with Ctrl jump to the oldest or newest line, while you are typing in the chat, with or without the buttons."
+		"Two small arrow buttons that scroll the chat to its oldest or newest line. At both ends, Bottom only and Top only put them in the column at the right of the chat text, where the scroll bar runs when it is shown; they never show the bar. Beside the chat tabs puts them in the tab bar; with a single tab there is no tab bar, so they go to the top of the text, and if the tabs fill the bar they are not shown.\nPage Up and Page Down scroll a page, and with Ctrl jump to the oldest or newest line, while you are typing in the chat, with or without the buttons."
 	)
 	addItems(jump, JUMP_NAMES)
 	local kept = options:addComboBox(

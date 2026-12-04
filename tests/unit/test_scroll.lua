@@ -19,8 +19,9 @@ assert(N.atBottom(-800, 1000, 200) and N.atBottom(-799, 1000, 200) and not N.atB
 assert(N.atBottom(0, 150, 200), "text that fits is at its bottom")
 assert(N.scrollable(1000, 200) and not N.scrollable(200, 200))
 
--- Layouts for a 480 x 150 text area at (0, 40), 18 px buttons 2 px apart and a
--- 12 px track centred in the 18 px column (x = 462 + 3).
+-- Layouts for a 480 x 150 text area at (0, 40), whose right edge (480) is the
+-- chat's inner right edge: one 16 px column for the buttons and the bar, at
+-- x = 480 - 16 = 464, buttons 2 px apart. Top 40, bottom 190.
 local text = { x = 0, y = 40, w = 480, h = 150 }
 local function at(p)
 	return p.x .. "," .. p.y
@@ -29,31 +30,44 @@ local function rect(r)
 	return r.x .. "," .. r.y .. "," .. r.w .. "," .. r.h
 end
 local ends = N.layout("ends", true, text, nil)
-assert(at(ends.up) == "462,40" and at(ends.down) == "462,172" and ends.reserve == 19)
-assert(rect(ends.track) == "465,60,12,110", "the track runs between the buttons")
+-- down at 190 - 16 = 174; the bar from 40 + 16 + 2 = 58 to 174 - 2 = 172.
+assert(at(ends.up) == "464,40" and at(ends.down) == "464,174" and ends.reserve == 17)
+assert(rect(ends.track) == "464,58,16,114", "the track runs between the buttons")
+assert(ends.up.x + ends.size == 480 and ends.track.x + ends.track.w == 480, "the column ends at the inner right edge")
+-- Top: down at 40 + 18 = 58, the bar from 58 + 18 = 76 to 190.
 local top = N.layout("top", true, text, nil)
-assert(at(top.up) == "462,40" and at(top.down) == "462,60" and rect(top.track) == "465,80,12,110")
+assert(at(top.up) == "464,40" and at(top.down) == "464,58" and rect(top.track) == "464,76,16,114")
+-- Bottom: down at 174, up at 174 - 18 = 156, the bar from 40 to the up button's top less the
+-- gap, 156 - 2 = 154.
 local bottom = N.layout("bottom", true, text, nil)
-assert(at(bottom.up) == "462,152" and at(bottom.down) == "462,172" and rect(bottom.track) == "465,40,12,110")
+assert(at(bottom.up) == "464,156" and at(bottom.down) == "464,174" and rect(bottom.track) == "464,40,16,114")
 assert(N.layout("off", false, text, nil) == nil and N.layout(nil, false, text, nil) == nil)
 local barOnly = N.layout("off", true, text, nil)
-assert(barOnly.up == nil and barOnly.down == nil and rect(barOnly.track) == "465,40,12,150" and barOnly.reserve == 19)
+assert(barOnly.up == nil and barOnly.down == nil and rect(barOnly.track) == "464,40,16,150" and barOnly.reserve == 17)
 
--- Beside the tabs: right-aligned in the bar, centred in its height, and
--- nothing is drawn over a tab.
+-- The bar off: the buttons stay where they were, and no bar is drawn between them.
+for _, mode in ipairs({ "ends", "top", "bottom" }) do
+	local on, off = N.layout(mode, true, text, nil), N.layout(mode, false, text, nil)
+	assert(off.track == nil, mode .. " without the bar draws no bar")
+	assert(at(off.up) == at(on.up) and at(off.down) == at(on.down), mode .. " keeps the buttons in place")
+	assert(off.reserve == 17, mode .. " still keeps the text clear of the buttons")
+end
+
+-- Beside the tabs: right-aligned at the inner edge, centred in the bar's height
+-- (22 + (20 - 16) / 2 = 24), and nothing is drawn over a tab.
 local tabBar = { x = 0, y = 22, w = 480, h = 20, used = 100 }
 local tabs = N.layout("tabs", false, text, tabBar)
-assert(at(tabs.up) == "441,23" and at(tabs.down) == "461,23" and tabs.reserve == 0 and tabs.track == nil)
+assert(at(tabs.up) == "446,24" and at(tabs.down) == "464,24" and tabs.reserve == 0 and tabs.track == nil)
 local tabsBar = N.layout("tabs", true, text, tabBar)
-assert(at(tabsBar.up) == "441,23" and rect(tabsBar.track) == "465,40,12,150" and tabsBar.reserve == 19)
+assert(at(tabsBar.up) == "446,24" and rect(tabsBar.track) == "464,40,16,150" and tabsBar.reserve == 17)
 local full = { x = 0, y = 22, w = 480, h = 20, used = 450 }
 assert(N.layout("tabs", false, text, full) == nil, "tabs fill the bar")
 assert(N.layout("tabs", true, text, full).up == nil and N.layout("tabs", true, text, full).track, "bar only")
 assert(N.layout("tabs", false, text, { x = 0, y = 22, w = 480, h = 10, used = 100 }) == nil, "bar too short")
 local single = N.layout("tabs", false, text, nil)
 assert(at(single.up) == at(top.up) and at(single.down) == at(top.down), "no tab bar: the top of the text")
-assert(single.track == nil and single.reserve == 19, "and no scroll bar unless asked for")
-assert(rect(N.layout("tabs", true, text, nil).track) == "465,80,12,110")
+assert(single.track == nil and single.reserve == 17, "and no scroll bar unless asked for")
+assert(rect(N.layout("tabs", true, text, nil).track) == "464,76,16,114")
 
 -- The thumb in a 110 px track for 1000 px of text in a 200 px area: 110 * 200 / 1000 = 22 px tall,
 -- at 0 for the oldest line, 88 (the free 110 - 22) for the newest, half way for half way.

@@ -9,9 +9,11 @@ local ScrollNav = {}
 -- Where the jump buttons go. Index order is the settings order.
 ScrollNav.MODES = { "off", "ends", "bottom", "top", "tabs" }
 
-ScrollNav.SIZE = 18
+-- The buttons and the scroll bar share one column at the right of the text,
+-- as wide as a button, so the bar and the buttons line up on both sides.
+ScrollNav.SIZE = 16
 ScrollNav.GAP = 2
-ScrollNav.TRACK_WIDTH = 12
+ScrollNav.TRACK_WIDTH = ScrollNav.SIZE
 ScrollNav.MIN_THUMB = 14
 
 local function range(scrollH, areaH)
@@ -98,10 +100,12 @@ end
 
 -- Where the pieces go, in the chat window's own coordinates.
 -- `mode` is where the jump buttons sit (MODES) and `bar` whether the scroll
--- bar is shown (the three modes that put the buttons at the bar's ends show
--- it too). `text` is the text area { x, y, w, h}; `tabBar` is the tab bar
--- { x, y, w, h, used } (`used` is the right edge of the last tab), or nil
--- when the chat has a single tab and so no bar.
+-- bar is shown; the two are independent (the buttons placed at the bar's ends
+-- sit there whether or not the bar is drawn between them). `text` is the text
+-- area { x, y, w, h }, whose right edge is the chat's inner right edge, where
+-- the column ends; `tabBar` is the tab bar { x, y, w, h, used } (`used` is the
+-- right edge of the last tab), or nil when the chat has a single tab and so no
+-- bar.
 --
 -- Returns nil when nothing is drawn, else { up = {x, y}|nil, down = {x, y}|nil,
 -- track = {x, y, w, h}|nil, size, reserve }, where `reserve` is the width at
@@ -110,27 +114,23 @@ function ScrollNav.layout(mode, bar, text, tabBar)
 	mode = mode or "off"
 	local size, gap = ScrollNav.SIZE, ScrollNav.GAP
 	local right = text.x + text.w - size
-	local trackX = right + math.floor((size - ScrollNav.TRACK_WIDTH) / 2)
 	local out = { size = size, reserve = size + 1 }
 	local function track(from, to)
-		if to - from >= ScrollNav.MIN_THUMB then
-			out.track = { x = trackX, y = from, w = ScrollNav.TRACK_WIDTH, h = to - from }
+		if bar and to - from >= ScrollNav.MIN_THUMB then
+			out.track = { x = right, y = from, w = ScrollNav.TRACK_WIDTH, h = to - from }
 		end
 	end
 	local top, bottom = text.y, text.y + text.h
-	local fallback = false
 	if mode == "tabs" then
 		if tabBar then
-			local down = tabBar.x + tabBar.w - size - 1
-			local up = down - size - gap
+			local up = right - size - gap
 			-- Buttons that would sit on a tab are not drawn.
 			if tabBar.h >= size and up - gap >= tabBar.used then
 				local y = tabBar.y + math.floor((tabBar.h - size) / 2)
-				out.up, out.down = { x = up, y = y }, { x = down, y = y }
+				out.up, out.down = { x = up, y = y }, { x = right, y = y }
 			end
-			if bar then
-				track(top, bottom)
-			else
+			track(top, bottom)
+			if not bar then
 				out.reserve = 0
 			end
 			if not (bar or out.up) then
@@ -138,10 +138,8 @@ function ScrollNav.layout(mode, bar, text, tabBar)
 			end
 			return out
 		end
-		-- A single tab has no bar to sit in: use the top of the text instead
-		-- (the scroll bar only if asked for).
+		-- A single tab has no bar to sit in: use the top of the text instead.
 		mode = "top"
-		fallback = true
 	end
 	if mode == "ends" then
 		out.up = { x = right, y = top }
@@ -150,9 +148,7 @@ function ScrollNav.layout(mode, bar, text, tabBar)
 	elseif mode == "top" then
 		out.up = { x = right, y = top }
 		out.down = { x = right, y = top + size + gap }
-		if bar or not fallback then
-			track(top + 2 * size + 2 * gap, bottom)
-		end
+		track(top + 2 * size + 2 * gap, bottom)
 	elseif mode == "bottom" then
 		local down = bottom - size
 		out.up = { x = right, y = down - size - gap }

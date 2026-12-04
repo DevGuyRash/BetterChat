@@ -288,6 +288,11 @@ verb("scroll-geometry", function(args)
         else
             assert(not track:getIsVisible(), "scroll bar shown without being asked for")
         end
+        -- Everything ends at the chat's inner right edge, where vanilla ends its message box.
+        local inner = outer[3] - (chat.inset or 2)
+        for name, b in pairs(parts) do
+            assert(b[3] == inner, name .. " ends at " .. b[3] .. ", the inner right edge is " .. inner)
+        end
         for name, b in pairs(parts) do
             assert(b[1] >= outer[1] and b[2] >= outer[2] and b[3] <= outer[3] and b[4] <= outer[4],
                 name .. " outside the chat " .. box(b) .. " in " .. box(outer))

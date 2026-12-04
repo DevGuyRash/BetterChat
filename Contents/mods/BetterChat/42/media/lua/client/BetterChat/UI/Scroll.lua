@@ -1,8 +1,9 @@
 -- The chat's scroll bar and jump-to-oldest / jump-to-newest buttons, and the
 -- keys that scroll it while a chat text box has focus. Vanilla hides the
 -- chat's own scroll bar, so this draws a themed one (track and draggable
--- thumb) with the two arrow buttons at its ends, or stacked at one end, or in
--- the tab bar, as ScrollNav.layout places them. The widgets follow the chat's
+-- thumb), and the two arrow buttons at the ends of its column, or stacked at
+-- one end, or in the tab bar, as ScrollNav.layout places them; the bar and the
+-- buttons are shown independently. The widgets follow the chat's
 -- fade, the theme and whichever tab is showing, and the text is wrapped short
 -- of them so they never cover a letter or the composer row.
 --
@@ -167,7 +168,7 @@ function Track:prerender()
 	elseif self:isMouseOver() then
 		c = t.text
 	end
-	Draw.fill(self, 2, top + 1, self.width - 4, h - 2, c, 0.55)
+	Draw.fill(self, 3, top + 2, self.width - 6, h - 4, c, 0.55)
 end
 
 function Track:onMouseDown(_x, y)
@@ -247,6 +248,12 @@ local function layoutWidgets(chat, tab)
 	local ax, ay = chat:getAbsoluteX(), chat:getAbsoluteY()
 	local tx, ty = tab:getAbsoluteX() - ax, tab:getAbsoluteY() - ay
 	local tw, th = tab:getWidth(), tab:getHeight()
+	-- The column ends at the chat's inner right edge, where vanilla ends its
+	-- message box; a lone tab's text panel runs the chat's full width, past it.
+	local inner = chat:getWidth() - (chat.inset or 2) - tx
+	if tw > inner then
+		tw = inner
+	end
 	-- The message box can sit a little over the foot of the text area; the
 	-- widgets stop at its top so they never cover it.
 	local entry = chat.textEntry
@@ -381,11 +388,11 @@ local function tick(chat)
 	end
 end
 
--- Apply the settings: where the buttons go and whether the bar shows. The three
--- modes that put the buttons at the bar's ends show the bar too.
+-- Apply the settings: where the buttons go and whether the bar shows. The two
+-- are independent: buttons at the bar's ends never turn the bar on.
 function Scroll.configure(mode, bar)
 	state.mode = mode
-	state.bar = bar or mode == "ends" or mode == "top" or mode == "bottom"
+	state.bar = bar == true
 	local chat = state.chat
 	if chat then
 		-- Wrap or unwrap the text now rather than at the next layout change.

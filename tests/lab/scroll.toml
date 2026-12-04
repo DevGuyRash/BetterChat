@@ -92,8 +92,8 @@ send = '''client0 bc-scroll-setkept 4'''
 expect = "matched"
 
 [[step]]
-name = "At both ends of the scroll bar: set up with 120 lines kept at 500"
-send = '''client0 bc-scroll-setup 4 2 0'''
+name = "At both ends, scroll bar on: set up with 120 lines kept at 500"
+send = '''client0 bc-scroll-setup 4 2 1'''
 expect = "ready"
 
 [[step]]
@@ -132,8 +132,8 @@ send = '''client0 bc-scroll-expect atBottom true lines 51 window 51 last scroll-
 expect = "matched"
 
 [[step]]
-name = "Bottom only: set up with 120 lines kept at 500"
-send = '''client0 bc-scroll-setup 4 3 0'''
+name = "Bottom only, scroll bar on: set up with 120 lines kept at 500"
+send = '''client0 bc-scroll-setup 4 3 1'''
 expect = "ready"
 
 [[step]]
@@ -172,8 +172,8 @@ send = '''client0 bc-scroll-expect atBottom true lines 51 window 51 last scroll-
 expect = "matched"
 
 [[step]]
-name = "Top only: set up with 120 lines kept at 500"
-send = '''client0 bc-scroll-setup 4 4 0'''
+name = "Top only, scroll bar on: set up with 120 lines kept at 500"
+send = '''client0 bc-scroll-setup 4 4 1'''
 expect = "ready"
 
 [[step]]
@@ -210,6 +210,76 @@ expect = "clicked"
 name = "Top only: at the newest line, window cut back"
 send = '''client0 bc-scroll-expect atBottom true lines 51 window 51 last scroll-probe-120'''
 expect = "matched"
+
+[[step]]
+name = "At both ends, scroll bar off: set up with 120 lines kept at 500"
+send = '''client0 bc-scroll-setup 4 2 0'''
+expect = "ready"
+
+[[step]]
+name = "At both ends, scroll bar off: 120 lines arrive"
+send = '''client0 bc-scroll-fill 120'''
+expect = "filled"
+
+[[step]]
+name = "At both ends, scroll bar off: only the buttons, clear of the text and the composer row"
+send = '''client0 bc-scroll-geometry ends'''
+expect = "placed"
+
+[[step]]
+name = "At both ends, scroll bar off: capture"
+send = '''client0 bc-scroll-shot scroll-ends-nobar'''
+expect = "captured"
+
+[[step]]
+name = "At both ends, scroll bar off: a real click on the up button jumps to the oldest line"
+send = '''client0 bc-scroll-click up'''
+expect = "clicked"
+
+[[step]]
+name = "At both ends, scroll bar off: at the oldest line"
+send = '''client0 bc-scroll-expect atTop true lines 120 first scroll-probe-1'''
+expect = "matched"
+
+[[step]]
+name = "At both ends, scroll bar off: a real click on the down button jumps to the newest line"
+send = '''client0 bc-scroll-click down'''
+expect = "clicked"
+
+[[step]]
+name = "At both ends, scroll bar off: at the newest line"
+send = '''client0 bc-scroll-expect atBottom true lines 51 last scroll-probe-120'''
+expect = "matched"
+
+[[step]]
+name = "Bottom only, scroll bar off: set up"
+send = '''client0 bc-scroll-setup 4 3 0'''
+expect = "ready"
+
+[[step]]
+name = "Bottom only, scroll bar off: 120 lines arrive"
+send = '''client0 bc-scroll-fill 120'''
+expect = "filled"
+
+[[step]]
+name = "Bottom only, scroll bar off: only the buttons"
+send = '''client0 bc-scroll-geometry bottom'''
+expect = "placed"
+
+[[step]]
+name = "Top only, scroll bar off: set up"
+send = '''client0 bc-scroll-setup 4 4 0'''
+expect = "ready"
+
+[[step]]
+name = "Top only, scroll bar off: 120 lines arrive"
+send = '''client0 bc-scroll-fill 120'''
+expect = "filled"
+
+[[step]]
+name = "Top only, scroll bar off: only the buttons"
+send = '''client0 bc-scroll-geometry top'''
+expect = "placed"
 
 [[step]]
 name = "Scroll bar only: set up"
