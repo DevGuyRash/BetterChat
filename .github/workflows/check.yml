@@ -6,6 +6,8 @@ on:
   pull_request:
   # The release workflow runs these checks on the tagged commit first.
   workflow_call:
+  # Lets the checks be started by hand when a push event is lost.
+  workflow_dispatch:
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
