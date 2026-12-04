@@ -39,8 +39,12 @@ local PAD = 8
 local DOT = 5
 local GAP = 2
 local BAR = 2
--- The least room a label is drawn in (a letter or two and "...").
+-- The least room a count leaves its label (a letter or two and "..."), and the
+-- room every tab keeps for a dot, so a count shown as one never cuts a label.
 local LABEL_MIN = 16
+local DOT_ROOM = DOT + 2
+-- How long a tab under the pointer keeps its place while counts change.
+local HOLD_MS = 2000
 local CHIP_MAX = 120
 local MORE = "..."
 
@@ -166,19 +170,17 @@ function StreamTabs:prerender()
 				local w = mentionWidth()
 				x, room = x + w, room - w
 			end
-			-- A tab squeezed too narrow for its count shows a dot instead.
+			-- A tab too narrow for its count (squeezed, or not yet widened for it) shows a dot.
 			local cw = countWidth(count)
-			local dot = count ~= nil and room - cw < LABEL_MIN
-			if dot then
-				room = room - DOT - 2
+			local labelW = s.labelW[i] or 0
+			if count and room - cw < math.min(labelW, LABEL_MIN) then
+				room = room - DOT_ROOM
 				drawDot(self, at.x + at.w - PAD - DOT, math.floor((h - DOT) / 2), accent)
 			elseif count then
 				room = room - cw
 				Draw.textRight(self, count, at.x + at.w - PAD, ty, accent, f)
 			end
-			if room >= LABEL_MIN then
-				Draw.text(self, fitted(tab.label, room), x, ty, accent, f)
-			end
+			Draw.text(self, fitted(tab.label, math.max(8, room)), x, ty, accent, f)
 		end
 	end
 	-- The second row: whisper conversations.
@@ -445,8 +447,11 @@ local function placeTabs(width)
 		return
 	end
 	local widths, index = {}, 1
+	s.labelW = {}
 	for i, tab in ipairs(s.list) do
-		widths[i] = measure(tab.label) + PAD * 2 + countWidth(s.counts[i]) + (s.mentioned[i] and mentionWidth() or 0)
+		s.labelW[i] = measure(tab.label)
+		local extra = math.max(countWidth(s.counts[i]), DOT_ROOM) + (s.mentioned[i] and mentionWidth() or 0)
+		widths[i] = s.labelW[i] + PAD * 2 + extra
 		if tab.id == s.active then
 			index = i
 		end
@@ -456,9 +461,9 @@ local function placeTabs(width)
 end
 
 -- Each tab's count and mention for the vanilla tab on show. A change places
--- the strip again, since a count widens its tab, but not while the pointer is
--- over the strip: a tab never moves away from under a click. Nothing is
--- allocated.
+-- the strip again, since a count widens its tab, but not for HOLD_MS while
+-- the pointer is over the strip, so a tab does not move away from under a
+-- click. Nothing is allocated.
 local function updateCounts()
 	local id = shownTabID()
 	local changed = s.countsMoved == true
@@ -474,9 +479,16 @@ local function updateCounts()
 			changed = true
 		end
 	end
-	if changed and s.widget:isMouseOver() then
+	if not changed then
+		return
+	end
+	local now = getTimestampMs()
+	if not s.countsMoved then
+		s.heldSince = now
+	end
+	if s.widget:isMouseOver() and now - s.heldSince < HOLD_MS then
 		s.countsMoved = true
-	elseif changed then
+	else
 		s.countsMoved, s.placeKey = false, nil
 	end
 end
@@ -709,6 +721,8 @@ function StreamTabs.attach(chat, hooks)
 		order = Tabs.ORDER,
 		counts = {},
 		mentioned = {},
+		labelW = {},
+		heldSince = 0,
 		shiftedText = 0,
 		shiftedPanel = 0,
 		onPicked = hooks.onPicked,
