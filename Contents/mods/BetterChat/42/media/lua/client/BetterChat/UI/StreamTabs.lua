@@ -2,8 +2,12 @@
 -- one tab per stream the player can use, over the same composition as every
 -- other layout.
 --
---   [Everything] [Say] [Shout] [Whisper*] [All] ...      * a dot: unseen lines
---   (Whisper tab only)  ["Bob"] [Alice*] [...]            recent conversations
+--   [Everything (2)] [All] [Say (1)] [Shout] [@Whisper (1)] ...
+--   (Whisper tab only)  ["Bob"] [Alice*] [...]        recent conversations
+--
+-- Every label is in its stream's colour; the active tab has a filled
+-- background and a bar under it, a tab under the pointer a thin line. (n) counts unseen lines, @ marks a mention.
+-- Right-click a tab to move it left or right or hide it (saved settings).
 --
 -- The tab is the box. Picking a stream tab sets the composition's stream
 -- (Port.setStream, the same call as the stream chip), and the composition's
@@ -21,6 +25,7 @@
 -- file draws, measures, and moves widgets, once per frame and only when
 -- something changed.
 require("ISUI/ISPanel")
+require("ISUI/ISContextMenu")
 local Theme = require("BetterChat/UI/Theme")
 local Draw = require("BetterChat/UI/Draw")
 local Port = require("BetterChat/UI/Port")
@@ -33,6 +38,9 @@ local StreamTabs = ISPanel:derive("BCStreamTabs")
 local PAD = 8
 local DOT = 5
 local GAP = 2
+local BAR = 2
+-- The least room a label is drawn in (a letter or two and "...").
+local LABEL_MIN = 16
 local CHIP_MAX = 120
 local MORE = "..."
 
@@ -60,13 +68,30 @@ local function measure(text)
 	return getTextManager():MeasureStringX(font(), text)
 end
 
--- Room kept in every tab for the "@" of a mention, so a mention never cuts a label.
+-- Room a tab with a mention makes for its "@", so a mention never cuts a label.
 local function mentionWidth()
 	local f = font()
 	if s.mentionFont ~= f then
 		s.mentionFont, s.mentionW = f, measure("@ ")
 	end
 	return s.mentionW
+end
+
+-- The width a count takes after the label, remembered per text and font.
+local function countWidth(text)
+	if not text then
+		return 0
+	end
+	local f = font()
+	if s.countFont ~= f then
+		s.countFont, s.countW = f, {}
+	end
+	local w = s.countW[text]
+	if not w then
+		w = measure(" " .. text)
+		s.countW[text] = w
+	end
+	return w
 end
 
 -- A label cut to fit, remembered per label and width (until the font changes):
@@ -119,7 +144,6 @@ function StreamTabs:prerender()
 	local inside = self:isMouseOver()
 	self:setStencilRect(0, 0, self.width, self.height)
 	Draw.fill(self, 0, h - 1, self.width, 1, t.border, 0.5)
-	local id = shownTabID()
 	for i, tab in ipairs(s.list) do
 		local at = s.place and s.place[i]
 		if at then
@@ -127,23 +151,33 @@ function StreamTabs:prerender()
 			local accent = tab.id == Tabs.ALL and t.text or Theme.stream(tab.id)
 			local hot = inside and mouseY >= 0 and mouseY < h and mouseX >= at.x and mouseX < at.x + at.w
 			if active then
-				Draw.fill(self, at.x, 0, at.w, h - 1, t.selected)
-				Draw.fill(self, at.x, h - 2, at.w, 2, accent)
+				-- Opaque, so the label's contrast never depends on the world behind the chat.
+				Draw.fill(self, at.x, 0, at.w, h - 1, t.panel, 1)
+				Draw.fill(self, at.x, 0, at.w, h - 1, t.text, Tabs.ACTIVE_FILL)
+				Draw.fill(self, at.x, h - 1 - BAR, at.w, BAR, accent)
 			elseif hot then
-				Draw.fill(self, at.x, 0, at.w, h - 1, t.hover)
+				Draw.fill(self, at.x, h - 2, at.w, 1, accent)
 			end
-			local n, mention = Tabs.unseen(s.unread, id, tab.id)
-			local room = at.w - PAD * 2 - DOT
+			local count = s.counts[i]
+			local room = at.w - PAD * 2
 			local x = at.x + PAD
-			if n > 0 and mention then
+			if s.mentioned[i] then
 				Draw.text(self, "@", x, ty, t.warn, f)
 				local w = mentionWidth()
 				x, room = x + w, room - w
 			end
-			local c = active and accent or t.dim
-			Draw.text(self, fitted(tab.label, math.max(8, room)), x, ty, c, f, (active or hot or n > 0) and 1 or 0.8)
-			if n > 0 then
-				drawDot(self, at.x + at.w - PAD - DOT + 3, math.floor((h - DOT) / 2), mention and t.warn or accent)
+			-- A tab squeezed too narrow for its count shows a dot instead.
+			local cw = countWidth(count)
+			local dot = count ~= nil and room - cw < LABEL_MIN
+			if dot then
+				room = room - DOT - 2
+				drawDot(self, at.x + at.w - PAD - DOT, math.floor((h - DOT) / 2), accent)
+			elseif count then
+				room = room - cw
+				Draw.textRight(self, count, at.x + at.w - PAD, ty, accent, f)
+			end
+			if room >= LABEL_MIN then
+				Draw.text(self, fitted(tab.label, room), x, ty, accent, f)
 			end
 		end
 	end
@@ -212,6 +246,35 @@ function StreamTabs:onMouseUp(_x, _y)
 	return true
 end
 
+function StreamTabs:onRightMouseDown(_x, _y)
+	return true
+end
+
+-- A right-click on a tab opens its menu (on a faded chat it only opens the chat).
+function StreamTabs:onRightMouseUp(x, y)
+	if not s or not s.list then
+		return true
+	end
+	if not ISChat.focused then
+		ISChat.instance:focus()
+		return true
+	end
+	if y < rowHeight() then
+		for i, tab in ipairs(s.list) do
+			local at = s.place and s.place[i]
+			if at and x >= at.x and x < at.x + at.w then
+				StreamTabs.menu(tab.id, self:getAbsoluteX() + x, self:getAbsoluteY() + y)
+				-- A click takes the keyboard from the chat's boxes; give it back, as a left click does.
+				if s.onPicked then
+					s.onPicked(s.active)
+				end
+				return true
+			end
+		end
+	end
+	return true
+end
+
 -- Choosing --------------------------------------------------------------
 
 local function sameList(a, b)
@@ -231,7 +294,7 @@ local function tabList()
 	local stream = Port.composition().stream
 	if s.listStreams ~= streams or s.listStream ~= stream or s.listVersion ~= s.version then
 		s.listStreams, s.listStream, s.listVersion = streams, stream, s.version
-		local list = Tabs.list(streams, s.enabled, stream)
+		local list = Tabs.list(streams, s.enabled, stream, s.order)
 		if not sameList(s.list, list) then
 			s.list, s.placeKey = list, nil
 		end
@@ -281,6 +344,56 @@ function StreamTabs.cycles(id)
 		return true
 	end
 	return Tabs.has(s.list, id)
+end
+
+-- The streams Tab and Shift+Tab go through, in the strip's order while the
+-- layout is on. `key` names the field holding a row's stream id.
+function StreamTabs.ring(rows, key)
+	if not s or not s.on then
+		return rows
+	end
+	return Tabs.sorted(rows, s.order, key)
+end
+
+-- A tab's right-click menu: move it left or right among the shown tabs, hide
+-- it, or show the tabs hidden before. Each choice is saved in the settings,
+-- which come back through configure.
+function StreamTabs.menu(id, x, y)
+	if not s or not s.list then
+		return
+	end
+	local context = ISContextMenu.get(0, x, y)
+	-- After a choice the keyboard goes back to the chat's boxes, as after a left click on a tab.
+	local function option(name, enabled, fn, arg)
+		local o = context:addOption(name, arg, function(value)
+			fn(value)
+			if s and s.onPicked then
+				s.onPicked(s.active)
+			end
+		end)
+		if not enabled then
+			o.notAvailable = true
+		end
+	end
+	local left = Tabs.move(s.order, id, -1, s.list)
+	local right = Tabs.move(s.order, id, 1, s.list)
+	option("Move left", left ~= nil and s.saveOrder ~= nil, s.saveOrder, left)
+	option("Move right", right ~= nil and s.saveOrder ~= nil, s.saveOrder, right)
+	-- Hiding does nothing to a tab already off in the settings (Everything kept for a
+	-- destination with no tab) or to the only tab.
+	option(
+		"Hide this tab",
+		#s.list > 1 and s.enabled[id] ~= false and s.saveShown ~= nil,
+		s.saveShown,
+		{ [id] = false }
+	)
+	local hidden, any = {}, false
+	for _, other in ipairs(Tabs.ORDER) do
+		if s.enabled[other] == false then
+			hidden[other], any = true, true
+		end
+	end
+	option("Show hidden tabs", any and s.saveShown ~= nil, s.saveShown, hidden)
 end
 
 function StreamTabs.active()
@@ -333,13 +446,39 @@ local function placeTabs(width)
 	end
 	local widths, index = {}, 1
 	for i, tab in ipairs(s.list) do
-		widths[i] = measure(tab.label) + PAD * 2 + DOT + mentionWidth()
+		widths[i] = measure(tab.label) + PAD * 2 + countWidth(s.counts[i]) + (s.mentioned[i] and mentionWidth() or 0)
 		if tab.id == s.active then
 			index = i
 		end
 	end
 	s.place = Tabs.place(widths, width, GAP, index)
 	s.placeKey = { list = s.list, width = width, active = s.active, font = font() }
+end
+
+-- Each tab's count and mention for the vanilla tab on show. A change places
+-- the strip again, since a count widens its tab, but not while the pointer is
+-- over the strip: a tab never moves away from under a click. Nothing is
+-- allocated.
+local function updateCounts()
+	local id = shownTabID()
+	local changed = s.countsMoved == true
+	for i = 1, #Tabs.ORDER do
+		local tab = s.list[i]
+		local text, mention = nil, false
+		if tab then
+			local n, m = Tabs.unseen(s.unread, id, tab.id)
+			text, mention = Tabs.countText(n), n > 0 and m
+		end
+		if s.counts[i] ~= text or s.mentioned[i] ~= mention then
+			s.counts[i], s.mentioned[i] = text, mention
+			changed = true
+		end
+	end
+	if changed and s.widget:isMouseOver() then
+		s.countsMoved = true
+	elseif changed then
+		s.countsMoved, s.placeKey = false, nil
+	end
 end
 
 -- The people to offer: whom you whispered and who whispered you.
@@ -417,7 +556,12 @@ local function reflow(fromFrame)
 	end
 	local list = tabList()
 	local comp = Port.composition()
-	if comp.stream ~= s.lastStream then
+	if s.entering then
+		-- The layout was just turned on: the tab is the stream being sent to, when
+		-- it has one, so the row needs no stream box from the first frame.
+		s.entering, s.lastStream = false, comp.stream
+		setActive(Tabs.has(list, comp.stream) and comp.stream or Tabs.ALL)
+	elseif comp.stream ~= s.lastStream then
 		s.lastStream = comp.stream
 		setActive(Tabs.after(s.active, comp.stream, s.follow, list))
 	end
@@ -454,7 +598,6 @@ local function reflow(fromFrame)
 	if widget:getHeight() ~= height then
 		widget:setHeight(height)
 	end
-	placeTabs(width)
 	if whisper then
 		placeChips(width)
 	else
@@ -482,6 +625,8 @@ local function reflow(fromFrame)
 			s.hasUnseenPartners = false
 		end
 	end
+	updateCounts()
+	placeTabs(width)
 end
 
 -- Registered after the game's own listener and after View's, so the line is in
@@ -542,7 +687,9 @@ end
 -- Before the composer attaches, so the strip is placed before the composer
 -- sizes the text panel from where it starts. onPicked(id) moves the keyboard
 -- on after a click, setChipHidden(bool) tells the composer whether a stream
--- tab stands in for its stream box, and onMore opens the conversations window.
+-- tab stands in for its stream box, onMore opens the conversations window, and
+-- saveOrder(order) and saveShown({ [id] = bool }) store the right-click menu's
+-- choices in the settings.
 function StreamTabs.attach(chat, hooks)
 	if s and s.chat == chat then
 		return
@@ -559,11 +706,16 @@ function StreamTabs.attach(chat, hooks)
 		partnersVersion = 0,
 		fits = {},
 		fitCount = 0,
+		order = Tabs.ORDER,
+		counts = {},
+		mentioned = {},
 		shiftedText = 0,
 		shiftedPanel = 0,
 		onPicked = hooks.onPicked,
 		composer = hooks.setChipHidden,
 		onMore = hooks.onMore,
+		saveOrder = hooks.saveOrder,
+		saveShown = hooks.saveShown,
 	}
 	local widget = StreamTabs:new(rowHeight())
 	widget:initialise()
@@ -595,20 +747,22 @@ function StreamTabs.attach(chat, hooks)
 	end
 end
 
--- Apply the settings. `on` is whether the layout is the stream tabs.
-function StreamTabs.configure(on, follow, enabled)
+-- Apply the settings. `on` is whether the layout is the stream tabs; `order`
+-- is every tab id once, left to right.
+function StreamTabs.configure(on, follow, enabled, order)
 	if not s then
 		return
 	end
 	s.follow = follow == true
+	order = order or Tabs.ORDER
 	local changed = false
-	for _, id in ipairs({ "all", "say", "yell", "whisper", "faction", "safehouse", "general", "admin" }) do
-		if (enabled or {})[id] ~= s.enabled[id] then
+	for i, id in ipairs(Tabs.ORDER) do
+		if (enabled or {})[id] ~= s.enabled[id] or order[i] ~= s.order[i] then
 			changed = true
 		end
 	end
 	if changed then
-		s.enabled = enabled or {}
+		s.enabled, s.order = enabled or {}, order
 		s.version = s.version + 1
 	end
 	if on == s.on then
@@ -616,9 +770,11 @@ function StreamTabs.configure(on, follow, enabled)
 	end
 	s.on = on
 	if on then
-		s.active, s.lastStream = Tabs.ALL, Port.ready() and Port.composition().stream or nil
-		s.drawnStream = s.lastStream
+		-- Laid out at once (strip, view and composer row), not on the next frame.
+		s.active, s.entering = Tabs.ALL, true
+		s.drawnStream = Port.ready() and Port.composition().stream or nil
 		s.placeKey, s.chipsKey = nil, nil
+		reflow(false)
 		return
 	end
 	-- Leaving the layout: the game's own text and tab bar come back as they were.
@@ -642,6 +798,7 @@ function StreamTabs.reset()
 	s.unread, s.partners = Tabs.unread(), Tabs.partners()
 	s.partnersVersion, s.hasUnseenPartners, s.drawnStream = 0, false, nil
 	s.active, s.lastStream, s.list, s.listStreams = Tabs.ALL, nil, nil, nil
+	s.entering = s.on
 end
 
 -- Lab and unit tests only (nothing in the mod calls it): the strip's state.

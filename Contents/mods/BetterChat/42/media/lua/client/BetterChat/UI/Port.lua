@@ -29,14 +29,18 @@ function Port.streams()
 	return call("streams") or {}
 end
 
--- The streams Tab may land on: all of them, or fewer while the stream tabs
--- limit it (see UI/StreamTabs.lua). Same rows as streams().
-local cycleFilter = nil
-function Port.setCycleFilter(fn)
-	cycleFilter = fn
+-- The streams Tab may land on, in the order it goes through them: all of
+-- them, or fewer and in the strip's order while the stream tabs say so (see
+-- UI/StreamTabs.lua). Same rows as streams().
+local cycleFilter, cycleRing = nil, nil
+function Port.setCycleFilter(fn, ring)
+	cycleFilter, cycleRing = fn, ring
 end
 function Port.cycleStreams()
 	local all = Port.streams()
+	if cycleRing then
+		all = cycleRing(all, "id")
+	end
 	if not cycleFilter then
 		return all
 	end

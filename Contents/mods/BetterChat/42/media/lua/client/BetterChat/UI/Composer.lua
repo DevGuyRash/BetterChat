@@ -940,7 +940,12 @@ function Composer.setChipHidden(hidden)
 		return
 	end
 	state.chipHidden = hidden
-	if ISChat.focused and state.mode == "tabs" and hidden and state.chip:isFocused() then
+	if state.mode ~= "tabs" then
+		return
+	end
+	-- The row is laid out again at once, so no stream box lingers for a frame.
+	Composer.reflow()
+	if ISChat.focused and hidden and state.chip:isFocused() then
 		Composer.focusBox("message")
 	end
 end

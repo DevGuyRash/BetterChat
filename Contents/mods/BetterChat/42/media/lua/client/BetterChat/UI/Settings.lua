@@ -5,6 +5,7 @@
 local Theme = require("BetterChat/UI/Theme")
 local ScrollNav = require("BetterChat/UI/ScrollNav")
 local History = require("BetterChat/UI/History")
+local Tabs = require("BetterChat/Tabs")
 
 local Settings = {}
 
@@ -42,8 +43,9 @@ local function addItems(combo, names)
 	end
 end
 
--- The tabs the stream-tabs layout can show, in the engine's stream order (the
--- order Tab cycles), by the engine's stream ids; "all" is the Everything tab.
+-- The tabs the stream-tabs layout can show, by the engine's stream ids; "all"
+-- is the Everything tab. The game restores these ticks by position, so this
+-- list keeps its order; the strip's order is the "tabsOrder" setting.
 local TAB_CHOICES = {
 	{ id = "all", label = "Everything" },
 	{ id = "say", label = "Say" },
@@ -129,6 +131,49 @@ function Settings.tabsShown()
 		shown[choice.id] = not opt or opt:getValue(i) ~= false
 	end
 	return shown
+end
+
+-- The stream-tabs layout's order, left to right: every tab id once.
+function Settings.tabsOrder()
+	return Tabs.parseOrder(value("tabsOrder"))
+end
+
+-- Changes made from the chat itself (the strip's right-click menu) are saved
+-- at once, as the Options screen saves its own, and applied like them. The
+-- game keeps the saved lines of mods that are not loaded without their line
+-- endings and writes them back joined into one; they are ended first, so a
+-- save from here never damages them.
+local function saveAndApply()
+	local other = PZAPI.ModOptions.OtherOptions or {}
+	for i = 1, #other do
+		if type(other[i]) == "string" and not string.find(other[i], "\n$") then
+			other[i] = other[i] .. "\r\n"
+		end
+	end
+	PZAPI.ModOptions:save()
+	options:apply()
+end
+
+function Settings.setTabsOrder(order)
+	local opt = options and options:getOption("tabsOrder")
+	if opt then
+		opt:setValue(Tabs.orderText(order))
+		saveAndApply()
+	end
+end
+
+-- Show or hide tabs: `shown` maps a tab id to true or false; others are kept.
+function Settings.setTabsShown(shown)
+	local opt = options and options:getOption("tabsShown")
+	if not opt then
+		return
+	end
+	for i, choice in ipairs(TAB_CHOICES) do
+		if shown[choice.id] ~= nil then
+			opt:setValue(i, shown[choice.id] == true)
+		end
+	end
+	saveAndApply()
 end
 
 function Settings.flag(id)
@@ -241,6 +286,12 @@ function Settings.register()
 	for _, choice in ipairs(TAB_CHOICES) do
 		tabs:addTickBox(choice.label, true)
 	end
+	options:addTextEntry(
+		"tabsOrder",
+		"Tab order",
+		Tabs.orderText(Tabs.ORDER),
+		"Stream tabs layout: the tabs from left to right, which is also the order Tab and Shift+Tab move through the streams. Right-click a tab in the chat to move it left or right, or to hide it. Names left out go at the end in this default order; names it does not know are ignored. Tab and Shift+Tab move between streams, so they pass over Everything."
+	)
 	local after = options:addComboBox(
 		"afterSend",
 		"After sending",
