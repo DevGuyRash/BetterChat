@@ -42,15 +42,27 @@ function GearMenu.openOptions()
 	if ISChat.instance then
 		ISChat.instance:unfocus()
 	end
+	local joypad = JoypadState.getMainMenuJoypad()
 	if not screen:isVisible() then
-		-- What the pause menu's own Return item does to show or hide it.
-		ToggleEscapeMenu(getCore():getKey(KeybindId.MAIN_MENU))
+		-- The steps the game's Main Menu key takes to show the pause screen
+		-- (ToggleEscapeMenu). That function also checks the key and its
+		-- modifiers are held, so it is not called with a key code here.
+		ISUIHandler.setVisibleAllUI(false)
+		screen:setVisible(true)
+		getSoundManager():playUISound("UIPauseMenuEnter")
+		screen:addToUIManager()
+		setGameSpeed(0)
+		setShowPausedMessage(false)
+		JoypadState.saveAllFocus()
+		if joypad then
+			joypad.inMainMenu = true
+			joypad.focus = screen
+		end
+		screen:onEnterFromGame()
 	end
-	if not screen:isVisible() then
-		return
-	end
+	-- As the pause menu's Options item shows it, with the controller's focus.
 	main:toUI()
-	main:setVisible(true)
+	main:setVisible(true, joypad)
 	main.tabs:activateView(getText("UI_mainscreen_mods"))
 	-- As the pause menu does after opening any of its screens.
 	if screen.bottomPanel then
