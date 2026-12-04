@@ -110,12 +110,45 @@ local function path(arg)
     return labels
 end
 
+-- The lines of a mod that is not loaded, as they stand in ModOptions.ini.
+local function otherLines()
+    local out = {}
+    local file = getFileReader("ModOptions.ini", false)
+    if not file then return "" end
+    while true do
+        local line = file:readLine()
+        if not line then break end
+        if line:find("LabOtherMod", 1, true) then out[#out + 1] = (line:gsub("%s+$", "")) end
+    end
+    file:close()
+    return table.concat(out, ";")
+end
+
+-- What the chat shows now, then what ModOptions.ini holds.
 verb("gear-state", function()
     local s = saved()
-    return string.format("layout=%s tabs=%s bar=%s jump=%s up=%s down=%s saved.layout=%s saved.scrollBar=%s saved.jumpButtons=%s",
-        Composer.layout(), tostring(StreamTabs.isOn()), tostring(shown("BCScrollTrack")), Settings.jumpButtons(),
+    local hasSay = false
+    for _, tab in ipairs((StreamTabs.state() or {}).list or {}) do
+        if tab.id == "say" then hasSay = true end
+    end
+    local strip = shown("BCStreamTabs")
+    return string.format("layout=%s strip=%s say=%s bar=%s jump=%s up=%s down=%s saved.layout=%s saved.scrollBar=%s saved.jumpButtons=%s saved.tabsShown=%s saved.mentionWords=%s other=%s",
+        Composer.layout(), tostring(strip), tostring(strip and hasSay), tostring(shown("BCScrollTrack")), Settings.jumpButtons(),
         tostring(shown("BCJumpButton", "up")), tostring(shown("BCJumpButton", "down")),
-        tostring(s.layout), tostring(s.scrollBar), tostring(s.jumpButtons))
+        tostring(s.layout), tostring(s.scrollBar), tostring(s.jumpButtons), tostring(s.tabsShown), tostring(s.mentionWords), otherLines())
+end)
+
+-- As for a player who emptied the mention words and has another mod's
+-- settings saved though that mod is not loaded now: those lines go into
+-- ModOptions.ini and the game's own load reads them back.
+verb("gear-seed", function()
+    local file = getFileWriter("ModOptions.ini", true, true)
+    file:write("textentry|BetterChat|mentionWords|\r\ntickbox|LabOtherMod|a|true\r\ncombobox|LabOtherMod|b|3\r\n")
+    file:close()
+    PZAPI.ModOptions:load()
+    local page = PZAPI.ModOptions:getOptions("BetterChat")
+    page:apply()
+    return "seeded mentionWords=" .. tostring(page:getOption("mentionWords"):getValue()) .. " others=" .. #PZAPI.ModOptions.OtherOptions
 end)
 
 -- Open the gear menu with a real click on the chat's gear button.
@@ -170,33 +203,20 @@ verb("gear-pick", function(args)
     end)
 end)
 
--- Hold the screen as it is until the host has captured it.
-verb("gear-shot", function(args)
-    local scene, after, signalled = args[1], frames + 4, false
-    return later(function()
-        if frames < after then return end
-        if not signalled then
-            Stagehand.event("bc-shot-ready", {scene = scene})
-            signalled = true
-        end
-        local ack = readLines("bc-shot-" .. scene .. ".txt")
-        if ack then
-            assert(ack[1] == "captured", "host capture failed")
-            return "captured"
-        end
-    end)
-end)
-
 -- The options screen "All BetterChat settings..." opened: on the Mods page,
--- its BetterChat input layout box showing the value the menu set.
+-- the pause menu's buttons hidden, and BetterChat's boxes showing the values
+-- the menu set.
 verb("gear-options", function()
     local main = MainScreen.instance.mainOptions
     return later(function()
         if not main:isVisible() then return end
         local page = main.tabs.activeView.name
-        local box = PZAPI.ModOptions:getOptions("BetterChat"):getOption("layout").element
+        local opts = PZAPI.ModOptions:getOptions("BetterChat")
+        local layout, bar, jump = opts:getOption("layout").element, opts:getOption("scrollBar").element, opts:getOption("jumpButtons").element
         return "options visible page=" .. tostring(page) .. " mods=" .. tostring(page == getText("UI_mainscreen_mods"))
-            .. " layoutBox=" .. tostring(box and box.selected)
+            .. " bottomPanel=" .. tostring(MainScreen.instance.bottomPanel:getIsVisible())
+            .. " layoutBox=" .. tostring(layout and layout.selected) .. " scrollBarBox=" .. tostring(bar and bar:isSelected(1))
+            .. " jumpBox=" .. tostring(jump and jump.selected)
     end)
 end)
 
@@ -209,6 +229,7 @@ verb("gear-back", function()
         step = step or pointer(b:getAbsoluteX() + b:getWidth() / 2, b:getAbsoluteY() + b:getHeight() / 2, false, function()
             assert(not main:isVisible(), "the options screen stayed open")
             return "back pause=" .. tostring(MainScreen.instance:isVisible())
+                .. " bottomPanel=" .. tostring(MainScreen.instance.bottomPanel:getIsVisible())
         end)
         return step()
     end)
