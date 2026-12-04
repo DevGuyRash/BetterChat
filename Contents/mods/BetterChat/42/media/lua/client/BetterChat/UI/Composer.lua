@@ -585,11 +585,21 @@ end
 -- (ISChat.ontick, while showSlowModeFeedback is set: its own command handler
 -- sets it on a refused line). Where the composer shows the countdown itself,
 -- put the title and the border back as the game leaves them when it ends.
+-- When the composer stops showing it while the countdown still runs (a switch
+-- to classic, or the box grew too narrow), hand it back to the game's.
 quietSlowMode = function(chat)
-	if chat.showSlowModeFeedback and Composer.ownsSlowMode() then
-		chat.showSlowModeFeedback = false
-		chat:setTitle(nil)
-		chat.borderColor = { r = 1, g = 1, b = 1, a = 0 }
+	local owns = Composer.ownsSlowMode()
+	if owns then
+		if chat.showSlowModeFeedback then
+			chat.showSlowModeFeedback = false
+			chat:setTitle(nil)
+			chat.borderColor = { r = 1, g = 1, b = 1, a = 0 }
+		end
+	elseif state and state.ownedSlow and not chat.showSlowModeFeedback and slowText() then
+		chat.showSlowModeFeedback = true
+	end
+	if state then
+		state.ownedSlow = owns
 	end
 end
 
