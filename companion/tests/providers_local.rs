@@ -115,7 +115,13 @@ async fn discord_gateway_filters_edits_bots_forwards_and_preserves_redelivery_id
         )
         .await;
         ws_send(&mut socket, json!({"op":1,"d":null})).await;
-        let heartbeat = ws_read(&mut socket).await;
+        // The client's own first heartbeat may come at any moment after Hello (a random part of
+        // the interval, possibly almost none) and carries no sequence yet; the answer to this
+        // request is the one with the sequence.
+        let mut heartbeat = ws_read(&mut socket).await;
+        while heartbeat == json!({"op":1,"d":null}) {
+            heartbeat = ws_read(&mut socket).await;
+        }
         assert_eq!(heartbeat, json!({"op":1,"d":1}));
         ws_send(&mut socket, json!({"op":11})).await;
         for (id, channel) in [("21", "31"), ("22", "32")] {

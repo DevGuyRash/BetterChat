@@ -96,9 +96,12 @@ impl Discord {
             .filter(|n| *n > 0 && *n <= 300_000)
             .ok_or(ProviderError::Protocol)?;
         self.heartbeat_interval = Duration::from_millis(millis);
+        // Discord asks for the first heartbeat after interval × a random fraction. Scale the
+        // clock's sub-second part to the interval: taking it modulo the interval instead gives 0
+        // one time in 60 on a clock that only counts whole microseconds (macOS).
         let jitter = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
-            .map_or(0, |d| d.subsec_nanos() as u64 % millis);
+            .map_or(0, |d| millis * u64::from(d.subsec_nanos()) / 1_000_000_000);
         self.heartbeat_at = Instant::now() + Duration::from_millis(jitter);
         self.awaiting_heartbeat = false;
         if let Some(session) = &self.session {
