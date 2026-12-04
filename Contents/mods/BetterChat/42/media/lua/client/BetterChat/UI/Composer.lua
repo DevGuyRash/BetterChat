@@ -623,7 +623,7 @@ local function splitRows(names, raw)
 		rows[#rows + 1] = {
 			key = name,
 			label = '"' .. name .. '"',
-			hint = body ~= "" and Draw.fit(Theme.get().font, body, PREVIEW_W) or "(no message)",
+			hint = body ~= "" and Draw.fit(Draw.rowFont(Theme.get().font), body, PREVIEW_W) or "(no message)",
 		}
 	end
 	return rows
