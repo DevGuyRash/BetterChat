@@ -49,6 +49,25 @@ local state = nil
 local listening = false
 local quietSlowMode
 
+-- The status at the message box's right edge (slow-mode countdown, character
+-- count, a problem with the name): its font and its gap to the box's edge.
+local STATUS_FONT = UIFont.Small
+local STATUS_PAD = 6
+
+-- The slow-mode countdown as shown ("12s"), or nil when it is not running.
+local function slowText()
+	local slow = Port.slowModeRemainingMs()
+	if slow and slow > 0 then
+		return math.ceil(slow / 1000) .. "s"
+	end
+	return nil
+end
+
+-- Whether a status fits in the message box with its gap on both sides.
+local function statusFits(entry, text)
+	return getTextManager():MeasureStringX(STATUS_FONT, text) + STATUS_PAD * 2 <= entry:getWidth()
+end
+
 -- Vanilla's unfocus makes the message entry non-editable, so every path that
 -- puts the keyboard into the composer goes through the chat's own focus first.
 local function ensureChatFocus()
@@ -502,21 +521,18 @@ function Composer.renderStatus()
 	end
 	local chat, entry = s.chat, s.chat.textEntry
 	local t = Theme.get()
-	local font = UIFont.Small
+	local font = STATUS_FONT
 	local fh = getTextManager():getFontHeight(font)
 	local y = entry:getY() + math.floor((entry:getHeight() - fh) / 2)
-	local x = entry:getX() + entry:getWidth() - 6
+	local x = entry:getX() + entry:getWidth() - STATUS_PAD
 	local alpha = chatAlpha(chat)
 	if t.frameEntry then
 		-- The game's frame around the message box is dim; draw the theme's over it.
 		local c = t.inputBorder
 		chat:drawRectBorder(entry:getX(), entry:getY(), entry:getWidth(), entry:getHeight(), alpha, c.r, c.g, c.b)
 	end
-	local slow = Port.slowModeRemainingMs()
-	local text, color
-	if slow and slow > 0 then
-		text, color = math.ceil(slow / 1000) .. "s", t.warn
-	else
+	local text, color = slowText(), t.warn
+	if not text then
 		local limit = Port.characterLimit()
 		local len = #(entry:getInternalText() or "")
 		-- The server's limit covers a whisper's recipient too, as it goes on
@@ -536,16 +552,33 @@ function Composer.renderStatus()
 		end
 	end
 	-- Only when it fits inside the message box: in a row too narrow for it, it
-	-- would be drawn over the other boxes.
-	if text and getTextManager():MeasureStringX(font, text) + 6 <= entry:getWidth() then
+	-- would be drawn over the other boxes. It sits on the box's own colour, so a
+	-- long draft under it never shows through.
+	if text and statusFits(entry, text) then
+		local tw = getTextManager():MeasureStringX(font, text)
+		local inset = 3
+		Draw.fill(
+			chat,
+			x - tw - inset,
+			entry:getY() + inset,
+			tw + STATUS_PAD,
+			entry:getHeight() - inset * 2,
+			t.input,
+			alpha
+		)
 		chat:drawTextRight(text, x, y, color.r, color.g, color.b, alpha, font)
 	end
 end
 
 -- Whether the composer shows the slow-mode countdown itself (renderStatus):
--- in every layout but classic, which keeps the game's own.
+-- in every layout but classic, which keeps the game's own, and only while the
+-- message box has room for it (a box too narrow leaves it to the game's).
 function Composer.ownsSlowMode()
-	return state ~= nil and state.mode ~= "classic"
+	if not state or state.mode == "classic" then
+		return false
+	end
+	local entry = state.chat.textEntry
+	return entry ~= nil and statusFits(entry, slowText() or "99s")
 end
 
 -- The game shows its slow-mode countdown as the window title with a red border
