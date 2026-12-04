@@ -59,6 +59,12 @@ for _, id in ipairs(Theme.order) do
 		hover = over(t.hover, menu),
 		tab = over(t.selected, panel),
 	}
+	-- Menus float over the game's scene at their own alpha: the worst case is a
+	-- bright one (white), with the row highlights on top.
+	local menuBright = over(t.menu, white)
+	backgrounds.menuBright = menuBright
+	backgrounds.selectedBright = over(t.selected, menuBright)
+	backgrounds.hoverBright = over(t.hover, menuBright)
 	-- What is drawn on what (names of theme tokens; "streams" is every stream accent).
 	local pairsToCheck = {
 		panel = { "text", "dim", "faint", "accent", "streams" },
@@ -67,6 +73,10 @@ for _, id in ipairs(Theme.order) do
 		selected = { "text", "streams" },
 		hover = { "text", "streams" },
 		tab = { "text", "streams" },
+		-- Menu labels, headings and hints; a highlighted row's hint is drawn dim.
+		menuBright = { "text", "dim", "faint" },
+		selectedBright = { "text", "dim" },
+		hoverBright = { "text", "dim" },
 	}
 	local worst, worstName = math.huge, ""
 	for bgName, names in pairs(pairsToCheck) do

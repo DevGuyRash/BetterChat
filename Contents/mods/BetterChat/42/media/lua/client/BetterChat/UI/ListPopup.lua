@@ -313,7 +313,9 @@ function ListPopup:render()
 			end
 			self:drawText(row.label, x, ty, c.r, c.g, c.b, 1, font)
 			if row.hint then
-				local hc = t.faint
+				-- On a highlighted row the faint colour is too close to the fill.
+				local highlighted = i == self.selected or (i == self.hovered and not row.disabled)
+				local hc = highlighted and t.dim or t.faint
 				self:drawTextRight(row.hint, self.width - PAD_X, ty, hc.r, hc.g, hc.b, 1, font)
 			end
 		end
