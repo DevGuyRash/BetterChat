@@ -2,5 +2,6 @@ name=BetterChat
 id=BetterChat
 author=DevGuyRash
 description=Better multiplayer chat: name completion that works (names with spaces too), a stream picker, a whisper composer that keeps the recipient, themes, and an optional relay to Discord, Slack or Telegram. Client-side only.
+poster=poster.png
 modversion=0.1.0
 versionMin=42.22.0

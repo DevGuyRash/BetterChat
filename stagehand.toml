@@ -3,7 +3,7 @@ source = "Contents/mods/BetterChat"
 
 [package]
 extra = []
-allow = ["42/mod.info", "42/media/lua/client/**/*.lua", "42/media/lua/client/*.lua", "common/README.txt"]
+allow = ["42/mod.info", "42/poster.png", "42/media/lua/client/**/*.lua", "42/media/lua/client/*.lua", "common/README.txt"]
 ascii_lua = true
 out = "dist"
 
