@@ -48,6 +48,18 @@ Not covered by those runs: that Left and Right are read as key states once per f
 
 Not yet exercised in the game: completion among several online players, the themes after their last changes, and the settings page beyond the one option above.
 
+## Settings in the chat's gear menu
+
+The single-player suite (`cargo xtask lab player`, one ordinary client, Build 42.22.2, Linux, December 2026) passed all 344 report entries and its client Lua log check (`.lab/player-1796362066552-2017203`). Its gear-menu steps use real pointer moves and clicks on the client's X display:
+
+- A click on the chat's gear button opened the menu with BetterChat's rows below vanilla's (Input layout, Stream tabs, Theme, Scroll, After sending, Mentions, Whisper conversations, All BetterChat settings...), the grey heading not pickable and the current choices ticked the way vanilla ticks its own (`gear-menu.png`, with the Input layout submenu opened by hovering).
+- Input layout > Stream tabs turned the layout on, with the strip showing, and saved `layout` 4 to ModOptions.ini in the lab client's own folder. Reopened, it was ticked under Input layout and as "Use stream tabs". Stream tabs > Say tab removed the Say tab from the strip and saved that tick as false; a second click brought it back. Input layout > Segmented went back, without the strip, and saved 1.
+- Scroll > Show a scroll bar showed the bar and saved it; Scroll > Jump buttons > At both ends of the scroll bar (three menu levels deep) showed both buttons and saved placement 2; reopened, both were ticked. Turning them off again hid them and saved that.
+- All BetterChat settings... opened the game's Options on its Mods page with the pause menu's buttons hidden, BetterChat's boxes showing the bar and placement the menu had set (`gear-options.png`). A click on Accept went back to the pause menu, Escape to the game, and the bar and placement were still on and saved.
+- With the mention words emptied and two lines of a mod that is not loaded in ModOptions.ini, read back by the game's own load, a gear pick saved the mention words empty (vanilla's plain save would write the word "nil") and kept both other-mod lines on their own lines (vanilla's plain save runs them together).
+
+The stream tabs suite (`cargo xtask lab tabs`, two ordinary clients), which shares the layout switch, passed all 154 report entries and its client Lua log check on the same code (`.lab/tabs-1796368018852-2155803`). `tests/unit/test_settings_menu.lua` checks the menu's rows, ticks and the change each row makes against hand-worked values. The Options screen's Back button was not clicked: in the lab's 800x600 window the pause menu's own version button and seed label lie over it (vanilla's layout at that size), so the suite leaves with Accept. Not exercised: Theme, Lines kept, After sending and Mentions rows from the menu (the same set-and-apply path as the rows above), vanilla's single-click context-menu option (submenus then open on click, not hover), the shortcut during a build or item placement (it leaves the placement alone and shows a note), and BetterChat's settings below other mods' on the Mods page.
+
 ## Chat scroll bar, buttons, keys and history
 
 Covered by unit tests in the game's Kahlua (`tests/unit/test_scroll.lua`, `test_history.lua`), by the history and frame benchmarks in [ui-benchmark.md](ui-benchmark.md), and by an in-game suite, `cargo xtask lab scroll`, which passed on Build 42.22.2 (its report lists 78 passed: the session, the scenario and its 76 steps; `.lab/scroll-1796230796821-3802300`) with one ordinary client and an empty client Lua log check (a second tab came from granting the disposable account admin). In the game:
