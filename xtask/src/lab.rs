@@ -52,6 +52,36 @@ const TABS_SCENES: [&str; 11] = [
     "tabs-menu",
     "tabs-reordered",
 ];
+// Every theme in each scene, the right edge at three sizes, the buttons without the bar, and the
+// slow-mode countdown in the segmented and classic layouts.
+const LOOK_SCENES: [&str; 26] = [
+    "look-t1-row",
+    "look-t1-picker",
+    "look-t1-gear",
+    "look-t1-tabs",
+    "look-t2-row",
+    "look-t2-picker",
+    "look-t2-gear",
+    "look-t2-tabs",
+    "look-t3-row",
+    "look-t3-picker",
+    "look-t3-gear",
+    "look-t3-tabs",
+    "look-t4-row",
+    "look-t4-picker",
+    "look-t4-gear",
+    "look-t4-tabs",
+    "look-t5-row",
+    "look-t5-picker",
+    "look-t5-gear",
+    "look-t5-tabs",
+    "look-edge-default",
+    "look-edge-narrow",
+    "look-edge-large",
+    "look-arrows-nobar",
+    "look-slow-segmented",
+    "look-slow-classic",
+];
 // Keys the scroll suite may ask the host to press on the private display, as X keysyms.
 const SCROLL_KEYS: [&str; 2] = ["Prior", "Next"];
 
@@ -126,6 +156,7 @@ fn scenes(suite: &str) -> &'static [&'static str] {
         "peer" => &PEER_SCENES,
         "scroll" => &SCROLL_SCENES,
         "tabs" => &TABS_SCENES,
+        "look" => &LOOK_SCENES,
         _ => &[],
     }
 }
@@ -417,7 +448,8 @@ pub fn run(suite: Option<&str>) -> Result<()> {
         Some("scroll") => ("scroll", 1),
         Some("words") => ("words", 1),
         Some("tabs") => ("tabs", 2),
-        _ => return Err("usage: cargo xtask lab [player|peer|scroll|words|tabs]".into()),
+        Some("look") => ("look", 1),
+        _ => return Err("usage: cargo xtask lab [player|peer|scroll|words|tabs|look]".into()),
     };
     let now = SystemTime::now().duration_since(UNIX_EPOCH)?.as_millis();
     let dir = Path::new(".lab").join(format!("{suite}-{now}-{}", std::process::id()));

@@ -1,0 +1,292 @@
+name = "BetterChat themes, edges, scroll bar and buttons, slow-mode countdown"
+keep_going = true
+
+[[step]]
+name = "Load the engine and attach the UI to vanilla chat"
+send = '''client0 bc-load'''
+expect = "attached"
+
+[[step]]
+name = "Chat lines of several streams in the game's colours, a roster, the scroll bar with buttons at both ends"
+send = '''client0 bc-look-setup'''
+expect = "ready"
+
+[[step]]
+name = "Theme 1: select it"
+send = '''client0 bc-look-theme 1'''
+expect = "theme"
+
+[[step]]
+name = "Theme 1: the row with a whisper and the stream drop-up open"
+send = '''client0 bc-look-scene row look-t1-row'''
+expect = "captured"
+
+[[step]]
+name = "Theme 1: the name picker open"
+send = '''client0 bc-look-scene picker look-t1-picker'''
+expect = "captured"
+
+[[step]]
+name = "Theme 1: the gear menu open"
+send = '''client0 bc-look-scene gear look-t1-gear'''
+expect = "captured"
+
+[[step]]
+name = "Theme 1: the stream tabs on Everything"
+send = '''client0 bc-look-scene tabs look-t1-tabs'''
+expect = "captured"
+
+[[step]]
+name = "Theme 1: close the popups"
+send = '''client0 bc-look-close'''
+expect = "closed"
+
+[[step]]
+name = "Theme 2: select it"
+send = '''client0 bc-look-theme 2'''
+expect = "theme"
+
+[[step]]
+name = "Theme 2: the row with a whisper and the stream drop-up open"
+send = '''client0 bc-look-scene row look-t2-row'''
+expect = "captured"
+
+[[step]]
+name = "Theme 2: the name picker open"
+send = '''client0 bc-look-scene picker look-t2-picker'''
+expect = "captured"
+
+[[step]]
+name = "Theme 2: the gear menu open"
+send = '''client0 bc-look-scene gear look-t2-gear'''
+expect = "captured"
+
+[[step]]
+name = "Theme 2: the stream tabs on Everything"
+send = '''client0 bc-look-scene tabs look-t2-tabs'''
+expect = "captured"
+
+[[step]]
+name = "Theme 2: close the popups"
+send = '''client0 bc-look-close'''
+expect = "closed"
+
+[[step]]
+name = "Theme 3: select it"
+send = '''client0 bc-look-theme 3'''
+expect = "theme"
+
+[[step]]
+name = "Theme 3: the row with a whisper and the stream drop-up open"
+send = '''client0 bc-look-scene row look-t3-row'''
+expect = "captured"
+
+[[step]]
+name = "Theme 3: the name picker open"
+send = '''client0 bc-look-scene picker look-t3-picker'''
+expect = "captured"
+
+[[step]]
+name = "Theme 3: the gear menu open"
+send = '''client0 bc-look-scene gear look-t3-gear'''
+expect = "captured"
+
+[[step]]
+name = "Theme 3: the stream tabs on Everything"
+send = '''client0 bc-look-scene tabs look-t3-tabs'''
+expect = "captured"
+
+[[step]]
+name = "Theme 3: close the popups"
+send = '''client0 bc-look-close'''
+expect = "closed"
+
+[[step]]
+name = "Theme 4: select it"
+send = '''client0 bc-look-theme 4'''
+expect = "theme"
+
+[[step]]
+name = "Theme 4: the row with a whisper and the stream drop-up open"
+send = '''client0 bc-look-scene row look-t4-row'''
+expect = "captured"
+
+[[step]]
+name = "Theme 4: the name picker open"
+send = '''client0 bc-look-scene picker look-t4-picker'''
+expect = "captured"
+
+[[step]]
+name = "Theme 4: the gear menu open"
+send = '''client0 bc-look-scene gear look-t4-gear'''
+expect = "captured"
+
+[[step]]
+name = "Theme 4: the stream tabs on Everything"
+send = '''client0 bc-look-scene tabs look-t4-tabs'''
+expect = "captured"
+
+[[step]]
+name = "Theme 4: close the popups"
+send = '''client0 bc-look-close'''
+expect = "closed"
+
+[[step]]
+name = "Theme 5: select it"
+send = '''client0 bc-look-theme 5'''
+expect = "theme"
+
+[[step]]
+name = "Theme 5: the row with a whisper and the stream drop-up open"
+send = '''client0 bc-look-scene row look-t5-row'''
+expect = "captured"
+
+[[step]]
+name = "Theme 5: the name picker open"
+send = '''client0 bc-look-scene picker look-t5-picker'''
+expect = "captured"
+
+[[step]]
+name = "Theme 5: the gear menu open"
+send = '''client0 bc-look-scene gear look-t5-gear'''
+expect = "captured"
+
+[[step]]
+name = "Theme 5: the stream tabs on Everything"
+send = '''client0 bc-look-scene tabs look-t5-tabs'''
+expect = "captured"
+
+[[step]]
+name = "Theme 5: close the popups"
+send = '''client0 bc-look-close'''
+expect = "closed"
+
+[[step]]
+name = "Edges: the Vanilla theme"
+send = '''client0 bc-look-theme 1'''
+expect = "theme vanilla"
+
+[[step]]
+name = "Edges, default size, medium font: place the chat"
+send = '''client0 bc-look-size 20 40 500 300 medium'''
+expect = "sized"
+
+[[step]]
+name = "Edges, default size, medium font: the row, the scroll bar and both buttons end at the chat's inner right edge"
+send = '''client0 bc-look-edges'''
+expect = "edges"
+
+[[step]]
+name = "Edges, default size, medium font: capture"
+send = '''client0 bc-look-shot look-edge-default'''
+expect = "captured"
+
+[[step]]
+name = "Edges, a narrow chat: place the chat"
+send = '''client0 bc-look-size 20 40 330 300 medium'''
+expect = "sized"
+
+[[step]]
+name = "Edges, a narrow chat: the row, the scroll bar and both buttons end at the chat's inner right edge"
+send = '''client0 bc-look-edges'''
+expect = "edges"
+
+[[step]]
+name = "Edges, a narrow chat: capture"
+send = '''client0 bc-look-shot look-edge-narrow'''
+expect = "captured"
+
+[[step]]
+name = "Edges, a large font: place the chat"
+send = '''client0 bc-look-size 20 40 500 300 large'''
+expect = "sized"
+
+[[step]]
+name = "Edges, a large font: the row, the scroll bar and both buttons end at the chat's inner right edge"
+send = '''client0 bc-look-edges'''
+expect = "edges"
+
+[[step]]
+name = "Edges, a large font: capture"
+send = '''client0 bc-look-shot look-edge-large'''
+expect = "captured"
+
+[[step]]
+name = "Edges: back to the default size and medium font"
+send = '''client0 bc-look-size 20 40 500 300 medium'''
+expect = "sized"
+
+[[step]]
+name = "At both ends of the scroll bar, bar off: only the buttons"
+send = '''client0 bc-look-scroll 2 0 up,down'''
+expect = "shown"
+
+[[step]]
+name = "At both ends, bar off: capture"
+send = '''client0 bc-look-shot look-arrows-nobar'''
+expect = "captured"
+
+[[step]]
+name = "Bottom only, bar off: only the buttons"
+send = '''client0 bc-look-scroll 3 0 up,down'''
+expect = "shown"
+
+[[step]]
+name = "Top only, bar off: only the buttons"
+send = '''client0 bc-look-scroll 4 0 up,down'''
+expect = "shown"
+
+[[step]]
+name = "Beside the tabs with a single tab, bar off: only the buttons"
+send = '''client0 bc-look-scroll 5 0 up,down'''
+expect = "shown"
+
+[[step]]
+name = "At both ends, bar on: the buttons and the bar"
+send = '''client0 bc-look-scroll 2 1 up,down,track'''
+expect = "shown"
+
+[[step]]
+name = "Buttons off, bar on: only the bar"
+send = '''client0 bc-look-scroll 1 1 track'''
+expect = "shown"
+
+[[step]]
+name = "Both off: nothing"
+send = '''client0 bc-look-scroll 1 0'''
+expect = "shown"
+
+[[step]]
+name = "Slow mode: back to the segmented layout"
+send = '''client0 bc-look-reset'''
+expect = "reset"
+
+[[step]]
+name = "Slow mode, segmented: the second Enter is refused; the countdown is at the message box only, not in the title or the border"
+send = '''client0 bc-look-slow refuse'''
+expect = "slow refuse"
+
+[[step]]
+name = "Slow mode, segmented: capture"
+send = '''client0 bc-look-shot look-slow-segmented'''
+expect = "captured"
+
+[[step]]
+name = "Slow mode, classic: the game's own title countdown stays"
+send = '''client0 bc-look-slow classic'''
+expect = "slow classic"
+
+[[step]]
+name = "Slow mode, classic: capture"
+send = '''client0 bc-look-shot look-slow-classic'''
+expect = "captured"
+
+[[step]]
+name = "Slow mode, segmented: a local slash command raises the game's countdown, which the composer clears"
+send = '''client0 bc-look-slow command'''
+expect = "slow command"
+
+[[step]]
+name = "Back to the segmented layout"
+send = '''client0 bc-look-reset'''
+expect = "reset"
