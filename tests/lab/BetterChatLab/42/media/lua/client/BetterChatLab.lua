@@ -383,6 +383,7 @@ verb("state", function(args)
         box = tostring(Composer.focusedBox()), focused = tostring(focusCount()),
         chatfocus = tostring(ISChat.focused), name = field.entry:getInternalText(),
         ghost = tostring(field.ghost),
+        note = tostring(field.note),
     }
     local focusedText = focusedEntry()
     state.menu = tostring(widget("BCStreamChip"):isMenuOpen())
@@ -412,18 +413,24 @@ end)
 -- so names are injected and the game's own polling is switched off.
 local ROSTER = {["Luca Zat"] = true, ["Bob Smith"] = true, Blueberry = true,
     ["Lab [50%] Friend"] = true, ["Zed Carter"] = true}
-local function setRoster(names)
+-- With `board`, the same names also arrive as a fresh scoreboard reply (a role
+-- that may see who is connected), so a name outside them is known to be offline.
+local function setRoster(names, board)
     local now = getTimestampMs()
     local set = {}
     for name in pairs(names) do set[name] = now end
     BetterChat.refreshRoster = function() end
     BetterChat.snapshot("nearby", set)
-    BetterChat.snapshot("scoreboard", {})
+    local reply = {}
+    if board then
+        for name in pairs(names) do reply[name] = now end
+    end
+    BetterChat.snapshot("scoreboard", reply)
 end
 
-verb("roster", function()
-    setRoster(ROSTER)
-    return "roster set"
+verb("roster", function(args)
+    setRoster(ROSTER, args[1] == "board")
+    return "roster set" .. (args[1] == "board" and " with a scoreboard reply" or "")
 end)
 
 verb("reset", function(args)
@@ -446,6 +453,66 @@ local function afterFrames(n)
 end
 
 verb("wait", function(args) return afterFrames(tonumber(args[1]) or 4) end)
+-- The "Player offline" note lasts 3 s, shorter than a real key press takes in the lab,
+-- so `bc-notewatch` records it as it happens: what the box said when the note went up
+-- (and a capture of it one drawn frame later), and when the note ended, and
+-- whether the box held typed text then. `bc-note timer|typing` checks the record.
+local note
+verb("notewatch", function(args)
+    local field = widget("BCRecipientField")
+    note = {capture = args[1]}
+    if not field.labNoteWrapped then
+        field.labNoteWrapped = true
+        local warn, done = field.warnOffline, field.endWarning
+        field.warnOffline = function(self, ...)
+            warn(self, ...)
+            if note and not note.shownAt then
+                note.shown, note.shownAt, note.drawAfter = self.note, getTimestampMs(), frames + 1
+            end
+        end
+        field.endWarning = function(self, ...)
+            local was = self.note
+            done(self, ...)
+            if was and note and note.shownAt and not note.endedAt then
+                note.endedAt, note.ended = getTimestampMs(), tostring(self.note)
+                note.typed = self.entry:getInternalText() or ""
+            end
+        end
+        Events.OnPostUIDraw.Add(function()
+            if note and note.capture and note.drawAfter and frames >= note.drawAfter and not note.signalled then
+                note.signalled = true
+                Stagehand.event("bc-shot-ready", {scene = note.capture})
+            end
+        end)
+    end
+    return "watching"
+end)
+
+verb("note", function(args)
+    local how = args[1]
+    return later(function()
+        if not (note and note.endedAt) then return end
+        if note.capture and not readLines("bc-shot-" .. note.capture .. ".txt") then return end
+        local elapsed = note.endedAt - note.shownAt
+        local text = string.format("shown=[%s] ended=[%s] after=%d ms typed=[%s]", tostring(note.shown),
+            tostring(note.ended), elapsed, note.typed)
+        assert(note.shown == "Player offline" and note.ended == "nil", text)
+        if how == "timer" then
+            assert(elapsed >= 3000 and note.typed == "", "not the timer: " .. text)
+        else
+            assert(elapsed < 3000 and note.typed ~= "", "not typing: " .. text)
+        end
+        return "note ok: " .. text
+    end)
+end)
+
+-- Wait out a span of the game's clock: `bc-waitms <ms>`.
+verb("waitms", function(args)
+    local target = getTimestampMs() + (tonumber(args[1]) or 1000)
+    return later(function()
+        if getTimestampMs() >= target then return "waited" end
+    end)
+end)
 
 local geomBase = {}
 verb("geom", function()

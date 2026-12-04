@@ -15,8 +15,9 @@ local measure = {
 getTextManager = function()
 	return measure
 end
+local clockMs = 0
 getTimestampMs = function()
-	return 0
+	return clockMs
 end
 
 local Base = {}
@@ -41,7 +42,6 @@ for _, name in ipairs({
 	"initialise",
 	"setHasFrame",
 	"setUIName",
-	"setPlaceholderText",
 	"setTextRGBA",
 	"drawRect",
 	"drawRectBorder",
@@ -52,6 +52,9 @@ for _, name in ipairs({
 	"setFont",
 }) do
 	Base[name] = function() end
+end
+function Base:setPlaceholderText(text)
+	self.placeholder = text
 end
 function Base:setWidth(w)
 	self.width = w
@@ -90,7 +93,8 @@ function ISTextEntryBox:new(text, x, y, w, h)
 end
 
 local Port = require("BetterChat/UI/Port")
-local suggestions, chosen, completed = {}, nil, nil
+local suggestions, chosen = {}, nil
+local listed, online = { "Bob Able", "Bob Baker" }, {}
 Port.bind({
 	suggest = function(fragment)
 		local s = suggestions[fragment]
@@ -100,12 +104,11 @@ Port.bind({
 		return nil, false
 	end,
 	resetCompletion = function() end,
-	candidates = function(fragment)
-		return { "Bob Able", "Bob Baker" }, false
+	candidates = function()
+		return listed, false
 	end,
-	complete = function(fragment, step, seed)
-		completed = { fragment, step, seed }
-		return seed or "Bob Able"
+	presence = function(name)
+		return online[name] or "unknown"
 	end,
 	setRecipient = function(name)
 		chosen = name
@@ -187,31 +190,136 @@ big.entry:setText("WWWWHISPER")
 local shown = big:visibleName()
 assert(#shown > 3 and shown:sub(1, 2) == "WW", shown)
 
+-- Tab in the name box (the owner's rules): a partial name fills its suggestion and
+-- stays; a complete or empty name moves on to the message; a name that is known to be
+-- offline is cleared and "Player offline" stands in the box until typing or 3 s pass;
+-- a name nobody can vouch for either way is kept and moves on.
+local function tabField(hooks)
+	local f = RecipientField:new(0, 0, 33, hooks)
+	f:instantiate()
+	f:setWidth(300)
+	f.entry.focusedFlag = true
+	return f
+end
+local submitted, backed = 0, 0
+local hooks = {
+	onSubmit = function()
+		submitted = submitted + 1
+	end,
+	onBack = function()
+		backed = backed + 1
+	end,
+}
+
 -- The first Tab takes the suggestion that was last drawn, not the one an edit made
--- since (which nobody has seen): Backspace, b, Tab before the next draw.
+-- since (which nobody has seen): Backspace, b, Tab before the next draw. It stays.
 suggestions["Bob"] = { "Bob Baker", false }
 suggestions["Bo"] = { "Bob Baker", false }
-local tabbed = field(300)
+local tabbed = tabField(hooks)
 type_(tabbed, "Bob")
 tabbed:prerender()
-assert(tabbed.drawnGhost == "Bob Baker")
 suggestions["Bob"] = { "Bob Able", false }
 type_(tabbed, "Bo")
 type_(tabbed, "Bob")
-assert(tabbed.ghost == "Bob Able" and tabbed.drawnGhost == "Bob Baker")
-completed = nil
+assert(tabbed.ghost == "Bob Able")
+submitted, chosen = 0, nil
 tabbed:tab()
-assert(completed and completed[3] == "Bob Baker", "Tab did not take the drawn suggestion")
--- A drawn suggestion that no longer extends what is typed is not a seed.
-local diverged = field(300)
+assert(chosen == "Bob Baker" and tabbed.entry.text == "Bob Baker" and submitted == 0, "Tab did not fill the drawn name")
+-- The drawn suggestion still extends "Bob B" though the edit left no suggestion.
+local diverged = tabField(hooks)
 suggestions["Bob"] = { "Bob Baker", false }
 type_(diverged, "Bob")
 diverged:prerender()
 type_(diverged, "Bob B")
-completed = nil
+chosen = nil
 diverged:tab()
-assert(completed and completed[3] == "Bob Baker", "Bob B is still a prefix of Bob Baker")
-type_(diverged, "Bx")
-completed = nil
+assert(chosen == "Bob Baker" and submitted == 0)
+-- A word-start suggestion fills in the same way.
+suggestions["Zat"] = { "Luca Zat", true }
+local loose = tabField(hooks)
+type_(loose, "Zat")
+loose:tab()
+assert(loose.entry.text == "Luca Zat" and submitted == 0)
+
+-- Complete (no suggestion), online: on to the message, name kept.
+online["Bob Baker"] = "online"
 diverged:tab()
-assert(completed and completed[3] == nil, "a suggestion for another fragment seeded Tab")
+assert(submitted == 1 and diverged.entry.text == "Bob Baker", "a complete name did not move on")
+-- Empty: on to the message.
+local empty = tabField(hooks)
+empty:tab()
+assert(submitted == 2)
+-- Typed in another case: the listed spelling, then on.
+local cased = tabField(hooks)
+type_(cased, "bob able")
+chosen = nil
+cased:tab()
+assert(chosen == "Bob Able" and cased.entry.text == "Bob Able" and submitted == 3)
+-- Unknown either way: kept, on to the message.
+local unknown = tabField(hooks)
+type_(unknown, "Zed Farway")
+unknown:tab()
+assert(unknown.entry.text == "Zed Farway" and submitted == 4)
+
+-- Offline: cleared, keyboard stays, "Player offline" until 3 s pass.
+online["Gone Guy"] = "offline"
+local gone = tabField(hooks)
+type_(gone, "Gone Guy")
+chosen = "x"
+clockMs = 1000
+gone:tab()
+assert(gone.entry.text == "" and chosen == nil and submitted == 4 and gone:isFocused())
+assert(gone.note == "Player offline", tostring(gone.note))
+-- Drawn in the box while it has the keyboard (the game hides a focused box's placeholder).
+local drawn = {}
+gone.drawText = function(_, text)
+	drawn[text] = true
+end
+clockMs = 3999
+gone:prerender()
+assert(gone.note == "Player offline" and drawn["Player offline"], "the note was not drawn")
+clockMs = 4000
+drawn = {}
+gone:prerender()
+assert(gone.note == nil and not drawn["Player offline"], "the note did not end after 3 s")
+-- ... or as soon as the player types.
+type_(gone, "Gone Guy")
+gone:tab()
+assert(gone.note == "Player offline")
+type_(gone, "B")
+assert(gone.note == nil, "the note did not end on typing")
+
+-- Shift+Tab goes back a stream, whatever is typed.
+gone:tab(true)
+assert(backed == 1 and submitted == 4 and gone.entry.text == "B")
+
+-- Review fixes. A complete listed name wins over a suggestion drawn for fewer
+-- letters: with Bob and Bobby online, "Bo" drew Bobby; "b" and Tab before a repaint
+-- keeps Bob and moves on.
+listed = { "Bob", "Bobby" }
+suggestions["Bo"] = { "Bobby", false }
+local exact = tabField(hooks)
+type_(exact, "Bo")
+exact:prerender()
+type_(exact, "Bob")
+local before = submitted
+exact:tab()
+assert(exact.entry.text == "Bob" and submitted == before + 1, "a stale drawn Bobby replaced the complete Bob")
+listed = { "Bob Able", "Bob Baker" }
+
+-- The note is drawn only while the box has the keyboard (unfocused, the game draws
+-- its own "name" placeholder there), and filling a name ends it.
+online["Gone Guy"] = "offline"
+local away = tabField(hooks)
+type_(away, "Gone Guy")
+away:tab()
+assert(away.note == "Player offline")
+local seen = {}
+away.drawText = function(_, text)
+	seen[text] = true
+end
+away.entry.focusedFlag = false
+away:prerender()
+assert(not seen["Player offline"], "the note was drawn over the unfocused placeholder")
+away:setName("Bob Able")
+assert(away.note == nil, "a filled name kept the note")

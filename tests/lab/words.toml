@@ -567,6 +567,26 @@ send = '''client0 bc-state box=name focused=1 name=Lab_['''
 expect = "state ok"
 
 [[step]]
+name = "Name box: caret at the start of the bracketed name"
+send = '''client0 bc-wset name Lab_[50%]_Friend start'''
+expect = "drawn"
+
+[[step]]
+name = "Ctrl+Delete in the name deletes Lab (keys: ctrl+Delete)"
+send = '''client0 bc-wkeys 5 ctrl+Delete'''
+expect = "sent"
+
+[[step]]
+name = "Ctrl+Delete in the name deletes Lab: text and caret"
+send = '''client0 bc-wexpect _[50%]_Friend 0'''
+expect = "words ok"
+
+[[step]]
+name = "The name box is still focused, the name is the rest"
+send = '''client0 bc-state box=name focused=1 name=_[50%]_Friend recipient=_[50%]_Friend'''
+expect = "state ok"
+
+[[step]]
 name = "Whisper with an empty name for the picker"
 send = '''client0 bc-reset whisper'''
 expect = "ready"

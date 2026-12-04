@@ -159,3 +159,28 @@ local spoke = { sources = { scoreboard = 1000, author = 998 } }
 assert(Bind.sourceOf(onlyBoard, 1000) == "scoreboard" and Bind.sourceOf(spoke, 1000) == "scoreboard")
 assert(Bind.sourceOf(onlyBoard, 1000 + 46000) == "listed")
 assert(Bind.sourceOf(spoke, 1000 + 46000) == "seen")
+
+-- Presence of a typed name: only a scoreboard reply no older than 45 s (the whole
+-- server) can say a name is gone; the nearby list alone, or a stale or missing
+-- reply, leaves it unknown. Case does not matter.
+local board = { nearby = { Near = 9000 }, scoreboard = { Alice = 1000, Near = 1000 } }
+assert(R.presence(board, "near", 50000) == "online")
+assert(R.presence(board, "ALICE", 1000 + 45000) == "online")
+assert(R.presence(board, "Gone", 1000 + 45000) == "offline")
+assert(R.presence(board, "Alice", 1000 + 45001) == "unknown")
+assert(R.presence(board, "Gone", 1000 + 45001) == "unknown")
+assert(R.presence({ nearby = { Near = 1 }, scoreboard = {} }, "Gone", 2) == "unknown")
+
+-- A reply that cannot be the whole server says nothing about absence: one name (a
+-- server with DisableScoreboard sends an ordinary player only themselves) or a reply
+-- that reached the 256 names the client keeps.
+assert(R.presence({ nearby = {}, scoreboard = { Me = 1000 } }, "Gone", 2000) == "unknown")
+assert(R.presence({ nearby = {}, scoreboard = { Me = 1000 } }, "me", 2000) == "online")
+local full = {}
+for i = 1, 256 do
+	full["P" .. i] = 1000
+end
+assert(R.presence({ nearby = {}, scoreboard = full }, "Gone", 2000) == "unknown")
+assert(R.presence({ nearby = {}, scoreboard = full }, "p7", 2000) == "online")
+full.P256 = nil
+assert(R.presence({ nearby = {}, scoreboard = full }, "Gone", 2000) == "offline")

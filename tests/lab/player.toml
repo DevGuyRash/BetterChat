@@ -147,9 +147,24 @@ send = '''client0 bc-geom'''
 expect = "stream=whisper"
 
 [[step]]
+name = "Tab onto Whisper puts the keyboard in the name box"
+send = '''client0 bc-state stream=whisper recipient= box=name focused=1'''
+expect = "state ok"
+
+[[step]]
 name = "Capture tab-whisper-empty"
 send = '''client0 bc-snap tab-whisper-empty'''
 expect = "captured"
+
+[[step]]
+name = "Tab from the empty name goes to the message (keys: Tab)"
+send = '''client0 bc-keys Tab'''
+expect = "sent"
+
+[[step]]
+name = "Tab from the empty name goes to the message"
+send = '''client0 bc-state stream=whisper recipient= box=message focused=1'''
+expect = "state ok"
 
 [[step]]
 name = "Tab to general"
@@ -190,6 +205,136 @@ expect = "sent"
 name = "Back is Whisper"
 send = '''client0 bc-state stream=whisper recipient= message= box=message focused=1'''
 expect = "state ok"
+
+[[step]]
+name = "Shift+Tab on Whisper goes to the name box (keys: shift+Tab)"
+send = '''client0 bc-keys shift+Tab'''
+expect = "sent"
+
+[[step]]
+name = "Shift+Tab on Whisper goes to the name box"
+send = '''client0 bc-state stream=whisper box=name focused=1'''
+expect = "state ok"
+
+[[step]]
+name = "Shift+Tab from the name goes back to Shout, keyboard in the message (keys: shift+Tab)"
+send = '''client0 bc-keys shift+Tab'''
+expect = "sent"
+
+[[step]]
+name = "Shift+Tab from the name goes back to Shout, keyboard in the message"
+send = '''client0 bc-state stream=yell box=message focused=1'''
+expect = "state ok"
+
+[[step]]
+name = "Name check: Whisper, message box focused"
+send = '''client0 bc-reset whisper'''
+expect = "ready"
+
+[[step]]
+name = "Shift+Tab into the empty name box (keys: shift+Tab)"
+send = '''client0 bc-keys shift+Tab'''
+expect = "sent"
+
+[[step]]
+name = "Shift+Tab into the empty name box"
+send = '''client0 bc-state box=name name= note=nil'''
+expect = "state ok"
+
+[[step]]
+name = "Type a name nobody lists (type: ghosty)"
+send = '''client0 bc-type ghosty'''
+expect = "typed"
+
+[[step]]
+name = "Type a name nobody lists"
+send = '''client0 bc-state name=ghosty ghost=nil'''
+expect = "state ok"
+
+[[step]]
+name = "No scoreboard reply, so nobody can say it is offline: Tab keeps it and goes to the message (keys: Tab)"
+send = '''client0 bc-keys Tab'''
+expect = "sent"
+
+[[step]]
+name = "No scoreboard reply, so nobody can say it is offline: Tab keeps it and goes to the message"
+send = '''client0 bc-state recipient=ghosty box=message focused=1 note=nil'''
+expect = "state ok"
+
+[[step]]
+name = "A fresh scoreboard reply lists the roster"
+send = '''client0 bc-roster board'''
+expect = "roster set with a scoreboard reply"
+
+[[step]]
+name = "Shift+Tab back into the name, caret at its end (keys: shift+Tab)"
+send = '''client0 bc-keys shift+Tab'''
+expect = "sent"
+
+[[step]]
+name = "Shift+Tab back into the name, caret at its end"
+send = '''client0 bc-state box=name name=ghosty caret=6 len=6'''
+expect = "state ok"
+
+[[step]]
+name = "Watch the note and capture it"
+send = '''client0 bc-notewatch name-offline'''
+expect = "watching"
+
+[[step]]
+name = "The scoreboard reply is fresh again"
+send = '''client0 bc-roster board'''
+expect = "roster set with a scoreboard reply"
+
+[[step]]
+name = "The name is offline now: Tab clears it and says so (keys: Tab)"
+send = '''client0 bc-keys Tab'''
+expect = "sent"
+
+[[step]]
+name = "The name is offline now: cleared, the keyboard stays in the name box"
+send = '''client0 bc-state name= recipient= box=name focused=1'''
+expect = "state ok"
+
+[[step]]
+name = "The note said Player offline and ended after 3 s"
+send = '''client0 bc-note timer'''
+expect = "note ok"
+
+[[step]]
+name = "Offline again (type: ghosty)"
+send = '''client0 bc-type ghosty'''
+expect = "typed"
+
+[[step]]
+name = "Watch the note again"
+send = '''client0 bc-notewatch'''
+expect = "watching"
+
+[[step]]
+name = "The scoreboard reply is fresh again before the second Tab"
+send = '''client0 bc-roster board'''
+expect = "roster set with a scoreboard reply"
+
+[[step]]
+name = "Offline again, then a letter right away (keys: Tab l)"
+send = '''client0 bc-keys Tab l'''
+expect = "sent"
+
+[[step]]
+name = "Typing ended the note before its 3 s"
+send = '''client0 bc-note typing'''
+expect = "note ok"
+
+[[step]]
+name = "The typed letter stands in the name box"
+send = '''client0 bc-state name=l recipient=l box=name note=nil'''
+expect = "state ok"
+
+[[step]]
+name = "Back to the roster without a scoreboard reply"
+send = '''client0 bc-roster'''
+expect = "roster set"
 
 [[step]]
 name = "Classic layout: Shift+Tab goes back to Shout"
@@ -267,12 +412,12 @@ send = '''client0 bc-state recipient=Luca_Zat message= box=name'''
 expect = "state ok"
 
 [[step]]
-name = "Tab again: complete and the only match, on to the message (keys: Tab)"
+name = "Tab again: a complete name the roster has online goes to the message (keys: Tab)"
 send = '''client0 bc-keys Tab'''
 expect = "sent"
 
 [[step]]
-name = "Tab again: complete and the only match, on to the message"
+name = "Tab again: a complete name the roster has online goes to the message"
 send = '''client0 bc-state recipient=Luca_Zat message= box=message focused=1'''
 expect = "state ok"
 
