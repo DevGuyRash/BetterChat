@@ -39,19 +39,25 @@ const SCROLL_SCENES: [&str; 6] = [
     "scroll-tabs-single",
     "scroll-tabs",
 ];
-const TABS_SCENES: [&str; 6] = [
+const TABS_SCENES: [&str; 11] = [
     "tabs-everything",
     "tabs-unread",
     "tabs-whisper",
     "tabs-single",
     "tabs-admin",
     "tabs-shout",
+    "tabs-switched",
+    "tabs-counts",
+    "tabs-campfire",
+    "tabs-menu",
+    "tabs-reordered",
 ];
 // Keys the scroll suite may ask the host to press on the private display, as X keysyms.
 const SCROLL_KEYS: [&str; 2] = ["Prior", "Next"];
 
-// Move the real pointer on the client's private display and click, or press,
-// move and release (a drag). Coordinates must be inside the 800x600 window.
+// Move the real pointer on the client's private display and click (left or
+// right), or press, move and release (a drag). Coordinates must be inside the
+// 800x600 window.
 fn pointer(display: &str, action: &str, from: (u32, u32), to: (u32, u32)) -> Result<()> {
     let number = display
         .strip_prefix(':')
@@ -80,10 +86,11 @@ fn pointer(display: &str, action: &str, from: (u32, u32), to: (u32, u32)) -> Res
     // the pointer before the button, and holds of a button or key last longer than a frame.
     thread::sleep(Duration::from_millis(1500));
     match action {
-        "click" => {
-            xdotool(&["mousedown".into(), "1".into()])?;
+        "click" | "rightclick" => {
+            let button = if action == "click" { "1" } else { "3" };
+            xdotool(&["mousedown".into(), button.into()])?;
             thread::sleep(Duration::from_millis(1000));
-            xdotool(&["mouseup".into(), "1".into()])
+            xdotool(&["mouseup".into(), button.into()])
         }
         "drag" => {
             xdotool(&["mousedown".into(), "1".into()])?;
