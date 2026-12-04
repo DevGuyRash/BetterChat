@@ -25,6 +25,8 @@ BetterChat is client-side Lua only. On stock multiplayer clients, the server mus
 
 Settings are under **Options > Mods > BetterChat**: theme, input layout (segmented, stream chip only, classic, or stream tabs), pop-ups, sounds and extra mention words.
 
+The chat's **gear menu** has the everyday ones too, below the game's own items under a grey "BetterChat" heading: Input layout, Stream tabs ("Use stream tabs", follow the stream, and which tabs to show), Theme, Scroll (scroll bar, jump buttons, lines kept), After sending and Mentions (pop-ups, sound), each ticking the current choice, plus Whisper conversations and "All BetterChat settings...". A pick there takes effect at once and is saved, and it is the same setting the Options page shows. "All BetterChat settings..." opens the game's Options on its Mods page; BetterChat's settings are on that page, below any other mod's that come first. Relay options and extra mention words are on the Options page only.
+
 ## The relay companion (optional)
 
 The game gives mods no network access, so a mod alone cannot reach Discord, Slack or Telegram. The BetterChat companion is a small separate program you run on the same computer. It relays the chat you choose and sends your replies back as whispers.
