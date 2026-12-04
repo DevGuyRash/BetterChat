@@ -14,6 +14,7 @@ local History = require("BetterChat/UI/History")
 local Scroll = require("BetterChat/UI/Scroll")
 local StreamTabs = require("BetterChat/UI/StreamTabs")
 local Port = require("BetterChat/UI/Port")
+local GearMenu = require("BetterChat/UI/GearMenu")
 
 local UI = { attachedTo = nil, cursor = 0 }
 BetterChatUI = UI
@@ -173,7 +174,7 @@ local function onMessage()
 	end
 end
 
--- Add a "Whispers" entry to the chat's gear menu.
+-- Add BetterChat's settings and the whisper conversations to the chat's gear menu.
 local function extendGearMenu()
 	local original = ISChat.onGearButtonClick
 	ISChat.onGearButtonClick = function(self)
@@ -182,7 +183,7 @@ local function extendGearMenu()
 		-- open one as it is.
 		local menu = getPlayerContextMenu(0)
 		if menu and menu.addOption then
-			menu:addOption("Whisper conversations", nil, Conversations.toggle)
+			GearMenu.extend(menu, Conversations.toggle)
 		end
 	end
 end

@@ -14,6 +14,34 @@ local GUIDE_URL = "https://github.com/DevGuyRash/BetterChat/blob/main/docs/compa
 
 local LAYOUTS = { "segmented", "chip", "classic", "tabs" }
 
+-- The names of each list's choices, shared by the Options page and the gear
+-- menu so the two always offer the same thing under the same name.
+local LAYOUT_NAMES = { "Segmented", "Stream chip", "Classic", "Stream tabs" }
+local JUMP_NAMES = { "Off", "At both ends of the scroll bar", "Bottom only", "Top only", "Beside the chat tabs" }
+local AFTER_SEND_NAMES = { "Close the chat", "Keep the chat open for another message" }
+
+local function themeNames()
+	local names = {}
+	for i, id in ipairs(Theme.order) do
+		names[i] = Theme.themes[id].name
+	end
+	return names
+end
+
+local function keptNames()
+	local names = {}
+	for i, n in ipairs(History.SIZES) do
+		names[i] = i == 1 and (n .. " (game default)") or tostring(n)
+	end
+	return names
+end
+
+local function addItems(combo, names)
+	for i, name in ipairs(names) do
+		combo:addItem(name, i == 1)
+	end
+end
+
 -- The tabs the stream-tabs layout can show, in the engine's stream order (the
 -- order Tab cycles), by the engine's stream ids; "all" is the Everything tab.
 local TAB_CHOICES = {
@@ -54,12 +82,13 @@ function Settings.onChange(fn)
 	listeners[#listeners + 1] = fn
 end
 
-local function value(id)
+-- An option's value (one tick's, with an index, for a list of ticks).
+local function value(id, index)
 	local opt = options and options:getOption(id)
 	if not opt then
 		return nil
 	end
-	return opt:getValue()
+	return opt:getValue(index)
 end
 
 function Settings.theme()
@@ -168,9 +197,7 @@ function Settings.register()
 
 	options:addTitle("Look")
 	local theme = options:addComboBox("theme", "Theme", "How the chat window, menus and composer look.")
-	for i, id in ipairs(Theme.order) do
-		theme:addItem(Theme.themes[id].name, i == 1)
-	end
+	addItems(theme, themeNames())
 
 	options:addTitle("Chat window")
 	options:addTickBox(
@@ -184,19 +211,13 @@ function Settings.register()
 		"Jump to top/bottom buttons",
 		"Two small arrow buttons that scroll the chat to its oldest or newest line. At both ends of the scroll bar, Bottom only and Top only put them in the bar's column and show the bar. Beside the chat tabs puts them in the tab bar; with a single tab there is no tab bar, so they go to the top of the text, and if the tabs fill the bar they are not shown.\nPage Up and Page Down scroll a page, and with Ctrl jump to the oldest or newest line, while you are typing in the chat, with or without the buttons."
 	)
-	jump:addItem("Off", true)
-	jump:addItem("At both ends of the scroll bar")
-	jump:addItem("Bottom only")
-	jump:addItem("Top only")
-	jump:addItem("Beside the chat tabs")
+	addItems(jump, JUMP_NAMES)
 	local kept = options:addComboBox(
 		"keptLines",
 		"Chat lines kept per tab",
 		"How far back you can scroll in each chat tab. 50 is the game's own limit; 500 is the most offered (a choice: the game's chat text panel shows no more). A tab lays out only its newest lines until you scroll up to its top, so reading new messages costs what it always did; scrolling back through many lines on a busy server costs more, and a jump to the top lays out all of them at once. This also limits how many messages the chat holds for a timestamp, tag or font change to redraw: vanilla holds every message since you joined, this holds at most the size chosen here, even at 50."
 	)
-	for i, n in ipairs(History.SIZES) do
-		kept:addItem(n == History.SIZES[1] and (n .. " (game default)") or tostring(n), i == 1)
-	end
+	addItems(kept, keptNames())
 
 	options:addTitle("Composer")
 	local layout = options:addComboBox(
@@ -204,10 +225,7 @@ function Settings.register()
 		"Input layout",
 		"Segmented: separate boxes for stream, whisper recipient and message.\nStream chip: a stream picker beside one message box.\nClassic: the original single line.\nStream tabs: a tab for Everything and one for each stream you can use, above the chat text. The tab you pick is where you send, so there is no stream box, except on Everything."
 	)
-	layout:addItem("Segmented", true)
-	layout:addItem("Stream chip")
-	layout:addItem("Classic")
-	layout:addItem("Stream tabs")
+	addItems(layout, LAYOUT_NAMES)
 	options:addTickBox(
 		"tabsFollow",
 		"Stream tabs follow the stream",
@@ -228,8 +246,7 @@ function Settings.register()
 		"After sending",
 		"Close the chat: Enter sends and returns you to the game at once.\nKeep it open: Enter sends and leaves you typing the next message.\nHold Shift while pressing Enter to do the other one."
 	)
-	after:addItem("Close the chat", true)
-	after:addItem("Keep the chat open for another message")
+	addItems(after, AFTER_SEND_NAMES)
 
 	options:addTitle("Notifications")
 	options:addTickBox("toastMentions", "Pop up mentions while the chat is faded", true)
@@ -290,6 +307,75 @@ function Settings.register()
 	end
 
 	return options
+end
+
+-- One submenu entry per choice of a list, the current one ticked.
+local function choices(label, id, names, get)
+	local current = get(id)
+	local items = {}
+	for i, name in ipairs(names) do
+		items[i] = { label = name, checked = current == i, change = { id = id, value = i } }
+	end
+	return { label = label, children = items }
+end
+
+-- A tick that turns an option (or one tick of a list) on or off.
+local function toggle(label, id, get, index)
+	local on = get(id, index) == true
+	return { label = label, checked = on, change = { id = id, index = index, value = not on } }
+end
+
+-- BetterChat's part of the chat's gear menu, as plain data: each entry has a
+-- label and either children (a submenu) or the change a click makes to the
+-- options ({ id, index for one tick of a list, value }), and `checked` marks
+-- the current choice. `get(id, index)` reads an option's value and defaults to
+-- the options themselves. The relay options and mention words stay on the
+-- Options page only.
+function Settings.menu(get)
+	get = get or value
+	local tabs = { toggle("Follow the stream", "tabsFollow", get) }
+	for i, choice in ipairs(TAB_CHOICES) do
+		tabs[#tabs + 1] = toggle(choice.label .. " tab", "tabsShown", get, i)
+	end
+	return {
+		choices("Input layout", "layout", LAYOUT_NAMES, get),
+		{ label = "Stream tabs", children = tabs },
+		choices("Theme", "theme", themeNames(), get),
+		{
+			label = "Scroll",
+			children = {
+				toggle("Show a scroll bar", "scrollBar", get),
+				choices("Jump buttons", "jumpButtons", JUMP_NAMES, get),
+				choices("Lines kept", "keptLines", keptNames(), get),
+			},
+		},
+		choices("After sending", "afterSend", AFTER_SEND_NAMES, get),
+		{
+			label = "Mentions",
+			children = {
+				toggle("Pop up mentions while the chat is faded", "toastMentions", get),
+				toggle("Play a sound for mentions", "mentionSound", get),
+			},
+		},
+	}
+end
+
+-- Make one change from the gear menu to the same ModOptions value the Options
+-- page shows, apply it at once the way the page does, and save it to the
+-- game's ModOptions.ini so it survives a restart.
+function Settings.set(change)
+	local opt = options and options:getOption(change.id)
+	if not opt then
+		return false
+	end
+	if change.index then
+		opt:setValue(change.index, change.value)
+	else
+		opt:setValue(change.value)
+	end
+	options:apply()
+	PZAPI.ModOptions:save()
+	return true
 end
 
 -- Load saved values (the game only loads them when its Options screen
