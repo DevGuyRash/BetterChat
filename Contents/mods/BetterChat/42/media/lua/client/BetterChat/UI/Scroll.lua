@@ -34,7 +34,20 @@ local state = {
 	layout = nil,
 	-- What the placed layout was computed from, so a frame with nothing
 	-- changed does no layout work and allocates nothing.
-	key = { mode = "", bar = false, tx = 0, ty = 0, tw = 0, th = 0, used = -1, bx = 0, by = 0, bw = 0, bh = 0 },
+	key = {
+		mode = "",
+		bar = false,
+		tx = 0,
+		ty = 0,
+		tw = 0,
+		th = 0,
+		used = -1,
+		bx = 0,
+		by = 0,
+		bw = 0,
+		bh = 0,
+		clip = 0,
+	},
 	pageUp = {},
 	pageDown = {},
 	dragging = false,
@@ -254,6 +267,9 @@ local function layoutWidgets(chat, tab)
 	if tw > inner then
 		tw = inner
 	end
+	-- The text wraps from the panel's own right edge, so the part of it past
+	-- the column is kept clear too.
+	local clip = tab:getWidth() - tw
 	-- The message box can sit a little over the foot of the text area; the
 	-- widgets stop at its top so they never cover it.
 	local entry = chat.textEntry
@@ -282,6 +298,7 @@ local function layoutWidgets(chat, tab)
 		and key.by == by
 		and key.bw == bw
 		and key.bh == bh
+		and key.clip == clip
 	then
 		return state.layout
 	end
@@ -289,9 +306,12 @@ local function layoutWidgets(chat, tab)
 		state.raise()
 	end
 	key.mode, key.bar, key.tx, key.ty, key.tw, key.th = state.mode, state.bar, tx, ty, tw, th
-	key.used, key.bx, key.by, key.bw, key.bh = used, bx, by, bw, bh
+	key.used, key.bx, key.by, key.bw, key.bh, key.clip = used, bx, by, bw, bh, clip
 	local tabBar = hasBar and { x = bx, y = by, w = bw, h = bh, used = used } or nil
 	local layout = ScrollNav.layout(state.mode, state.bar, { x = tx, y = ty, w = tw, h = th }, tabBar)
+	if layout and layout.reserve > 0 then
+		layout.reserve = layout.reserve + clip
+	end
 	state.layout = layout
 	if layout then
 		if layout.up then

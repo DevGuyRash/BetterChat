@@ -288,10 +288,14 @@ verb("scroll-geometry", function(args)
         else
             assert(not track:getIsVisible(), "scroll bar shown without being asked for")
         end
-        -- Everything ends at the chat's inner right edge, where vanilla ends its message box.
+        -- The column ends at the chat's inner right edge, where vanilla ends its message box
+        -- (in the tab bar the up button sits left of the down button, which ends there).
         local inner = outer[3] - (chat.inset or 2)
+        local besideTabs = mode == "tabs" and chat.panel:getIsVisible()
         for name, b in pairs(parts) do
-            assert(b[3] == inner, name .. " ends at " .. b[3] .. ", the inner right edge is " .. inner)
+            if not (besideTabs and name == "up") then
+                assert(b[3] == inner, name .. " ends at " .. b[3] .. ", the inner right edge is " .. inner)
+            end
         end
         for name, b in pairs(parts) do
             assert(b[1] >= outer[1] and b[2] >= outer[2] and b[3] <= outer[3] and b[4] <= outer[4],
