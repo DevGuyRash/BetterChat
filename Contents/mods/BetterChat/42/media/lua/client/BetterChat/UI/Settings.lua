@@ -138,44 +138,6 @@ function Settings.tabsOrder()
 	return Tabs.parseOrder(value("tabsOrder"))
 end
 
--- Changes made from the chat itself (the strip's right-click menu) are saved
--- at once, as the Options screen saves its own, and applied like them. The
--- game keeps the saved lines of mods that are not loaded without their line
--- endings and writes them back joined into one; they are ended first, so a
--- save from here never damages them.
-local function saveAndApply()
-	local other = PZAPI.ModOptions.OtherOptions or {}
-	for i = 1, #other do
-		if type(other[i]) == "string" and not string.find(other[i], "\n$") then
-			other[i] = other[i] .. "\r\n"
-		end
-	end
-	PZAPI.ModOptions:save()
-	options:apply()
-end
-
-function Settings.setTabsOrder(order)
-	local opt = options and options:getOption("tabsOrder")
-	if opt then
-		opt:setValue(Tabs.orderText(order))
-		saveAndApply()
-	end
-end
-
--- Show or hide tabs: `shown` maps a tab id to true or false; others are kept.
-function Settings.setTabsShown(shown)
-	local opt = options and options:getOption("tabsShown")
-	if not opt then
-		return
-	end
-	for i, choice in ipairs(TAB_CHOICES) do
-		if shown[choice.id] ~= nil then
-			opt:setValue(i, shown[choice.id] == true)
-		end
-	end
-	saveAndApply()
-end
-
 function Settings.flag(id)
 	return value(id) == true
 end
@@ -521,6 +483,13 @@ end
 -- game's ModOptions.ini so it survives a restart. If the file cannot be
 -- written the change still applies, and the player is told it is for this
 -- session only.
+local function applyAndSave()
+	options:apply()
+	if not save() and getPlayer() then
+		getPlayer():setHaloNote("BetterChat: could not save settings; this change is for this session only")
+	end
+end
+
 function Settings.set(change)
 	local opt = options and options:getOption(change.id)
 	if not opt then
@@ -531,11 +500,31 @@ function Settings.set(change)
 	else
 		opt:setValue(change.value)
 	end
-	options:apply()
-	if not save() and getPlayer() then
-		getPlayer():setHaloNote("BetterChat: could not save settings; this change is for this session only")
-	end
+	applyAndSave()
 	return true
+end
+
+-- The stream tabs' right-click menu, saved the same way: a new order, and
+-- tabs shown or hidden (`shown` maps a tab id to true or false; others are kept).
+function Settings.setTabsOrder(order)
+	local opt = options and options:getOption("tabsOrder")
+	if opt then
+		opt:setValue(Tabs.orderText(order))
+		applyAndSave()
+	end
+end
+
+function Settings.setTabsShown(shown)
+	local opt = options and options:getOption("tabsShown")
+	if not opt then
+		return
+	end
+	for i, choice in ipairs(TAB_CHOICES) do
+		if shown[choice.id] ~= nil then
+			opt:setValue(i, shown[choice.id] == true)
+		end
+	end
+	applyAndSave()
 end
 
 -- Load saved values (the game only loads them when its Options screen
