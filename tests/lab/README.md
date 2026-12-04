@@ -42,3 +42,11 @@ LAB_WAIT_MAX=28800 taskset -c 0,1 env CARGO_TARGET_DIR="$PWD/target" cargo xtask
 ```
 
 Two ordinary clients, as in the peer suite. It turns the Stream tabs layout on, fires fake lines of several chat types and sends real ones from the second account, clicks tabs and a whisper conversation with real mouse input, types and sends with real keys, checks Tab and Shift+Tab, the follow setting, the tab choices, the history window, leaving the layout, and (after granting admin) the strip above the vanilla tab bar. It also switches the layout through ModOptions and looks at the row in the same call, checks the counts the tabs draw, reorders and hides tabs with a real right-click and a real click on the menu (the host's `rightclick` pointer action), reads them back from the client's own `ModOptions.ini`, and captures the strip in the Vanilla and Campfire themes. Screenshots land beside the report.
+
+## Themes, right edge, scroll bar and buttons, slow mode
+
+```sh
+LAB_WAIT_MAX=28800 taskset -c 0,1 env CARGO_TARGET_DIR="$PWD/target" cargo xtask lab look
+```
+
+One client, as in the player suite. It fills the chat with lab-built lines tagged with the game's own chat colours and captures every theme with the row holding a whisper and the stream drop-up open, the name picker, the gear menu and the stream tabs. It reads where the row, the scroll bar and both jump buttons end against the chat's inner right edge at three sizes and captures each (sample the pictures column by column against the rows the step reports), checks which of the bar and the buttons show for each setting, and checks that a refused Enter shows the slow-mode countdown only at the message box outside the classic layout, and only as the game's title in it. Screenshots land beside the report.
