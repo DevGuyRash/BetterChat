@@ -1252,6 +1252,146 @@ send = '''client0 bc-unfocus'''
 expect = "drawn"
 
 [[step]]
+name = "Gear menu: before, segmented with no scroll bar or jump buttons"
+send = '''client0 bc-gear-state'''
+expect = "layout=segmented tabs=false bar=false jump=off up=false down=false"
+
+[[step]]
+name = "Gear menu: a real click on the gear button shows BetterChat's part, Segmented ticked"
+send = '''client0 bc-gear-open'''
+expect = "opened rows=Input layout;Stream tabs;Theme;Scroll;After sending;Mentions;Whisper conversations;All BetterChat settings... checked=Input layout/Segmented;"
+
+[[step]]
+name = "Gear menu: hover Input layout to open its submenu"
+send = '''client0 bc-gear-pick Input_layout'''
+expect = "shown Input layout"
+
+[[step]]
+name = "Gear menu: screenshot with the Input layout submenu open"
+send = '''client0 bc-gear-shot gear-menu'''
+expect = "captured"
+
+[[step]]
+name = "Gear menu: click Stream tabs"
+send = '''client0 bc-gear-pick Input_layout/Stream_tabs'''
+expect = "picked Input layout/Stream tabs"
+
+[[step]]
+name = "Gear menu: the stream tabs layout is on and saved"
+send = '''client0 bc-gear-state'''
+expect = "layout=tabs tabs=true bar=false jump=off up=false down=false saved.layout=4 "
+
+[[step]]
+name = "Gear menu: reopened, Stream tabs is ticked"
+send = '''client0 bc-gear-open'''
+expect = "checked=Input layout/Stream tabs;"
+
+[[step]]
+name = "Gear menu: click Segmented to go back"
+send = '''client0 bc-gear-pick Input_layout/Segmented'''
+expect = "picked Input layout/Segmented"
+
+[[step]]
+name = "Gear menu: back on segmented, saved"
+send = '''client0 bc-gear-state'''
+expect = "layout=segmented tabs=false bar=false jump=off up=false down=false saved.layout=1 "
+
+[[step]]
+name = "Gear menu: open for the scroll bar"
+send = '''client0 bc-gear-open'''
+expect = "opened"
+
+[[step]]
+name = "Gear menu: click Scroll > Show a scroll bar"
+send = '''client0 bc-gear-pick Scroll/Show_a_scroll_bar'''
+expect = "picked Scroll/Show a scroll bar"
+
+[[step]]
+name = "Gear menu: the scroll bar shows and is saved"
+send = '''client0 bc-gear-state'''
+expect = "layout=segmented tabs=false bar=true jump=off up=false down=false saved.layout=1 saved.scrollBar=true saved.jumpButtons=1"
+
+[[step]]
+name = "Gear menu: open for the jump buttons"
+send = '''client0 bc-gear-open'''
+expect = "opened"
+
+[[step]]
+name = "Gear menu: click Scroll > Jump buttons > At both ends of the scroll bar"
+send = '''client0 bc-gear-pick Scroll/Jump_buttons/At_both_ends_of_the_scroll_bar'''
+expect = "picked Scroll/Jump buttons/At both ends of the scroll bar"
+
+[[step]]
+name = "Gear menu: both jump buttons show and the placement is saved"
+send = '''client0 bc-gear-state'''
+expect = "layout=segmented tabs=false bar=true jump=ends up=true down=true saved.layout=1 saved.scrollBar=true saved.jumpButtons=2"
+
+[[step]]
+name = "Gear menu: reopened, the scroll bar and the placement are ticked"
+send = '''client0 bc-gear-open'''
+expect = "Scroll/Show a scroll bar;Scroll/Jump buttons/At both ends of the scroll bar;"
+
+[[step]]
+name = "Gear menu: click Scroll > Jump buttons > Off"
+send = '''client0 bc-gear-pick Scroll/Jump_buttons/Off'''
+expect = "picked Scroll/Jump buttons/Off"
+
+[[step]]
+name = "Gear menu: open to hide the scroll bar"
+send = '''client0 bc-gear-open'''
+expect = "opened"
+
+[[step]]
+name = "Gear menu: click Scroll > Show a scroll bar again"
+send = '''client0 bc-gear-pick Scroll/Show_a_scroll_bar'''
+expect = "picked Scroll/Show a scroll bar"
+
+[[step]]
+name = "Gear menu: bar and buttons gone, saved"
+send = '''client0 bc-gear-state'''
+expect = "layout=segmented tabs=false bar=false jump=off up=false down=false saved.layout=1 saved.scrollBar=false saved.jumpButtons=1"
+
+[[step]]
+name = "Gear menu: open for all settings"
+send = '''client0 bc-gear-open'''
+expect = "opened"
+
+[[step]]
+name = "Gear menu: click All BetterChat settings..."
+send = '''client0 bc-gear-pick All_BetterChat_settings...'''
+expect = "picked All BetterChat settings..."
+
+[[step]]
+name = "Gear menu: the options screen is on its Mods page, the layout box on Segmented"
+send = '''client0 bc-gear-options'''
+expect = "mods=true layoutBox=1"
+
+[[step]]
+name = "Gear menu: screenshot of the options screen it opened"
+send = '''client0 bc-gear-shot gear-options'''
+expect = "captured"
+
+[[step]]
+name = "Gear menu: a real click on Back leaves the options screen"
+send = '''client0 bc-gear-back'''
+expect = "back pause=true"
+
+[[step]]
+name = "Gear menu: Escape returns to the game (keys: Escape)"
+send = '''client0 bc-keys Escape'''
+expect = "sent"
+
+[[step]]
+name = "Gear menu: back in the game"
+send = '''client0 bc-gear-ingame'''
+expect = "in game"
+
+[[step]]
+name = "Unfocus after the gear menu"
+send = '''client0 bc-unfocus'''
+expect = "drawn"
+
+[[step]]
 name = "Grant the disposable player admin access"
 console = '''setaccesslevel "Lab [50%] Friend" admin'''
 

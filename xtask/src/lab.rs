@@ -12,7 +12,9 @@ use std::{
 };
 
 type Result<T> = std::result::Result<T, Box<dyn Error>>;
-const PLAYER_SCENES: [&str; 13] = [
+const PLAYER_SCENES: [&str; 15] = [
+    "gear-menu",
+    "gear-options",
     "composer",
     "stream-menu",
     "recipient-picker",

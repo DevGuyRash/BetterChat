@@ -1,0 +1,221 @@
+-- Lab verbs for BetterChat's part of the chat's gear menu. The gear button,
+-- the menu rows and the options screen's Back button are pressed with the real
+-- pointer on the lab's private display (the host runs xdotool when a verb
+-- asks), and what changed is read from the chat's widgets and from the game's
+-- ModOptions.ini in this client's own Lua folder.
+local readLines = Stagehand.readLines
+local Composer = require("BetterChat/UI/Composer")
+local StreamTabs = require("BetterChat/UI/StreamTabs")
+local Settings = require("BetterChat/UI/Settings")
+
+local function verb(id, fn)
+    Stagehand.register("bc-" .. id, fn)
+end
+
+local frames = 0
+Events.OnPostUIDraw.Add(function() frames = frames + 1 end)
+
+local pending
+local function later(probe)
+    pending = {seq = Stagehand.current, probe = probe, untilMs = getTimestampMs() + 60000}
+    return Stagehand.LATER
+end
+Events.OnTick.Add(function()
+    if not pending then return end
+    local p = pending
+    local ok, result = pcall(p.probe)
+    if ok and not result and getTimestampMs() < p.untilMs then return end
+    pending = nil
+    Stagehand.answer(p.seq, ok and result ~= nil and result ~= false, Stagehand.pending[p.seq], result or "timed out")
+end)
+
+-- The host's input acknowledgements share one folder with the player suite's
+-- own counter, which starts at 1: these ids start far above it.
+local inputId = 700000
+
+-- Move the real pointer to (x, y), and press and release the button unless
+-- `hover`; then `after()` once the game has drawn a few frames since.
+local function pointer(x, y, hover, after)
+    assert(x >= 0 and y >= 0 and x < 800 and y < 600, "point " .. x .. "," .. y .. " outside the window")
+    inputId = inputId + 1
+    local id = inputId
+    Stagehand.event("bc-click-ready", {id = id, x = math.floor(x), y = math.floor(y), move_only = hover and 1 or 0})
+    local settle
+    return function()
+        local ack = readLines("bc-input-" .. id .. ".txt")
+        if not ack then return end
+        assert(ack[1] == "sent", "host input failed")
+        settle = settle or frames + 6
+        if frames >= settle then return after() end
+    end
+end
+
+local function widget(kind, name)
+    for _, child in pairs(ISChat.instance.children) do
+        if child.Type == kind and (not name or child.kind == name) then return child end
+    end
+    return nil
+end
+
+local function shown(kind, name)
+    local w = widget(kind, name)
+    return w ~= nil and w:getIsVisible()
+end
+
+-- BetterChat's values as the game last saved them to ModOptions.ini.
+local function saved()
+    local values = {}
+    local file = getFileReader("ModOptions.ini", false)
+    if not file then return values end
+    while true do
+        local line = file:readLine()
+        if not line then break end
+        local id, v = line:match("^[^|]+|BetterChat|([^|]+)|(.*)$")
+        if id then values[id] = (v:gsub("%s+$", "")) end
+    end
+    file:close()
+    return values
+end
+
+-- The open gear menu (vanilla's root context menu), or nil.
+local function rootMenu()
+    local menu = getPlayerContextMenu(0)
+    if menu and menu:getIsVisible() then return menu end
+    return nil
+end
+
+local function find(menu, label)
+    for i = 1, menu.numOptions - 1 do
+        if menu.options[i].name == label then return i, menu.options[i] end
+    end
+    error("no row " .. label)
+end
+
+-- Every ticked row of `menu` from row `first` on, and in their submenus, as
+-- label paths.
+local function ticked(menu, first, prefix, out)
+    for i = first, menu.numOptions - 1 do
+        local o = menu.options[i]
+        local path = prefix .. o.name
+        if o.checkMark then out[#out + 1] = path end
+        if o.subOption then ticked(menu:getSubMenu(o.subOption), 1, path .. "/", out) end
+    end
+    return out
+end
+
+-- A step's words arrive joined with underscores: "/" separates the rows of a path.
+local function path(arg)
+    local labels = {}
+    for part in (arg:gsub("_", " ")):gmatch("[^/]+") do labels[#labels + 1] = part end
+    return labels
+end
+
+verb("gear-state", function()
+    local s = saved()
+    return string.format("layout=%s tabs=%s bar=%s jump=%s up=%s down=%s saved.layout=%s saved.scrollBar=%s saved.jumpButtons=%s",
+        Composer.layout(), tostring(StreamTabs.isOn()), tostring(shown("BCScrollTrack")), Settings.jumpButtons(),
+        tostring(shown("BCJumpButton", "up")), tostring(shown("BCJumpButton", "down")),
+        tostring(s.layout), tostring(s.scrollBar), tostring(s.jumpButtons))
+end)
+
+-- Open the gear menu with a real click on the chat's gear button.
+verb("gear-open", function()
+    local chat = ISChat.instance
+    assert(not rootMenu(), "a menu is already open")
+    chat:focus()
+    local b = chat.gearButton
+    local x, y = b:getAbsoluteX() + b:getWidth() / 2, b:getAbsoluteY() + b:getHeight() / 2
+    local step
+    return later(function()
+        step = step or pointer(x, y, false, function()
+            local menu = assert(rootMenu(), "the gear menu did not open")
+            local index = find(menu, "BetterChat")
+            assert(menu.options[index].isDisabled, "the BetterChat header can be picked")
+            local rows = {}
+            for i = index + 1, menu.numOptions - 1 do rows[#rows + 1] = menu.options[i].name end
+            return "opened rows=" .. table.concat(rows, ";") .. " checked=" .. table.concat(ticked(menu, index + 1, "", {}), ";")
+        end)
+        return step()
+    end)
+end)
+
+-- Walk a path of rows in the open gear menu with the real pointer: hover each
+-- submenu row until its submenu shows, then click the last row. A path that
+-- ends on a submenu row leaves that submenu open.
+verb("gear-pick", function(args)
+    local labels = path(table.concat(args, "_"))
+    local menu = assert(rootMenu(), "the gear menu is not open")
+    local n, step = 1, nil
+    return later(function()
+        if not step then
+            local index, option = find(menu, labels[n])
+            local x = menu:getX() + menu:getWidth() / 2
+            local y = menu:getItemY(index) + menu.itemHgt / 2
+            assert(y >= menu:getY() and y < menu:getY() + menu:getHeight(), labels[n] .. " is scrolled out of the menu")
+            local last = n == #labels
+            step = pointer(x, y, option.subOption ~= nil, function()
+                if option.subOption then
+                    local sub = menu:getSubMenu(option.subOption)
+                    assert(sub:getIsVisible(), "the " .. labels[n] .. " submenu did not open")
+                    if last then return "shown " .. labels[n] end
+                    menu, n, step = sub, n + 1, nil
+                    return nil
+                end
+                assert(last, labels[n] .. " is not a submenu")
+                assert(not rootMenu(), "the menu stayed open after a pick")
+                return "picked " .. table.concat(labels, "/")
+            end)
+        end
+        return step()
+    end)
+end)
+
+-- Hold the screen as it is until the host has captured it.
+verb("gear-shot", function(args)
+    local scene, after, signalled = args[1], frames + 4, false
+    return later(function()
+        if frames < after then return end
+        if not signalled then
+            Stagehand.event("bc-shot-ready", {scene = scene})
+            signalled = true
+        end
+        local ack = readLines("bc-shot-" .. scene .. ".txt")
+        if ack then
+            assert(ack[1] == "captured", "host capture failed")
+            return "captured"
+        end
+    end)
+end)
+
+-- The options screen "All BetterChat settings..." opened: on the Mods page,
+-- its BetterChat input layout box showing the value the menu set.
+verb("gear-options", function()
+    local main = MainScreen.instance.mainOptions
+    return later(function()
+        if not main:isVisible() then return end
+        local page = main.tabs.activeView.name
+        local box = PZAPI.ModOptions:getOptions("BetterChat"):getOption("layout").element
+        return "options visible page=" .. tostring(page) .. " mods=" .. tostring(page == getText("UI_mainscreen_mods"))
+            .. " layoutBox=" .. tostring(box and box.selected)
+    end)
+end)
+
+-- Leave the options screen with a real click on its Back button.
+verb("gear-back", function()
+    local main = MainScreen.instance.mainOptions
+    local b = main.backButton
+    local step
+    return later(function()
+        step = step or pointer(b:getAbsoluteX() + b:getWidth() / 2, b:getAbsoluteY() + b:getHeight() / 2, false, function()
+            assert(not main:isVisible(), "the options screen stayed open")
+            return "back pause=" .. tostring(MainScreen.instance:isVisible())
+        end)
+        return step()
+    end)
+end)
+
+verb("gear-ingame", function()
+    return later(function()
+        if not MainScreen.instance:isVisible() and ISChat.instance:getIsVisible() then return "in game" end
+    end)
+end)
