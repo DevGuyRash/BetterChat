@@ -93,7 +93,7 @@ local scroll = menu[4].children
 assert(labels(scroll) == "Show a scroll bar;Jump buttons;Lines kept", labels(scroll))
 assert(scroll[1].checked and change(scroll[1]) == "scrollBar:nil:false")
 local jump = scroll[2].children
-assert(labels(jump) == "Off;At both ends of the scroll bar;Bottom only;Top only;Beside the chat tabs", labels(jump))
+assert(labels(jump) == "Off;At both ends;Bottom only;Top only;Beside the chat tabs", labels(jump))
 assert(tickedLabels(jump) == "Bottom only" and change(jump[2]) == "jumpButtons:nil:2")
 local kept = scroll[3].children
 assert(labels(kept) == "50 (game default);100;200;500", labels(kept))
