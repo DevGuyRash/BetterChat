@@ -2,6 +2,8 @@
 
 BetterChat makes Project Zomboid Build 42 multiplayer chat easier to use. Name completion works, including names with spaces. You can see and pick where a message goes. A whisper keeps its recipient in a separate box, so clearing your message never clears who it is for. Five themes change how the chat looks. An optional desktop companion can relay chat to Discord, Slack or Telegram and let you reply from your phone.
 
+Get it on the [Steam Workshop](https://steamcommunity.com/sharedfiles/filedetails/?id=3850824622).
+
 BetterChat is client-side Lua only. On stock multiplayer clients, the server must list BetterChat for it to load. No BetterChat server scripts, server-side relay or relay credentials are required. Each player chooses for themselves whether to use the optional companion.
 
 ## In the game
