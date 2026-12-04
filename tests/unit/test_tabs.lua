@@ -316,3 +316,31 @@ for _, themeId in ipairs(Theme.order) do
 		end
 	end
 end
+
+-- Fitting a tab's marks, hand-worked: a label prefix ("Wh...") of 24 px, a count of 20, the dot
+-- 7, the "@" 10. In 60 px all fit: 60 - 20 - 10 = 30 left for the label.
+local badge, at, left = T.badge(60, 24, 20, 7, 10)
+assert(badge == "count" and at == true and left == 30)
+-- No unseen lines: nothing drawn, all the room for the label.
+badge, at, left = T.badge(60, 24, nil, 7, nil)
+assert(badge == nil and at == false and left == 60)
+-- The review's case: 36 px with a 20 px count would leave 16 for the label, less than the 24 its
+-- prefix needs, so the dot stands in (36 - 7 = 29 >= 24).
+badge, at, left = T.badge(36, 24, 20, 7, nil)
+assert(badge == "dot" and at == false and left == 29)
+-- With a mention in 44 px: count and "@" leave 14, dot and "@" leave 27, so the dot and the "@".
+badge, at, left = T.badge(44, 24, 20, 7, 10)
+assert(badge == "dot" and at == true and left == 27)
+-- In 30 px not even dot and "@" leave the prefix (13): the dot alone (it marks the mention), 23 left.
+badge, at, left = T.badge(30, 24, 20, 7, 10)
+assert(badge == "dot" and at == false and left == 23)
+-- In 18 px the dot still fits inside; the 11 px left is less than the prefix, and the caller draws
+-- the label only where "..." fits, so nothing goes past the tab's edge.
+badge, at, left = T.badge(18, 24, 20, 7, 10)
+assert(badge == "dot" and at == false and left == 11)
+
+-- Stray text in the order setting ("|" is the ModOptions file's field separator) is stored as the
+-- list it means: Say, then Whisper (the unknown "typo|oops" dropped), then the rest by default.
+local canonical = T.orderText(T.parseOrder("Say, typo|oops, Whisper"))
+assert(canonical == "Say, Whisper, Everything, All, Shout, Faction, Safehouse, Admin", canonical)
+assert(T.orderText(T.parseOrder(canonical)) == canonical)

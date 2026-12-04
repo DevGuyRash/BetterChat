@@ -39,9 +39,9 @@ local PAD = 8
 local DOT = 5
 local GAP = 2
 local BAR = 2
--- The least room a count leaves its label (a letter or two and "..."), and the
--- room every tab keeps for a dot, so a count shown as one never cuts a label.
-local LABEL_MIN = 16
+-- The letters of a label kept beside its marks (then "..."), and the room
+-- every tab keeps for a dot, so a count shown as one never cuts a label.
+local PREFIX = 2
 local DOT_ROOM = DOT + 2
 -- How long a tab under the pointer keeps its place while counts change.
 local HOLD_MS = 2000
@@ -79,6 +79,14 @@ local function mentionWidth()
 		s.mentionFont, s.mentionW = f, measure("@ ")
 	end
 	return s.mentionW
+end
+
+local function ellipsisWidth()
+	local f = font()
+	if s.ellipsisFont ~= f then
+		s.ellipsisFont, s.ellipsisW = f, measure("...")
+	end
+	return s.ellipsisW
 end
 
 -- The width a count takes after the label, remembered per text and font.
@@ -126,6 +134,14 @@ local function fitted(text, w)
 	return hit
 end
 
+-- Whether the chat is hidden or faded, so nothing in it is being read.
+local function faded()
+	if s.isFaded then
+		return s.isFaded()
+	end
+	return not s.chat:getIsVisible()
+end
+
 local function shownTabID()
 	local text = s.chat.chatText
 	return text and text.tabID or 0
@@ -162,25 +178,32 @@ function StreamTabs:prerender()
 			elseif hot then
 				Draw.fill(self, at.x, h - 2, at.w, 1, accent)
 			end
+			-- The marks fit inside the tab (Tabs.badge): a tab too narrow for its count
+			-- (squeezed, or not yet widened for it) shows a dot, and the label keeps a
+			-- few letters or is left out; nothing is drawn past the tab's edge.
 			local count = s.counts[i]
-			local room = at.w - PAD * 2
+			local mentioned = s.mentioned[i]
+			local badge, showAt, room = Tabs.badge(
+				at.w - PAD * 2,
+				s.prefixW[i] or 0,
+				count and countWidth(count),
+				DOT_ROOM,
+				mentioned and mentionWidth() or nil
+			)
 			local x = at.x + PAD
-			if s.mentioned[i] then
+			if showAt then
 				Draw.text(self, "@", x, ty, t.warn, f)
-				local w = mentionWidth()
-				x, room = x + w, room - w
+				x = x + mentionWidth()
 			end
-			-- A tab too narrow for its count (squeezed, or not yet widened for it) shows a dot.
-			local cw = countWidth(count)
-			local labelW = s.labelW[i] or 0
-			if count and room - cw < math.min(labelW, LABEL_MIN) then
-				room = room - DOT_ROOM
-				drawDot(self, at.x + at.w - PAD - DOT, math.floor((h - DOT) / 2), accent)
-			elseif count then
-				room = room - cw
+			if badge == "count" then
 				Draw.textRight(self, count, at.x + at.w - PAD, ty, accent, f)
+			elseif badge == "dot" then
+				local c = (mentioned and not showAt) and t.warn or accent
+				drawDot(self, at.x + at.w - PAD - DOT, math.floor((h - DOT) / 2), c)
 			end
-			Draw.text(self, fitted(tab.label, math.max(8, room)), x, ty, accent, f)
+			if room >= ellipsisWidth() then
+				Draw.text(self, fitted(tab.label, room), x, ty, accent, f)
+			end
 		end
 	end
 	-- The second row: whisper conversations.
@@ -248,30 +271,46 @@ function StreamTabs:onMouseUp(_x, _y)
 	return true
 end
 
-function StreamTabs:onRightMouseDown(_x, _y)
+-- The tab under (x, y) in the strip's first row, or nil.
+local function tabAt(x, y)
+	if not s.list or y < 0 or y >= rowHeight() then
+		return nil
+	end
+	for i, tab in ipairs(s.list) do
+		local at = s.place and s.place[i]
+		if at and x >= at.x and x < at.x + at.w then
+			return tab.id
+		end
+	end
+	return nil
+end
+
+-- The tab is taken when the button goes down, so tabs moving between press and
+-- release (a count widening one) never point the menu at another tab.
+function StreamTabs:onRightMouseDown(x, y)
+	if s then
+		s.rightTab = tabAt(x, y)
+	end
 	return true
 end
 
--- A right-click on a tab opens its menu (on a faded chat it only opens the chat).
+-- A right-click on a tab opens its menu, when the button comes up on the tab
+-- it went down on (on a faded chat it only opens the chat).
 function StreamTabs:onRightMouseUp(x, y)
 	if not s or not s.list then
 		return true
 	end
+	local id = s.rightTab
+	s.rightTab = nil
 	if not ISChat.focused then
 		ISChat.instance:focus()
 		return true
 	end
-	if y < rowHeight() then
-		for i, tab in ipairs(s.list) do
-			local at = s.place and s.place[i]
-			if at and x >= at.x and x < at.x + at.w then
-				StreamTabs.menu(tab.id, self:getAbsoluteX() + x, self:getAbsoluteY() + y)
-				-- A click takes the keyboard from the chat's boxes; give it back, as a left click does.
-				if s.onPicked then
-					s.onPicked(s.active)
-				end
-				return true
-			end
+	if id and tabAt(x, y) == id then
+		StreamTabs.menu(id, self:getAbsoluteX() + x, self:getAbsoluteY() + y)
+		-- A click takes the keyboard from the chat's boxes; give it back, as a left click does.
+		if s.onPicked then
+			s.onPicked(s.active)
 		end
 	end
 	return true
@@ -447,11 +486,12 @@ local function placeTabs(width)
 		return
 	end
 	local widths, index = {}, 1
-	s.labelW = {}
+	s.prefixW = {}
 	for i, tab in ipairs(s.list) do
-		s.labelW[i] = measure(tab.label)
+		local labelW = measure(tab.label)
+		s.prefixW[i] = math.min(labelW, measure(string.sub(tab.label, 1, PREFIX) .. "..."))
 		local extra = math.max(countWidth(s.counts[i]), DOT_ROOM) + (s.mentioned[i] and mentionWidth() or 0)
-		widths[i] = s.labelW[i] + PAD * 2 + extra
+		widths[i] = labelW + PAD * 2 + extra
 		if tab.id == s.active then
 			index = i
 		end
@@ -625,8 +665,9 @@ local function reflow(fromFrame)
 	if fromFrame then
 		s.drawnStream = comp.stream
 	end
-	-- Lines on show are seen. A hidden chat shows nothing.
-	if chat:getIsVisible() and base then
+	-- Lines on show are seen. A hidden or faded chat shows nothing, so a line
+	-- that came meanwhile is still counted when the player comes back.
+	if base and not faded() then
 		local id = base.tabID
 		if Tabs.unseen(s.unread, id, s.active) > 0 then
 			Tabs.seen(s.unread, id, s.active)
@@ -661,7 +702,7 @@ local function onMessage(message, tabID)
 	end
 	local stream = View.streamOf(message)
 	local shown = nil
-	if s.on and chat:getIsVisible() and chat.chatText and chat.chatText.tabID == tabID then
+	if s.on and not faded() and chat.chatText and chat.chatText.tabID == tabID then
 		shown = s.active
 	end
 	if s.on then
@@ -701,7 +742,8 @@ end
 -- on after a click, setChipHidden(bool) tells the composer whether a stream
 -- tab stands in for its stream box, onMore opens the conversations window, and
 -- saveOrder(order) and saveShown({ [id] = bool }) store the right-click menu's
--- choices in the settings.
+-- choices in the settings, and isFaded() says whether the chat is hidden or
+-- faded (nothing in it read).
 function StreamTabs.attach(chat, hooks)
 	if s and s.chat == chat then
 		return
@@ -721,7 +763,7 @@ function StreamTabs.attach(chat, hooks)
 		order = Tabs.ORDER,
 		counts = {},
 		mentioned = {},
-		labelW = {},
+		prefixW = {},
 		heldSince = 0,
 		shiftedText = 0,
 		shiftedPanel = 0,
@@ -730,6 +772,7 @@ function StreamTabs.attach(chat, hooks)
 		onMore = hooks.onMore,
 		saveOrder = hooks.saveOrder,
 		saveShown = hooks.saveShown,
+		isFaded = hooks.isFaded,
 	}
 	local widget = StreamTabs:new(rowHeight())
 	widget:initialise()

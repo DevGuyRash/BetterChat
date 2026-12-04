@@ -83,6 +83,9 @@ local function attach()
 		onMore = Conversations.toggle,
 		saveOrder = Settings.setTabsOrder,
 		saveShown = Settings.setTabsShown,
+		isFaded = function()
+			return UI.chatIsFaded()
+		end,
 	})
 	-- Tab and Shift+Tab stay among the tabs on a stream tab, in the strip's order.
 	Port.setCycleFilter(StreamTabs.cycles, StreamTabs.ring)
@@ -127,6 +130,8 @@ local function chatIsFaded()
 	end
 	return chat.fade and chat.fade:fraction() <= 0.05
 end
+-- The stream tabs count a line as unseen while the chat is faded, by the same test.
+UI.chatIsFaded = chatIsFaded
 
 -- Mention pop-ups are rate-limited: a short name or a common mention word
 -- must not turn busy chat into a stream of pop-ups and sounds.

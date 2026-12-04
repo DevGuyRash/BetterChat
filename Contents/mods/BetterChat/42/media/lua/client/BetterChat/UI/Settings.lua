@@ -290,7 +290,7 @@ function Settings.register()
 		"tabsOrder",
 		"Tab order",
 		Tabs.orderText(Tabs.ORDER),
-		"Stream tabs layout: the tabs from left to right, which is also the order Tab and Shift+Tab move through the streams. Right-click a tab in the chat to move it left or right, or to hide it. Names left out go at the end in this default order; names it does not know are ignored. Tab and Shift+Tab move between streams, so they pass over Everything."
+		"Stream tabs layout: the tabs from left to right, separated by commas, from these names: Everything, All, Say, Shout, Whisper, Faction, Safehouse, Admin. All is the server-wide stream; Everything is the tab with every line. It is also the order Tab and Shift+Tab move through the streams (they pass over Everything, which is not a stream). Right-click a tab in the chat to move it left or right, or to hide it. Names left out go at the end in this order; names it does not know are dropped."
 	)
 	local after = options:addComboBox(
 		"afterSend",
@@ -353,6 +353,13 @@ function Settings.register()
 	)
 
 	function options:apply()
+		-- The order is kept as the list it means, so stray text (a "|" is the file's
+		-- field separator) never reads back differently after a restart.
+		local order = self:getOption("tabsOrder")
+		local canonical = Tabs.orderText(Settings.tabsOrder())
+		if order and order:getValue() ~= canonical then
+			order:setValue(canonical)
+		end
 		Theme.select(Settings.theme())
 		notify()
 	end

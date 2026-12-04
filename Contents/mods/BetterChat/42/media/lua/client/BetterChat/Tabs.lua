@@ -316,6 +316,28 @@ function Tabs.unseen(u, tabID, key)
 	return math.min(n, COUNT_TOP), m > 0
 end
 
+-- How a tab with unseen lines fits its marks in `room` pixels (inside its
+-- padding), keeping at least `prefixW` for the label (a few letters and
+-- "..."). `countW` is the width of its count (nil: no unseen lines), `dotW`
+-- of the compact dot that stands in for the count, `mentionW` of the "@" (nil:
+-- no mention). Tries the count with the "@", then the dot with the "@", then
+-- the dot alone (drawn in the mention's colour when it stands for one too).
+-- Returns "count", "dot" or nil, whether the "@" is drawn, and the room left
+-- for the label.
+function Tabs.badge(room, prefixW, countW, dotW, mentionW)
+	if not countW then
+		return nil, false, room
+	end
+	local m = mentionW or 0
+	if room - countW - m >= prefixW then
+		return "count", mentionW ~= nil, room - countW - m
+	end
+	if room - dotW - m >= prefixW then
+		return "dot", mentionW ~= nil, room - dotW - m
+	end
+	return "dot", false, room - dotW
+end
+
 -- The count a tab shows for `n` unseen lines: nil for none, "(n)", or "(99+)".
 -- The few strings there are are kept, so drawing them allocates nothing.
 local COUNT_TEXT = {}
