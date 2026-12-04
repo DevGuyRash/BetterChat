@@ -20,14 +20,50 @@ send = '''client0 bc-tabs-place'''
 expect = "placed"
 
 [[step]]
-name = "Turn the Stream tabs layout on (follow off, every tab on)"
+name = "Settings: follow off, every tab on, the default order; the Segmented layout, sending to Say"
 send = '''client0 bc-tabs-setup 0'''
 expect = "ready"
 
 [[step]]
-name = "The strip has Everything and the four streams an ordinary player can use, and no Faction, Safehouse or Admin tab"
-send = '''client0 bc-tabs-expect tabs=all,say,yell,whisper,general active=all stream=say chip=true name=false covered=false views=0'''
+name = "Segmented: the stream box shows and there is no strip"
+send = '''client0 bc-tabs-expect chip=true views=0'''
 expect = "state ok"
+
+[[step]]
+name = "Switch to Stream tabs through ModOptions, no key pressed: at once (before a frame) and after frames the Say tab is the box, the strip shows and no stream box is left"
+send = '''client0 bc-tabs-switch 4'''
+expect = "switched now[active=say strip=true chip=false tabs=all,general,say,yell,whisper] later[active=say strip=true chip=false tabs=all,general,say,yell,whisper]"
+
+[[step]]
+name = "The strip is in the default order, broadest first: Everything, All, Say, Shout, Whisper (no Faction, Safehouse or Admin for an ordinary player)"
+send = '''client0 bc-tabs-expect tabs=all,general,say,yell,whisper active=say stream=say chip=false name=false covered=true views=1'''
+expect = "state ok"
+
+[[step]]
+name = "Capture: just after switching, no key pressed"
+send = '''client0 bc-tabs-shot tabs-switched'''
+expect = "captured"
+
+[[step]]
+name = "Switch back to Segmented: at once the strip is gone and the stream box is back"
+send = '''client0 bc-tabs-switch 1'''
+expect = "switched now[active=nil strip=false chip=true tabs=] later[active=nil strip=false chip=true tabs=]"
+
+[[step]]
+name = "Stream tabs again"
+send = '''client0 bc-tabs-switch 4'''
+expect = "switched now[active=say strip=true chip=false"
+
+[[step]]
+name = "A real click on Everything"
+send = '''client0 bc-tabs-click all'''
+expect = "clicked"
+
+[[step]]
+name = "Everything keeps the stream and shows the stream chip"
+send = '''client0 bc-tabs-expect tabs=all,general,say,yell,whisper active=all stream=say chip=true name=false covered=false'''
+expect = "state ok"
+
 
 [[step]]
 name = "The strip sits above the text, inside the chat and clear of the composer row"
@@ -105,9 +141,9 @@ name = "Settle"
 wait_s = 4
 
 [[step]]
-name = "The real Say line is a Say line and is in no view yet (views are made when their tab is first shown)"
+name = "The real Say line is a Say line, held by the Say view the switch made"
 send = '''client0 bc-tabs-where peer-real-say'''
-expect = "stream=say views="
+expect = "stream=say views=say"
 
 [[step]]
 name = "The real whisper arrived as a whisper, which the strip knows by the game's chat type"
@@ -125,8 +161,8 @@ send = '''client0 bc-tabs-click yell'''
 expect = "clicked"
 
 [[step]]
-name = "The Shout tab is the box: the stream is Shout, the stream chip is gone, and the view holds exactly the five Shout lines"
-send = '''client0 bc-tabs-expect active=yell stream=yell chip=false name=false covered=true views=1 only=shout lines=5 held=5'''
+name = "The Shout tab is the box: the stream is Shout, the stream chip is gone, and its view (the second, after Say's) holds exactly the five Shout lines"
+send = '''client0 bc-tabs-expect active=yell stream=yell chip=false name=false covered=true views=2 only=shout lines=5 held=5'''
 expect = "state ok"
 
 [[step]]
@@ -156,11 +192,11 @@ expect = "delivered"
 
 [[step]]
 name = "Say has one unseen, Whisper one with a mention, Everything both, Shout none"
-send = '''client0 bc-tabs-expect unseen=say:1 unseen=whisper:1m unseen=all:2m unseen=yell:0 only=shout lines=6'''
+send = '''client0 bc-tabs-expect unseen=say:1 unseen=whisper:1m unseen=all:2m unseen=yell:0 only=shout lines=6 count=say:(1) count=whisper:(1) count=all:(2) count=yell:none count=general:none'''
 expect = "state ok"
 
 [[step]]
-name = "Capture: unseen dots, and the mention marked"
+name = "Capture: unseen counts in each stream's colour, and the mention marked"
 send = '''client0 bc-tabs-shot tabs-unread'''
 expect = "captured"
 
@@ -171,7 +207,7 @@ expect = "clicked"
 
 [[step]]
 name = "Whisper is the box and shows the three whispers; its dot is gone and Everything keeps Say's"
-send = '''client0 bc-tabs-expect active=whisper stream=whisper chip=false name=true only=whisper lines=3 unseen=whisper:0 unseen=all:1 chips=labplayer1'''
+send = '''client0 bc-tabs-expect active=whisper stream=whisper chip=false name=true only=whisper lines=3 unseen=whisper:0 unseen=all:1 chips=labplayer1 count=whisper:none count=all:(1) count=say:(1)'''
 expect = "state ok"
 
 [[step]]
@@ -488,6 +524,42 @@ send = '''client0 bc-tabs-expect only=say lines=51'''
 expect = "state ok"
 
 [[step]]
+name = "The 40 Shout lines wait in Shout and in Everything"
+send = '''client0 bc-tabs-expect active=say count=yell:(40) count=all:(40) count=say:none'''
+expect = "state ok"
+
+[[step]]
+name = "105 All lines arrive while Say shows"
+send = '''client0 bc-tabs-deliver general labplayer1 105 count-all'''
+expect = "delivered"
+
+[[step]]
+name = "All and Everything show 99+"
+send = '''client0 bc-tabs-expect active=say unseen=general:100 count=general:(99+) count=all:(99+) count=yell:(40) count=say:none'''
+expect = "state ok"
+
+[[step]]
+name = "Capture: counts, active Say, in the Vanilla theme"
+send = '''client0 bc-tabs-shot tabs-counts'''
+expect = "captured"
+
+[[step]]
+name = "The Campfire theme"
+send = '''client0 bc-tabs-theme 4'''
+expect = "theme campfire"
+
+[[step]]
+name = "Capture: the same strip in the Campfire theme"
+send = '''client0 bc-tabs-shot tabs-campfire'''
+expect = "captured"
+
+[[step]]
+name = "Back to the Vanilla theme"
+send = '''client0 bc-tabs-theme 1'''
+expect = "theme vanilla"
+
+
+[[step]]
 name = "Everything is the vanilla panel and has its own 51-row window"
 send = '''client0 bc-tabs-click all'''
 expect = "clicked"
@@ -661,6 +733,96 @@ send = '''client0 bc-tabs-expect active=say only=say'''
 expect = "state ok"
 
 [[step]]
+name = "A real right-click on the Say tab opens its menu (nothing is hidden yet)"
+send = '''client0 bc-tabs-menu say'''
+expect = "menu Move left/Move right/Hide this tab/-Show hidden tabs"
+
+[[step]]
+name = "Capture: the tab menu"
+send = '''client0 bc-tabs-shot tabs-menu'''
+expect = "captured"
+
+[[step]]
+name = "A real click on Move left"
+send = '''client0 bc-tabs-pick Move_left'''
+expect = "picked Move left menu=false"
+
+[[step]]
+name = "The keyboard is back in the message box after the right-click and the menu click"
+send = '''client0 bc-state stream=say box=message focused=1 chatfocus=true'''
+expect = "state ok"
+
+[[step]]
+name = "Say moved left of All"
+send = '''client0 bc-tabs-expect tabs=all,say,general,yell,whisper active=say stream=say'''
+expect = "state ok"
+
+[[step]]
+name = "The order is saved in this client's ModOptions.ini"
+send = '''client0 bc-tabs-saved'''
+expect = "order=Everything, Say, All, Shout, Whisper, Faction, Safehouse, Admin"
+
+[[step]]
+name = "Capture: the reordered strip"
+send = '''client0 bc-tabs-shot tabs-reordered'''
+expect = "captured"
+
+[[step]]
+name = "Tab follows the strip: from Say to All, where the engine's own order goes to Shout; no click since the menu (keys: Tab)"
+send = '''client0 bc-keys Tab'''
+expect = "sent"
+
+[[step]]
+name = "Say to All"
+send = '''client0 bc-tabs-expect active=general stream=general'''
+expect = "state ok"
+
+[[step]]
+name = "Shift+Tab goes back (keys: shift+Tab)"
+send = '''client0 bc-keys shift+Tab'''
+expect = "sent"
+
+[[step]]
+name = "All to Say"
+send = '''client0 bc-tabs-expect active=say stream=say'''
+expect = "state ok"
+
+[[step]]
+name = "A real right-click on Shout"
+send = '''client0 bc-tabs-menu yell'''
+expect = "menu Move left/Move right/Hide this tab/-Show hidden tabs"
+
+[[step]]
+name = "A real click on Hide this tab"
+send = '''client0 bc-tabs-pick Hide_this_tab'''
+expect = "picked Hide this tab"
+
+[[step]]
+name = "Shout has no tab now"
+send = '''client0 bc-tabs-expect tabs=all,say,general,whisper active=say'''
+expect = "state ok"
+
+[[step]]
+name = "The Shout tick is saved off (ticks in the setting's own order: Everything, Say, Shout, ...)"
+send = '''client0 bc-tabs-saved'''
+expect = "shown=true true false true true true true true"
+
+[[step]]
+name = "The menu now offers the hidden tab back"
+send = '''client0 bc-tabs-menu say'''
+expect = "menu Move left/Move right/Hide this tab/Show hidden tabs"
+
+[[step]]
+name = "A real click on Show hidden tabs"
+send = '''client0 bc-tabs-pick Show_hidden_tabs'''
+expect = "picked Show hidden tabs"
+
+[[step]]
+name = "Shout is back, in its place"
+send = '''client0 bc-tabs-expect tabs=all,say,general,yell,whisper active=say'''
+expect = "state ok"
+
+[[step]]
 name = "Remember what the Say view holds"
 send = '''client0 bc-tabs-note'''
 expect = "noted"
@@ -691,9 +853,35 @@ send = '''client0 bc-tabs-click say'''
 expect = "clicked"
 
 [[step]]
-name = "Leaving and re-entering the layout kept the Say history exactly"
-send = '''client0 bc-tabs-expect active=say only=say held=noted'''
+name = "Leaving and re-entering the layout kept the Say history exactly, and the order"
+send = '''client0 bc-tabs-expect active=say only=say held=noted tabs=all,say,general,yell,whisper'''
 expect = "state ok"
+
+[[step]]
+name = "Read ModOptions.ini back, as the game does at start: the order comes from the file"
+send = '''client0 bc-tabs-reload'''
+expect = "tabs=all,say,general,yell,whisper"
+
+[[step]]
+name = "A real right-click on Say"
+send = '''client0 bc-tabs-menu say'''
+expect = "menu Move left/Move right"
+
+[[step]]
+name = "A real click on Move right"
+send = '''client0 bc-tabs-pick Move_right'''
+expect = "picked Move right"
+
+[[step]]
+name = "The default order again"
+send = '''client0 bc-tabs-expect tabs=all,general,say,yell,whisper active=say'''
+expect = "state ok"
+
+[[step]]
+name = "Saved"
+send = '''client0 bc-tabs-saved'''
+expect = "order=Everything, All, Say, Shout, Whisper, Faction, Safehouse, Admin"
+
 
 [[step]]
 name = "Grant the disposable player admin access for a second vanilla tab"
@@ -711,7 +899,7 @@ expect = "placed"
 
 [[step]]
 name = "An administrator on General has the same streams, and Admin lives on the other tab"
-send = '''client0 bc-tabs-expect tabs=all,say,yell,whisper,general'''
+send = '''client0 bc-tabs-expect tabs=all,general,say,yell,whisper'''
 expect = "state ok"
 
 [[step]]
@@ -756,5 +944,5 @@ expect = "bar=true"
 
 [[step]]
 name = "The strip falls back to Everything, the destination stays Admin, and the chip is back"
-send = '''client0 bc-tabs-expect tabs=all,say,yell,whisper,general active=all stream=admin chip=true covered=false'''
+send = '''client0 bc-tabs-expect tabs=all,general,say,yell,whisper active=all stream=admin chip=true covered=false'''
 expect = "state ok"

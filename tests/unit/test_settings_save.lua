@@ -159,6 +159,7 @@ local expected = {
 	"combobox|BetterChat|keptLines|1\r\n",
 	"tickbox|BetterChat|tabsFollow|true\r\n",
 	"multipletickbox|BetterChat|tabsShown|true true true true true true true true \r\n",
+	"textentry|BetterChat|tabsOrder|Everything, All, Say, Shout, Whisper, Faction, Safehouse, Admin\r\n",
 	"combobox|BetterChat|afterSend|1\r\n",
 	"tickbox|BetterChat|toastMentions|true\r\n",
 	"tickbox|BetterChat|mentionSound|true\r\n",
@@ -177,12 +178,34 @@ for i, line in ipairs(fileLines) do
 end
 assert(Settings.set({ id = "tabsShown", index = 2, value = false }))
 assert(written[10] == "multipletickbox|BetterChat|tabsShown|true false true true true true true true \r\n", written[10])
-assert(written[1] == "textentry|OtherMod|note|before|after\r\n" and #written == 17)
+assert(written[1] == "textentry|OtherMod|note|before|after\r\n" and #written == 18)
+
+-- The stream tabs' right-click menu saves the same way: Say moved first is written as the full
+-- list (Say, then the rest in the default order), every other line as it was.
+fileLines = {}
+for i, line in ipairs(written) do
+	fileLines[i] = string.gsub(line, "\r\n$", "")
+end
+Settings.setTabsOrder({ "say", "all", "general", "yell", "whisper", "faction", "safehouse", "admin" })
+assert(
+	written[11] == "textentry|BetterChat|tabsOrder|Say, Everything, All, Shout, Whisper, Faction, Safehouse, Admin\r\n",
+	written[11]
+)
+local changed = 0
+for i, line in ipairs(written) do
+	if line ~= fileLines[i] .. "\r\n" then
+		changed = changed + 1
+	end
+end
+assert(changed == 1 and written[1] == "textentry|OtherMod|note|before|after\r\n" and #written == 18)
+-- Showing two hidden tabs at once (Show hidden tabs) sets both ticks in one save.
+Settings.setTabsShown({ say = true, yell = false })
+assert(written[10] == "multipletickbox|BetterChat|tabsShown|true true false true true true true true \r\n", written[10])
 
 -- A file that cannot be written: the change still applies, nothing is
 -- written, and the player is told it is for this session only.
 writable, written = false, nil
 assert(Settings.set({ id = "scrollBar", value = true }))
-assert(page:getOption("scrollBar"):getValue() == true and applied == 3)
+assert(page:getOption("scrollBar"):getValue() == true and applied == 5, "applied again (two tab saves came before)")
 assert(written == nil)
 assert(halo and string.find(halo, "this session only", 1, true), tostring(halo))

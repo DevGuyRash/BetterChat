@@ -33,7 +33,7 @@ Settings.register()
 -- The strip follows the composer's actual layout, not the requested one, so a
 -- refused change (below) never leaves the two disagreeing.
 local function applyTabs()
-	StreamTabs.configure(Composer.layout() == "tabs", Settings.tabsFollow(), Settings.tabsShown())
+	StreamTabs.configure(Composer.layout() == "tabs", Settings.tabsFollow(), Settings.tabsShown(), Settings.tabsOrder())
 end
 
 local function applyLayout()
@@ -81,10 +81,16 @@ local function attach()
 		end,
 		setChipHidden = Composer.setChipHidden,
 		onMore = Conversations.toggle,
+		saveOrder = Settings.setTabsOrder,
+		saveShown = Settings.setTabsShown,
+		isFaded = function()
+			return UI.chatIsFaded()
+		end,
 	})
-	-- Tab and Shift+Tab stay among the tabs on a stream tab.
-	Port.setCycleFilter(StreamTabs.cycles)
+	-- Tab and Shift+Tab stay among the tabs on a stream tab, in the strip's order.
+	Port.setCycleFilter(StreamTabs.cycles, StreamTabs.ring)
 	BetterChat.cycles = StreamTabs.cycles
+	BetterChat.cycleRing = StreamTabs.ring
 	-- An Enter in the same batch of keys as a Tab waits for a frame (see StreamTabs).
 	BetterChat.destinationUnseen = StreamTabs.destinationUnseen
 	Conversations.source = StreamTabs.conversations
@@ -124,6 +130,8 @@ local function chatIsFaded()
 	end
 	return chat.fade and chat.fade:fraction() <= 0.05
 end
+-- The stream tabs count a line as unseen while the chat is faded, by the same test.
+UI.chatIsFaded = chatIsFaded
 
 -- Mention pop-ups are rate-limited: a short name or a common mention word
 -- must not turn busy chat into a stream of pop-ups and sounds.

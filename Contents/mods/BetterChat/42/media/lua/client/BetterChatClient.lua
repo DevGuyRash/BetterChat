@@ -329,16 +329,18 @@ local function switch(backwards)
 		end
 		return
 	end
+	-- The stream tabs may put the streams in the strip's order (B.cycleRing, set by the UI).
+	local ring = B.cycleRing and B.cycleRing(streams, "name") or streams
 	local start = 0
-	for i, s in ipairs(streams) do
+	for i, s in ipairs(ring) do
 		if s.name == d.stream then
 			start = i
 		end
 	end
 	local dir = backwards and -1 or 1
-	for offset = 1, #streams do
+	for offset = 1, #ring do
 		-- Kahlua's % keeps the sign of its left side, so wrap negatives by hand.
-		local s = streams[((start - 1 + dir * offset) % #streams + #streams) % #streams + 1]
+		local s = ring[((start - 1 + dir * offset) % #ring + #ring) % #ring + 1]
 		-- The stream tabs may limit where Tab lands (B.cycles, set by the UI).
 		if not unavailable(s) and (not B.cycles or B.cycles(s.name)) then
 			d.stream = s.name

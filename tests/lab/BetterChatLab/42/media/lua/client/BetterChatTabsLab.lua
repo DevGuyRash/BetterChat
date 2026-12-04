@@ -112,13 +112,15 @@ verb("place", function()
     end)
 end)
 
--- Turn the layout on (4 = Stream tabs), follow off or on, every tab on.
+-- Settings for the suite (follow off or on, every tab on, the default order) with the Segmented
+-- layout, sending to Say; the Stream tabs layout is turned on by its own step.
 verb("setup", function(args)
     local c = chat()
     page():getOption("keptLines"):setValue(4)
+    page():getOption("tabsOrder"):setValue("")
     setShown("all,say,yell,whisper,faction,safehouse,general,admin")
     setOption("tabsFollow", args[1] == "1")
-    setOption("layout", 4)
+    setOption("layout", 1)
     c:focus()
     assert(BetterChat.setComposition({stream = "say", recipient = "", message = ""}))
     return afterFrames(6, function() return "ready" end)
@@ -219,6 +221,14 @@ verb("expect", function(args)
                 local tab, n, mention = value:match("^(%w+):(%d+)(m?)$")
                 local got, gotMention = Tabs.unseen(s.unread, c.chatText.tabID, tab)
                 assert(got == tonumber(n) and gotMention == (mention == "m"), "unseen " .. tab .. " is " .. got .. tostring(gotMention) .. ": " .. text)
+            elseif key == "count" then
+                -- count=<tab>:<text the tab draws>, or :none.
+                local tab, want = value:match("^(%w+):(.*)$")
+                local got = "none"
+                for i, t in ipairs(s.list) do
+                    if t.id == tab then got = s.counts[i] or "none" end
+                end
+                assert(got == want, "count " .. tab .. " is " .. got .. ": " .. text)
             elseif key == "chips" then
                 assert(chipNames() == value, "chips are [" .. chipNames() .. "]: " .. text)
             elseif key == "chipcount" then
@@ -480,4 +490,110 @@ verb("width", function(args)
     local c = chat()
     c:setWidth(tonumber(args[1]))
     return afterFrames(6, function() return "width " .. args[1] end)
+end)
+
+local function snapshot()
+    local s = strip()
+    local ids = {}
+    for _, tab in ipairs(s.list or {}) do ids[#ids + 1] = tab.id end
+    return string.format("active=%s strip=%s chip=%s tabs=%s",
+        tostring(StreamTabs.active()), tostring(s.widget:getIsVisible()),
+        tostring(widget("BCStreamChip"):getIsVisible()), table.concat(ids, ","))
+end
+
+-- Switch the layout through the game's ModOptions object, as the Options screen's Apply does, and
+-- look at the row at once, in the same call, before a frame is drawn; then again after frames.
+verb("switch", function(args)
+    chat():focus()
+    setOption("layout", tonumber(args[1]))
+    local now = snapshot()
+    return afterFrames(4, function() return "switched now[" .. now .. "] later[" .. snapshot() .. "]" end)
+end)
+
+-- A real right-click on a tab; answers with the menu's options (- for one that is not available).
+verb("menu", function(args)
+    chat():focus()
+    local s = strip()
+    local w = s.widget
+    local x
+    for i, tab in ipairs(s.list) do
+        if tab.id == args[1] then x = s.place[i].x + s.place[i].w / 2 end
+    end
+    assert(x, "no tab " .. args[1])
+    x = math.floor(w:getAbsoluteX() + x)
+    local y = math.floor(w:getAbsoluteY() + w:getHeight() / (s.chips and 4 or 2))
+    local n = frames
+    Stagehand.event("bc-pointer-ready", {action = "rightclick", x = x, y = y, n = n})
+    local settled
+    return later(function()
+        local ack = readLines("bc-pointer-" .. n .. ".txt")
+        if not ack then return end
+        assert(ack[1] == "done", "host click failed")
+        settled = settled or frames + 8
+        if frames < settled then return end
+        local context = getPlayerContextMenu(0)
+        assert(context:getIsVisible(), "no menu after the right-click")
+        local names = {}
+        for i = 1, context.numOptions - 1 do
+            local o = context.options[i]
+            names[#names + 1] = (o.notAvailable and "-" or "") .. o.name
+        end
+        return "menu " .. table.concat(names, "/")
+    end)
+end)
+
+-- A real click on an option of the open menu, by its name (underscores for spaces).
+verb("pick", function(args)
+    local name = args[1]:gsub("_", " ")
+    local context = getPlayerContextMenu(0)
+    assert(context:getIsVisible(), "no menu open")
+    local index
+    for i = 1, context.numOptions - 1 do
+        if context.options[i].name == name then index = i end
+    end
+    assert(index, "no option " .. name)
+    local x = math.floor(context:getX() + context:getWidth() / 2)
+    local y = math.floor(context:getItemY(index) + context.itemHgt / 2)
+    local n = frames
+    Stagehand.event("bc-pointer-ready", {action = "click", x = x, y = y, n = n})
+    local settled
+    return later(function()
+        local ack = readLines("bc-pointer-" .. n .. ".txt")
+        if not ack then return end
+        assert(ack[1] == "done", "host click failed")
+        settled = settled or frames + 6
+        if frames < settled then return end
+        return "picked " .. name .. " menu=" .. tostring(context:getIsVisible()) .. " " .. describe()
+    end)
+end)
+
+-- What the game's ModOptions.ini in this lab client's own Lua folder says about the tabs.
+verb("saved", function()
+    local file = getFileReader("ModOptions.ini", false)
+    assert(file, "no ModOptions.ini")
+    local out = {}
+    while true do
+        local line = file:readLine()
+        if not line then break end
+        local id, v = line:match("^%w+|BetterChat|(tabs%w+)|(.*)$")
+        if id == "tabsOrder" then out[#out + 1] = "order=" .. v end
+        if id == "tabsShown" then out[#out + 1] = "shown=" .. v end
+    end
+    file:close()
+    return "saved " .. table.concat(out, " ")
+end)
+
+-- Read ModOptions.ini back into the options, as the game does at start, and apply it. The order
+-- held in memory is cleared first, so what comes back can only come from the file.
+verb("reload", function()
+    page():getOption("tabsOrder"):setValue("")
+    PZAPI.ModOptions:load()
+    page():apply()
+    return afterFrames(4, function() return "reloaded " .. describe() end)
+end)
+
+-- The theme by its place in the Theme setting (1 Vanilla ... 4 Campfire, 5 High contrast).
+verb("theme", function(args)
+    setOption("theme", tonumber(args[1]))
+    return afterFrames(4, function() return "theme " .. require("BetterChat/UI/Theme").id() end)
 end)

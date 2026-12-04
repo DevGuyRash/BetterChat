@@ -1,8 +1,9 @@
 -- The stream-tabs layout as pure functions over plain tables: which tabs the
--- strip shows, which view a line belongs in, how the active tab follows the
--- composition's stream, where each tab sits, which tabs have unseen lines, and
--- which whisper partners to offer. The widgets and the game live in
--- UI/StreamTabs.lua and UI/View.lua; nothing here calls the game.
+-- strip shows and in what order, which view a line belongs in, how the active
+-- tab follows the composition's stream, where each tab sits, how many unseen
+-- lines each tab has, and which whisper partners to offer. The widgets and
+-- the game live in UI/StreamTabs.lua and UI/View.lua; nothing here calls the
+-- game.
 --
 -- A tab is { id, label }. id is "all" (Everything: every line, today's view)
 -- or an engine stream name (say, yell, whisper, faction, safehouse, general,
@@ -57,14 +58,127 @@ function Tabs.has(list, id)
 	return false
 end
 
--- The tabs to show, left to right. `streams` is the engine's list in its own
--- order ({ id, label, available }), so the strip reads in the order Tab cycles.
--- `enabled` maps an id (or "all") to false for a tab the player turned off;
--- a missing id is on. Unavailable streams have no tab. Everything is shown
--- when it is on, and also whenever the composition's stream `current` has no
--- tab, since a destination the tabs cannot show is only reachable from there
--- (it is never swapped for another one). The list is never empty.
-function Tabs.list(streams, enabled, current)
+-- Order ------------------------------------------------------------------
+
+-- The default order of the strip, broadest to narrowest, then the groups, then
+-- admin. It is also the order Tab and Shift+Tab move through the streams.
+Tabs.ORDER = { "all", "general", "say", "yell", "whisper", "faction", "safehouse", "admin" }
+
+-- The names the player sees and types in the order setting.
+Tabs.LABELS = {
+	all = "Everything",
+	general = "All",
+	say = "Say",
+	yell = "Shout",
+	whisper = "Whisper",
+	faction = "Faction",
+	safehouse = "Safehouse",
+	admin = "Admin",
+}
+
+-- The setting is plain text any mod can write: at most this much is read.
+local ORDER_TEXT_MAX = 256
+
+-- The names the setting takes are the labels, any case ("all" is All, not
+-- Everything's id).
+local BY_NAME = {}
+for _, id in ipairs(Tabs.ORDER) do
+	BY_NAME[string.lower(Tabs.LABELS[id])] = id
+end
+
+-- The order setting as a full list of tab ids: labels separated by commas, any
+-- case. Unknown names and repeats are dropped; tabs it leaves out follow in the
+-- default order.
+function Tabs.parseOrder(text)
+	local out, seen = {}, {}
+	if type(text) == "string" then
+		for part in string.gmatch(string.sub(text, 1, ORDER_TEXT_MAX), "[^,]+") do
+			local id = BY_NAME[string.lower((string.gsub(string.gsub(part, "^%s+", ""), "%s+$", "")))]
+			if id and not seen[id] then
+				seen[id] = true
+				out[#out + 1] = id
+			end
+		end
+	end
+	for _, id in ipairs(Tabs.ORDER) do
+		if not seen[id] then
+			out[#out + 1] = id
+		end
+	end
+	return out
+end
+
+-- The text the order setting stores for `order`.
+function Tabs.orderText(order)
+	local names = {}
+	for i, id in ipairs(order) do
+		names[i] = Tabs.LABELS[id] or id
+	end
+	return table.concat(names, ", ")
+end
+
+-- `order` with tab `id` moved one place left (dir -1) or right (1) among the
+-- tabs the strip shows (`shown`, a list of { id }): it goes just past its
+-- shown neighbour, so a hidden tab in between never makes a move do nothing.
+-- Returns nil when there is no shown neighbour on that side.
+function Tabs.move(order, id, dir, shown)
+	local at
+	for i = 1, #shown do
+		if shown[i].id == id then
+			at = i
+		end
+	end
+	local other = at and shown[at + dir]
+	if not other then
+		return nil
+	end
+	local out = {}
+	for _, v in ipairs(order) do
+		if v ~= id then
+			out[#out + 1] = v
+		end
+	end
+	for i, v in ipairs(out) do
+		if v == other.id then
+			table.insert(out, dir < 0 and i or i + 1, id)
+			return out
+		end
+	end
+	return nil
+end
+
+-- `rows` sorted by where each row's `key` field stands in `order`; rows it does
+-- not name keep their own order after the rest. A new list.
+function Tabs.sorted(rows, order, key)
+	order = order or Tabs.ORDER
+	local rank = {}
+	for i, id in ipairs(order) do
+		rank[id] = i
+	end
+	local out = {}
+	for i = 1, #rows do
+		out[i] = { row = rows[i], i = i, r = rank[rows[i][key]] or (#order + i) }
+	end
+	table.sort(out, function(a, b)
+		if a.r ~= b.r then
+			return a.r < b.r
+		end
+		return a.i < b.i
+	end)
+	for i = 1, #out do
+		out[i] = out[i].row
+	end
+	return out
+end
+
+-- The tabs to show, left to right, in `order` (Tabs.ORDER when nil). `streams`
+-- is the engine's list ({ id, label, available }). `enabled` maps an id (or
+-- "all") to false for a tab the player turned off; a missing id is on.
+-- Unavailable streams have no tab. Everything is shown when it is on, and
+-- also whenever the composition's stream `current` has no tab, since a
+-- destination the tabs cannot show is only reachable from there (it is never
+-- swapped for another one). The list is never empty.
+function Tabs.list(streams, enabled, current, order)
 	enabled = enabled or {}
 	local tabs, hasCurrent = {}, false
 	for i = 1, #streams do
@@ -77,9 +191,9 @@ function Tabs.list(streams, enabled, current)
 		end
 	end
 	if enabled[Tabs.ALL] ~= false or not hasCurrent then
-		table.insert(tabs, 1, { id = Tabs.ALL, label = Tabs.ALL_LABEL })
+		tabs[#tabs + 1] = { id = Tabs.ALL, label = Tabs.ALL_LABEL }
 	end
-	return tabs
+	return Tabs.sorted(tabs, order or Tabs.ORDER, "id")
 end
 
 -- Where the active tab goes when the composition's stream becomes `stream`.
@@ -96,13 +210,18 @@ function Tabs.after(active, stream, follow, list)
 end
 
 -- A tab that is no longer in the list gives way to the current stream's tab,
--- else to the first tab. Never changes a tab that is still there.
+-- else to Everything (always there when the current stream has no tab), else
+-- to the first tab. Never changes a tab that is still there, and never lands
+-- on a stream tab that is not where the composition sends.
 function Tabs.reconcile(active, list, current)
 	if Tabs.has(list, active) then
 		return active
 	end
 	if Tabs.has(list, current) then
 		return current
+	end
+	if Tabs.has(list, Tabs.ALL) then
+		return Tabs.ALL
 	end
 	return list[1].id
 end
@@ -112,7 +231,10 @@ end
 -- tab. Everything's count is the sum of those, so opening a stream tab can
 -- never hide lines of another stream, whatever the counts have saturated at.
 
+-- Counts are shown up to UNREAD_MAX and as "99+" past it, so a slot stops one
+-- above, where it still says "more than 99".
 Tabs.UNREAD_MAX = 99
+local COUNT_TOP = Tabs.UNREAD_MAX + 1
 local SLOTS_MAX = 64
 local NONE = "none"
 
@@ -148,8 +270,8 @@ function Tabs.note(u, tabID, stream, mention, shown)
 	end
 	local slot = slotOf(u, tabID, stream or NONE, true)
 	if slot then
-		slot.n = math.min(Tabs.UNREAD_MAX, slot.n + 1)
-		slot.m = math.min(Tabs.UNREAD_MAX, slot.m + (mention and 1 or 0))
+		slot.n = math.min(COUNT_TOP, slot.n + 1)
+		slot.m = math.min(COUNT_TOP, slot.m + (mention and 1 or 0))
 	end
 end
 
@@ -173,8 +295,8 @@ function Tabs.seen(u, tabID, key)
 	end
 end
 
--- How many unseen lines (at most UNREAD_MAX shown), and whether any mentions
--- you, for a view.
+-- How many unseen lines (UNREAD_MAX + 1 standing for more than UNREAD_MAX),
+-- and whether any mentions you, for a view.
 function Tabs.unseen(u, tabID, key)
 	local per = u.byTab[tabID]
 	if not per then
@@ -191,10 +313,56 @@ function Tabs.unseen(u, tabID, key)
 	for _, slot in pairs(per) do
 		n, m = n + slot.n, m + slot.m
 	end
-	return math.min(n, Tabs.UNREAD_MAX), m > 0
+	return math.min(n, COUNT_TOP), m > 0
+end
+
+-- How a tab with unseen lines fits its marks in `room` pixels (inside its
+-- padding), keeping at least `prefixW` for the label (a few letters and
+-- "..."). `countW` is the width of its count (nil: no unseen lines), `dotW`
+-- of the compact dot that stands in for the count, `mentionW` of the "@" (nil:
+-- no mention). Tries the count with the "@", then the dot with the "@", then
+-- the dot alone (drawn in the mention's colour when it stands for one too).
+-- Returns "count", "dot" or nil, whether the "@" is drawn, and the room left
+-- for the label.
+function Tabs.badge(room, prefixW, countW, dotW, mentionW)
+	if not countW then
+		return nil, false, room
+	end
+	local m = mentionW or 0
+	if room - countW - m >= prefixW then
+		return "count", mentionW ~= nil, room - countW - m
+	end
+	if room - dotW - m >= prefixW then
+		return "dot", mentionW ~= nil, room - dotW - m
+	end
+	return "dot", false, room - dotW
+end
+
+-- The count a tab shows for `n` unseen lines: nil for none, "(n)", or "(99+)".
+-- The few strings there are are kept, so drawing them allocates nothing.
+local COUNT_TEXT = {}
+function Tabs.countText(n)
+	if not n or n <= 0 then
+		return nil
+	end
+	n = math.min(n, COUNT_TOP)
+	local text = COUNT_TEXT[n]
+	if not text then
+		text = n > Tabs.UNREAD_MAX and ("(" .. Tabs.UNREAD_MAX .. "+)") or ("(" .. n .. ")")
+		COUNT_TEXT[n] = text
+	end
+	return text
 end
 
 -- Strip geometry ---------------------------------------------------------
+
+-- The active tab is filled with the theme's panel colour, opaque, and then its
+-- text colour at ACTIVE_FILL, with a bar under it in the stream's colour (a tab
+-- under the pointer only gets a thin line under it, so its background is the
+-- panel's). Every label keeps at least 4.5:1 contrast on the active fill and
+-- on the plain panel, in every theme at full chat opacity
+-- (tests/unit/test_tabs.lua works it out).
+Tabs.ACTIVE_FILL = 0.12
 
 Tabs.MIN_WIDTH = 34
 

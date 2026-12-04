@@ -5,6 +5,7 @@
 local Theme = require("BetterChat/UI/Theme")
 local ScrollNav = require("BetterChat/UI/ScrollNav")
 local History = require("BetterChat/UI/History")
+local Tabs = require("BetterChat/Tabs")
 
 local Settings = {}
 
@@ -42,8 +43,9 @@ local function addItems(combo, names)
 	end
 end
 
--- The tabs the stream-tabs layout can show, in the engine's stream order (the
--- order Tab cycles), by the engine's stream ids; "all" is the Everything tab.
+-- The tabs the stream-tabs layout can show, by the engine's stream ids; "all"
+-- is the Everything tab. The game restores these ticks by position, so this
+-- list keeps its order; the strip's order is the "tabsOrder" setting.
 local TAB_CHOICES = {
 	{ id = "all", label = "Everything" },
 	{ id = "say", label = "Say" },
@@ -129,6 +131,11 @@ function Settings.tabsShown()
 		shown[choice.id] = not opt or opt:getValue(i) ~= false
 	end
 	return shown
+end
+
+-- The stream-tabs layout's order, left to right: every tab id once.
+function Settings.tabsOrder()
+	return Tabs.parseOrder(value("tabsOrder"))
 end
 
 function Settings.flag(id)
@@ -241,6 +248,12 @@ function Settings.register()
 	for _, choice in ipairs(TAB_CHOICES) do
 		tabs:addTickBox(choice.label, true)
 	end
+	options:addTextEntry(
+		"tabsOrder",
+		"Tab order",
+		Tabs.orderText(Tabs.ORDER),
+		"Stream tabs layout: the tabs from left to right, separated by commas, from these names: Everything, All, Say, Shout, Whisper, Faction, Safehouse, Admin. All is the server-wide stream; Everything is the tab with every line. It is also the order Tab and Shift+Tab move through the streams (they pass over Everything, which is not a stream). Right-click a tab in the chat to move it left or right, or to hide it. Names left out go at the end in this order; names it does not know are dropped."
+	)
 	local after = options:addComboBox(
 		"afterSend",
 		"After sending",
@@ -302,6 +315,13 @@ function Settings.register()
 	)
 
 	function options:apply()
+		-- The order is kept as the list it means, so stray text (a "|" is the file's
+		-- field separator) never reads back differently after a restart.
+		local order = self:getOption("tabsOrder")
+		local canonical = Tabs.orderText(Settings.tabsOrder())
+		if order and order:getValue() ~= canonical then
+			order:setValue(canonical)
+		end
 		Theme.select(Settings.theme())
 		notify()
 	end
@@ -463,6 +483,13 @@ end
 -- game's ModOptions.ini so it survives a restart. If the file cannot be
 -- written the change still applies, and the player is told it is for this
 -- session only.
+local function applyAndSave()
+	options:apply()
+	if not save() and getPlayer() then
+		getPlayer():setHaloNote("BetterChat: could not save settings; this change is for this session only")
+	end
+end
+
 function Settings.set(change)
 	local opt = options and options:getOption(change.id)
 	if not opt then
@@ -473,11 +500,31 @@ function Settings.set(change)
 	else
 		opt:setValue(change.value)
 	end
-	options:apply()
-	if not save() and getPlayer() then
-		getPlayer():setHaloNote("BetterChat: could not save settings; this change is for this session only")
-	end
+	applyAndSave()
 	return true
+end
+
+-- The stream tabs' right-click menu, saved the same way: a new order, and
+-- tabs shown or hidden (`shown` maps a tab id to true or false; others are kept).
+function Settings.setTabsOrder(order)
+	local opt = options and options:getOption("tabsOrder")
+	if opt then
+		opt:setValue(Tabs.orderText(order))
+		applyAndSave()
+	end
+end
+
+function Settings.setTabsShown(shown)
+	local opt = options and options:getOption("tabsShown")
+	if not opt then
+		return
+	end
+	for i, choice in ipairs(TAB_CHOICES) do
+		if shown[choice.id] ~= nil then
+			opt:setValue(i, shown[choice.id] == true)
+		end
+	end
+	applyAndSave()
 end
 
 -- Load saved values (the game only loads them when its Options screen
