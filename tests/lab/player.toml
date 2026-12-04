@@ -1347,9 +1347,9 @@ send = '''client0 bc-gear-open'''
 expect = "opened"
 
 [[step]]
-name = "Gear menu: click Scroll > Jump buttons > At both ends of the scroll bar"
-send = '''client0 bc-gear-pick Scroll/Jump_buttons/At_both_ends_of_the_scroll_bar'''
-expect = "picked Scroll/Jump buttons/At both ends of the scroll bar"
+name = "Gear menu: click Scroll > Jump buttons > At both ends"
+send = '''client0 bc-gear-pick Scroll/Jump_buttons/At_both_ends'''
+expect = "picked Scroll/Jump buttons/At both ends"
 
 [[step]]
 name = "Gear menu: both jump buttons show and the placement is saved"
@@ -1359,7 +1359,7 @@ expect = "layout=segmented strip=false say=false bar=true jump=ends up=true down
 [[step]]
 name = "Gear menu: reopened, the scroll bar and the placement are ticked"
 send = '''client0 bc-gear-open'''
-expect = "Scroll/Show a scroll bar;Scroll/Jump buttons/At both ends of the scroll bar;"
+expect = "Scroll/Show a scroll bar;Scroll/Jump buttons/At both ends;"
 
 [[step]]
 name = "Gear menu: click All BetterChat settings..."
