@@ -365,31 +365,104 @@ function Settings.menu(get)
 	}
 end
 
--- Save ModOptions.ini as the Options page would leave it. Vanilla's load
--- turns an empty text entry into nil (the page's text box turns it back into
--- "", where a plain save would write the word "nil"), and keeps the lines of
--- mods not loaded now without their line ends (a plain save writes them run
--- together, losing them), so both are put right first.
-local function save()
-	for _, page in ipairs(PZAPI.ModOptions.Data) do
-		for _, opt in ipairs(page.data) do
-			if opt.type == "textentry" and opt.value == nil then
-				opt.value = ""
+-- One option's ModOptions.ini line, in the format vanilla's save writes and
+-- its load reads (PZAPI/ModOptions.lua). An empty text entry, which vanilla's
+-- load leaves as nil, is written empty, not as the word "nil".
+function Settings.record(id, opt)
+	local data = opt.type .. "|" .. ID .. "|" .. id .. "|"
+	if opt.type == "multipletickbox" then
+		for _, v in ipairs(opt.values) do
+			data = data .. tostring(v.value) .. " "
+		end
+		return data
+	elseif opt.type == "combobox" then
+		return data .. tostring(opt.selected)
+	elseif opt.type == "textentry" and opt.value == nil then
+		return data
+	end
+	return data .. tostring(opt.value)
+end
+
+-- The file's lines with BetterChat's own records put in: a line naming one of
+-- `records`' ids is replaced by that record (a later duplicate, which the
+-- game's load would read last, is dropped), records the file lacks go at the
+-- end, and every other line is kept exactly as it was.
+function Settings.merge(lines, records)
+	local byId = {}
+	for _, r in ipairs(records) do
+		byId[r.id] = r.line
+	end
+	local out, written = {}, {}
+	for _, line in ipairs(lines) do
+		local id = string.match(line, "^[^|]*|" .. ID .. "|([^|]*)|")
+		if id and byId[id] then
+			if not written[id] then
+				out[#out + 1] = byId[id]
+				written[id] = true
 			end
+		else
+			out[#out + 1] = line
 		end
 	end
-	local others = PZAPI.ModOptions.OtherOptions
-	for i, line in ipairs(others) do
-		if not string.find(line, "\n$") then
-			others[i] = line .. "\r\n"
+	for _, r in ipairs(records) do
+		if not written[r.id] then
+			out[#out + 1] = r.line
 		end
 	end
-	PZAPI.ModOptions:save()
+	return out
+end
+
+local FILE = "ModOptions.ini"
+
+local function readLines()
+	local file = getFileReader(FILE, true)
+	if not file then
+		return nil
+	end
+	local lines = {}
+	while true do
+		local line = file:readLine()
+		if line == nil then
+			break
+		end
+		lines[#lines + 1] = line
+	end
+	file:close()
+	return lines
+end
+
+-- Save BetterChat's values into ModOptions.ini without touching any other
+-- line: the game's own save rewrites every mod's lines from what it last
+-- loaded, which can cut another mod's text at a "|" or drop a line written
+-- since. Nothing is written unless the file could be read first. Returns
+-- whether the values were saved.
+local function save()
+	local ok, lines = pcall(readLines)
+	if not ok or not lines then
+		return false
+	end
+	local records = {}
+	for _, opt in ipairs(options.data) do
+		if opt.id and opt.getValue and opt.type ~= "button" then
+			records[#records + 1] = { id = opt.id, line = Settings.record(opt.id, opt) }
+		end
+	end
+	local file = getFileWriter(FILE, true, false)
+	if not file then
+		return false
+	end
+	for _, line in ipairs(Settings.merge(lines, records)) do
+		file:write(line .. "\r\n")
+	end
+	file:close()
+	return true
 end
 
 -- Make one change from the gear menu to the same ModOptions value the Options
 -- page shows, apply it at once the way the page does, and save it to the
--- game's ModOptions.ini so it survives a restart.
+-- game's ModOptions.ini so it survives a restart. If the file cannot be
+-- written the change still applies, and the player is told it is for this
+-- session only.
 function Settings.set(change)
 	local opt = options and options:getOption(change.id)
 	if not opt then
@@ -401,7 +474,9 @@ function Settings.set(change)
 		opt:setValue(change.value)
 	end
 	options:apply()
-	save()
+	if not save() and getPlayer() then
+		getPlayer():setHaloNote("BetterChat: could not save settings; this change is for this session only")
+	end
 	return true
 end
 
