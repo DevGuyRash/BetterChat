@@ -5,17 +5,18 @@ require("ISUI/ISTextEntryBox")
 local Theme = require("BetterChat/UI/Theme")
 local ListPopup = require("BetterChat/UI/ListPopup")
 local Port = require("BetterChat/UI/Port")
+local Draw = require("BetterChat/UI/Draw")
 
 local RecipientPicker = {}
 
 -- Section order and titles. Sources come from the engine's roster.
 local SECTIONS = {
-	{ id = "pinned", title = "PINNED" },
-	{ id = "recent", title = "RECENT" },
-	{ id = "online", title = "ONLINE" },
-	{ id = "nearby", title = "NEARBY" },
-	{ id = "seen", title = "SEEN IN CHAT" },
-	{ id = "listed", title = "LISTED EARLIER" },
+	{ id = "pinned", title = "Pinned" },
+	{ id = "recent", title = "Recent" },
+	{ id = "online", title = "Online" },
+	{ id = "nearby", title = "Nearby" },
+	{ id = "seen", title = "Seen in chat" },
+	{ id = "listed", title = "Listed earlier" },
 }
 
 local function sectionOf(entry)
@@ -114,12 +115,13 @@ end
 -- as typed, because the roster can be incomplete.
 function RecipientPicker.open(anchor, initialQuery, onPick, onClose, freshEnter)
 	local t = Theme.get()
-	local fh = getTextManager():getFontHeight(t.font)
+	local font = Draw.rowFont(t.font)
+	local fh = getTextManager():getFontHeight(font)
 	local searchH = fh + 10
 	local picker = {}
 
 	local search = ISTextEntryBox:new(initialQuery or "", 0, 0, 200, searchH)
-	search.font = t.font
+	search.font = font
 	search:initialise()
 	search:instantiate()
 	search:setPlaceholderText("Search players")

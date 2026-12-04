@@ -507,6 +507,11 @@ function Composer.renderStatus()
 	local y = entry:getY() + math.floor((entry:getHeight() - fh) / 2)
 	local x = entry:getX() + entry:getWidth() - 6
 	local alpha = chatAlpha(chat)
+	if t.frameEntry then
+		-- The game's frame around the message box is dim; draw the theme's over it.
+		local c = t.inputBorder
+		chat:drawRectBorder(entry:getX(), entry:getY(), entry:getWidth(), entry:getHeight(), alpha, c.r, c.g, c.b)
+	end
 	local slow = Port.slowModeRemainingMs()
 	local text, color
 	if slow and slow > 0 then

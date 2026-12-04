@@ -5,6 +5,7 @@
 -- game never sees arrow keys while the popup is open.
 require("ISUI/ISPanel")
 local Theme = require("BetterChat/UI/Theme")
+local Draw = require("BetterChat/UI/Draw")
 
 local ListPopup = ISPanel:derive("BCListPopup")
 
@@ -53,7 +54,7 @@ function ListPopup:createChildren()
 end
 
 function ListPopup:rowHeight()
-	return lineHeight(Theme.get().font) + PAD_Y * 2
+	return lineHeight(Draw.rowFont(Theme.get().font)) + PAD_Y * 2
 end
 
 local function pickable(row)
@@ -107,12 +108,12 @@ function ListPopup:contentWidth()
 	local w = self.minWidth
 	for i = 1, #self.rows do
 		local row = self.rows[i]
-		local rw = PAD_X * 2 + measure(t.font, row.label)
+		local rw = PAD_X * 2 + measure(Draw.rowFont(t.font), row.label)
 		if row.color then
 			rw = rw + DOT + PAD_X
 		end
 		if row.hint then
-			rw = rw + PAD_X * 2 + measure(t.font, row.hint)
+			rw = rw + PAD_X * 2 + measure(Draw.rowFont(t.font), row.hint)
 		end
 		if rw > w then
 			w = rw
@@ -280,7 +281,8 @@ end
 
 function ListPopup:render()
 	local t = Theme.get()
-	local font = t.font
+	-- The chat's font size, as the row it opens from uses.
+	local font = Draw.rowFont(t.font)
 	local rh = self:rowHeight()
 	local fh = lineHeight(font)
 	local top = 1 + self.headerHeight
