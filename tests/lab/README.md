@@ -43,6 +43,14 @@ LAB_WAIT_MAX=28800 taskset -c 0,1 env CARGO_TARGET_DIR="$PWD/target" cargo xtask
 
 Two ordinary clients, as in the peer suite. It turns the Stream tabs layout on, fires fake lines of several chat types and sends real ones from the second account, clicks tabs and a whisper conversation with real mouse input, types and sends with real keys, checks Tab and Shift+Tab, the follow setting, the tab choices, the history window, leaving the layout, and (after granting admin) the strip above the vanilla tab bar. It also switches the layout through ModOptions and looks at the row in the same call, checks the counts the tabs draw, reorders and hides tabs with a real right-click and a real click on the menu (the host's `rightclick` pointer action), reads them back from the client's own `ModOptions.ini`, and captures the strip in the Vanilla and Campfire themes. Screenshots land beside the report.
 
+## Click away, following new lines
+
+```sh
+LAB_WAIT_MAX=28800 taskset -c 0,1 env CARGO_TARGET_DIR="$PWD/target" cargo xtask lab focus
+```
+
+One client. Right after joining, before anything else touches the chat, it delivers 40 lines one frame apart and checks the chat followed to the newest line, then again in the Stream tabs layout on the Everything tab. It then types with real keys and clicks open ground, the game's inventory window and its hotbar with the real mouse in every layout, checks every box let go of the keyboard, and holds a movement key to see the game get it and the character walk. It also picks a name from a picker whose rows hang below the chat window with a real click, which must keep the chat.
+
 ## Themes, right edge, scroll bar and buttons, slow mode
 
 ```sh
