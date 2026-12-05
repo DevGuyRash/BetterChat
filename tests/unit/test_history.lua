@@ -33,6 +33,19 @@ assert(first == 1 and keep == 2, "fewer pieces than the limit shows everything")
 -- The adapter, against stand-ins that behave as the game's do where it matters.
 Events = { OnAddMessage = { Add = function() end } }
 ISChat = { maxLine = 50 }
+-- A line is 14 px tall (a piece of text, above).
+UIFont = { Small = 1 }
+getTextManager = function()
+	return {
+		getFontFromEnum = function()
+			return {
+				getLineHeight = function()
+					return 14
+				end,
+			}
+		end,
+	}
+end
 ISChat.updateChatPrefixSettings = function(self)
 	for _, tab in ipairs(self.tabs) do
 		tab.chatTextLines = {}
@@ -602,3 +615,63 @@ assert(#ao.chatTextLines == 100 and ao.chatTextLines[1] == "m2 <LINE> ")
 assert(ao.y == 0 and viewTop(ao) == "m2", "the top of the oldest row kept: " .. ao.y)
 chat.tabs[4] = nil
 H.setKept(chat, 500)
+
+-- A reader at the newest line stays there when the text grows under a view that did
+-- not move: the game follows a new line only when its scroll bar reads exactly the
+-- bottom, and a layout a few pixels taller (seen at join: 184 of 188) stops that.
+assert(H.repins(true, false, false) == true)
+-- The reader scrolled (the view moved): their place is theirs.
+assert(H.repins(true, true, false) == false)
+-- Still at the newest line: nothing to do.
+assert(H.repins(true, false, true) == false)
+-- Not at the newest line before (reading back): new lines never pull the view down.
+assert(H.repins(false, false, false) == false)
+-- Never seen before (no pinned state yet): left as it is.
+assert(H.repins(nil, false, false) == false)
+
+-- A tab seen for the first time counts as read at its newest line within one line of
+-- the bottom. Bottom = -(scrollH - area): at join 324 tall in 136 is -188, the view
+-- at -184 is 4 px short, inside a 14 px line; at -170 it is 18 px short, outside.
+assert(H.firstPinned(-184, 324, 136, 14) == true)
+assert(H.firstPinned(-188, 324, 136, 14) == true)
+assert(H.firstPinned(-170, 324, 136, 14) == false)
+-- At the top of a long text it is being read back, not followed.
+assert(H.firstPinned(0, 324, 136, 14) == false)
+-- Text shorter than the area is always at its newest line.
+assert(H.firstPinned(0, 100, 136, 14) == true)
+
+-- Through History.tick, on a tab of its own. Lines are 14 px in a 200 px area, so the
+-- newest line is at y = -(14 * lines - 200).
+local p = newTab(7)
+chat.tabs[#chat.tabs + 1] = p
+chat.chatText = p
+for i = 1, 20 do
+	deliver(p, i)
+end
+p:setYScroll(-10000)
+H.tick(chat, 9000, false)
+assert(p.y == -80, "20 lines, at the newest: " .. p.y)
+-- Five lines arrive and the game does not follow (its bar was not exactly at the bottom):
+-- the reader, who did not move, is put back at the newest line, 25 lines: -150.
+for i = 21, 25 do
+	deliver(p, i)
+end
+assert(p.y == -80)
+H.tick(chat, 9010, false)
+assert(p.y == -150, "followed to the newest line: " .. p.y)
+-- Five more arrive, and in the same frame the reader pages up to where the view was a
+-- frame ago (-150, now 70 px above the newest line at -220): the reader moved, so the
+-- view stays where they put it.
+for i = 26, 30 do
+	deliver(p, i)
+end
+p:setYScroll(-150)
+p.bcUserScroll = true
+H.tick(chat, 9020, false)
+assert(p.y == -150, "a reader who scrolled is not pulled back: " .. p.y)
+-- Reading back now: more lines never pull the view down.
+for i = 31, 35 do
+	deliver(p, i)
+end
+H.tick(chat, 9030, false)
+assert(p.y == -150, "reading back stays put: " .. p.y)

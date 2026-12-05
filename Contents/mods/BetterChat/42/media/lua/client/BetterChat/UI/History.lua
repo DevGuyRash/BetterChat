@@ -96,6 +96,24 @@ function History.holds(grown, atBottom)
 	return grown and not atBottom
 end
 
+-- Whether a reader who was at the newest line at the last frame is put back
+-- there. The view did not move (the reader did not scroll), yet it is no longer
+-- at the newest line: the text grew under it, through a line the game did not
+-- follow (the game follows only when its own scroll bar reads exactly the
+-- bottom) or a layout that changed height.
+function History.repins(pinned, moved, atBottom)
+	return pinned == true and not moved and not atBottom
+end
+
+-- Whether a tab seen for the first time counts as being read at its newest
+-- line: within one line of the bottom. The game follows new lines down from the
+-- start, so a tab nobody has scrolled is at its newest line, except that the
+-- composer row, taller than the game's own box, can take a few pixels off the
+-- area after the game scrolled (at join: 184 of 188).
+function History.firstPinned(y, scrollH, areaH, lineH)
+	return ScrollNav.atBottom(y - lineH, scrollH, areaH)
+end
+
 -- How many of the oldest held messages to drop to keep at most `cap`.
 function History.excess(held, cap)
 	local extra = held - cap
@@ -336,6 +354,12 @@ local function installHold(tab)
 		return
 	end
 	tab.bcHoldInstalled = true
+	-- The mouse wheel is the reader moving: never pulled back (History.tick).
+	local wheel = tab.onMouseWheel
+	tab.onMouseWheel = function(self, ...)
+		self.bcUserScroll = true
+		return wheel(self, ...)
+	end
 	-- What is laid out now is the picture later changes are measured against.
 	tab.bcLaidWidth, tab.bcSnapRows = wrapWidth(tab), #tab.chatTextLines
 	local layoutCall = tab.paginate
@@ -686,12 +710,38 @@ end
 
 -- Once a frame, for the tab on show. `now` is the time in ms and `dragging`
 -- whether the scroll bar's thumb is held (growth is then paced).
+local tickShown
+
 function History.tick(chat, now, dragging)
 	local tab = source.shown(chat)
 	if not tab or not tab.chatMessages then
 		return
 	end
 	installHold(tab)
+	local y = tab:getYScroll()
+	if tab.bcPinned == nil then
+		local font = tab.font or tab.defaultFont or UIFont.Small
+		local lineH = getTextManager():getFontFromEnum(font):getLineHeight()
+		tab.bcPinned = History.firstPinned(y, tab:getScrollHeight(), tab:getScrollAreaHeight(), lineH)
+		tab.bcPinnedY = y
+	end
+	if
+		History.repins(
+			tab.bcPinned,
+			y ~= tab.bcPinnedY or tab.bcUserScroll == true,
+			ScrollNav.atBottom(y, tab:getScrollHeight(), tab:getScrollAreaHeight())
+		)
+	then
+		tab:setYScroll(-10000)
+	end
+	tickShown(tab, now, dragging)
+	y = tab:getYScroll()
+	tab.bcPinned = ScrollNav.atBottom(y, tab:getScrollHeight(), tab:getScrollAreaHeight())
+	tab.bcPinnedY = y
+	tab.bcUserScroll = false
+end
+
+tickShown = function(tab, now, dragging)
 	local y, scrollH, area = tab:getYScroll(), tab:getScrollHeight(), tab:getScrollAreaHeight()
 	local scrollable = ScrollNav.scrollable(scrollH, area)
 	local atBottom = ScrollNav.atBottom(y, scrollH, area)

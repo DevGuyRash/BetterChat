@@ -88,6 +88,8 @@ function Scroll.act(action)
 	if not tab then
 		return
 	end
+	-- The reader moving: never pulled back to the newest line (History.tick).
+	tab.bcUserScroll = true
 	if action == "top" then
 		History.revealAll(tab)
 	elseif action == "bottom" then
@@ -204,6 +206,7 @@ end
 
 function Track:drag()
 	local tab = History.shown(state.chat)
+	tab.bcUserScroll = true
 	local _, h = self:thumb()
 	local to = ScrollNav.offsetFromThumb(
 		self:getMouseY() - self.grab,

@@ -9,6 +9,19 @@ Events = {
 	OnTabRemoved = { Add = function() end },
 }
 ISChat = { maxLine = 50 }
+-- A line is 14 px tall, as in the history test.
+UIFont = { Small = 1 }
+getTextManager = function()
+	return {
+		getFontFromEnum = function()
+			return {
+				getLineHeight = function()
+					return 14
+				end,
+			}
+		end,
+	}
+end
 ISChat.updateChatPrefixSettings = function(self)
 	for _, tab in ipairs(self.tabs) do
 		tab.chatTextLines = {}
