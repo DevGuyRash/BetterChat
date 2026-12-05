@@ -599,6 +599,15 @@ local function point(which)
             c.closeButton:getAbsoluteY() + math.floor(c.closeButton:getHeight() / 2)
     elseif which == "clear" then
         return field:getAbsoluteX() + field:getWidth() - 18 - 7, field:getAbsoluteY() + math.floor(field:getHeight() / 2)
+    elseif which == "world" then
+        -- Open ground right of and below the chat, away from the hotbar and the side buttons.
+        return 640, 420
+    elseif which == "inventory" then
+        -- The title bar of the game's inventory window, at the top of the screen.
+        return 250, 8
+    elseif which == "hotbar" then
+        -- The first slot of the game's hotbar, at the bottom.
+        return 330, 560
     end
     return entry:getAbsoluteX() + 30, entry:getAbsoluteY() + math.floor(entry:getHeight() / 2)
 end
@@ -651,6 +660,62 @@ verb("clickrow", function(args)
         end
     end
     error("picker has no row for " .. args[1]:gsub("_", " "))
+end)
+
+-- Keys the game handed to Lua's key handlers (it does not while a text box has the keyboard),
+-- and where the player stands: together they show whether the game has the keyboard back.
+local KEYS_SEEN = {}
+Events.OnKeyPressed.Add(function(key) KEYS_SEEN[#KEYS_SEEN + 1] = key end)
+local MARK = nil
+
+verb("keymark", function()
+    KEYS_SEEN = {}
+    local p = getPlayer()
+    MARK = {x = p:getX(), y = p:getY()}
+    return "marked at " .. string.format("%.2f,%.2f", MARK.x, MARK.y)
+end)
+
+-- Hold one key for a few seconds, long enough to walk.
+verb("holdkey", function(args)
+    return hostInput("bc-keys-ready", {keys = args[1], hold = tonumber(args[2]) or 3})
+end)
+
+verb("keyseen", function(args)
+    local want = Keyboard["KEY_" .. args[1]]
+    assert(want, "unknown key " .. tostring(args[1]))
+    local seen = false
+    for _, key in ipairs(KEYS_SEEN) do
+        if key == want then seen = true end
+    end
+    local p = getPlayer()
+    local moved = math.abs(p:getX() - MARK.x) + math.abs(p:getY() - MARK.y)
+    local text = string.format("seen=%s moved=%.2f focused=%s chatfocus=%s", tostring(seen), moved,
+        tostring(focusCount()), tostring(ISChat.instance and ISChat.focused))
+    if args[2] == "no" then
+        assert(not seen, "the game got " .. args[1] .. " while a box had the keyboard: " .. text)
+        return "keys ok: " .. text
+    end
+    assert(seen, "the game never got " .. args[1] .. ": " .. text)
+    assert(moved > 0.05, "the player did not move: " .. text)
+    return "keys ok: " .. text
+end)
+
+-- Whether a row of the open picker lies below the chat window (a click on it is outside it).
+verb("pickerbelow", function(args)
+    local c = ISChat.instance
+    local popup = widget("BCRecipientField").picker.popup
+    assert(popup:isOpen(), "the picker is not open")
+    local chatBottom = c:getAbsoluteY() + c:getHeight()
+    local want = args[1]:gsub("_", " ")
+    for i, row in ipairs(popup.rows) do
+        if row.username == want then
+            local rh = popup:rowHeight()
+            local y = popup:getAbsoluteY() + 1 + popup.headerHeight + (i - popup.scroll - 1) * rh + math.floor(rh / 2)
+            assert(y > chatBottom, "the row is at " .. y .. ", inside the chat ending at " .. chatBottom)
+            return "below: row at " .. y .. ", chat ends at " .. chatBottom
+        end
+    end
+    error("picker has no row for " .. want)
 end)
 
 verb("unfocus", function()

@@ -452,7 +452,8 @@ pub fn run(suite: Option<&str>) -> Result<()> {
         Some("words") => ("words", 1),
         Some("tabs") => ("tabs", 2),
         Some("look") => ("look", 1),
-        _ => return Err("usage: cargo xtask lab [player|peer|scroll|words|tabs|look]".into()),
+        Some("focus") => ("focus", 1),
+        _ => return Err("usage: cargo xtask lab [player|peer|scroll|words|tabs|look|focus]".into()),
     };
     let now = SystemTime::now().duration_since(UNIX_EPOCH)?.as_millis();
     let dir = Path::new(".lab").join(format!("{suite}-{now}-{}", std::process::id()));

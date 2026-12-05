@@ -40,7 +40,7 @@ fn main() -> Result<(), Box<dyn Error>> {
             Ok(())
         }
         _ => Err(
-            "usage: cargo xtask <lint|test|package|lab [player|peer|scroll|words|tabs|look]>"
+            "usage: cargo xtask <lint|test|package|lab [player|peer|scroll|words|tabs|look|focus]>"
                 .into(),
         ),
     }

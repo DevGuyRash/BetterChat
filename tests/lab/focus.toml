@@ -1,0 +1,412 @@
+name = "BetterChat follows new lines after joining and hands the keyboard back on a click outside the chat"
+keep_going = true
+
+[[step]]
+name = "Load the engine and attach the UI to vanilla chat"
+send = '''client0 bc-load'''
+expect = "attached"
+
+[[step]]
+name = "Just joined, chat untouched: 40 lines arrive one frame apart"
+send = '''client0 bc-scroll-trickle 40 1'''
+expect = "trickled"
+
+[[step]]
+name = "Just joined: the chat followed to the newest line"
+send = '''client0 bc-scroll-expect atBottom true last scroll-probe-40'''
+expect = "matched"
+
+[[step]]
+name = "Stream tabs layout, chat untouched"
+send = '''client0 bc-scroll-layout 4'''
+expect = "layout 4"
+
+[[step]]
+name = "Stream tabs: 40 more lines arrive one frame apart"
+send = '''client0 bc-scroll-trickle 40 41'''
+expect = "trickled"
+
+[[step]]
+name = "Stream tabs: the chat followed to the newest line"
+send = '''client0 bc-scroll-expect atBottom true last scroll-probe-80'''
+expect = "matched"
+
+[[step]]
+name = "Back to segmented"
+send = '''client0 bc-scroll-layout 1'''
+expect = "layout 1"
+
+[[step]]
+name = "Control the roster"
+send = '''client0 bc-roster'''
+expect = "roster set"
+
+[[step]]
+name = "Draw the chat rectangle"
+send = '''client0 bc-place 20 40 500 200'''
+expect = "drawn"
+
+[[step]]
+name = "Say, message box focused"
+send = '''client0 bc-reset say'''
+expect = "ready"
+
+[[step]]
+name = "Type into the message (keys: h e l)"
+send = '''client0 bc-keys h e l'''
+expect = "sent"
+
+[[step]]
+name = "Typing landed in the message"
+send = '''client0 bc-state box=message message=hel chatfocus=true'''
+expect = "state ok"
+
+[[step]]
+name = "While typing, W goes to the box, not the game"
+send = '''client0 bc-keymark'''
+expect = "marked"
+
+[[step]]
+name = "Press W while typing (keys: w)"
+send = '''client0 bc-keys w'''
+expect = "sent"
+
+[[step]]
+name = "The game did not get W"
+send = '''client0 bc-keyseen W no'''
+expect = "keys ok"
+
+[[step]]
+name = "Click the world while typing"
+send = '''client0 bc-click world'''
+expect = "clicked"
+
+[[step]]
+name = "Every box released after the world click"
+send = '''client0 bc-state box=nil focused=0 chatfocus=false'''
+expect = "state ok"
+
+[[step]]
+name = "Mark before walking"
+send = '''client0 bc-keymark'''
+expect = "marked"
+
+[[step]]
+name = "Hold W to walk (keys: w)"
+send = '''client0 bc-holdkey w 3'''
+expect = "sent"
+
+[[step]]
+name = "The game got W and the player walked"
+send = '''client0 bc-keyseen W'''
+expect = "keys ok"
+
+[[step]]
+name = "Whisper, typing a name"
+send = '''client0 bc-reset whisper'''
+expect = "ready"
+
+[[step]]
+name = "Into the name box (keys: Left)"
+send = '''client0 bc-keys Left'''
+expect = "sent"
+
+[[step]]
+name = "Type part of a name (keys: L u)"
+send = '''client0 bc-keys L u'''
+expect = "sent"
+
+[[step]]
+name = "Typing landed in the name box"
+send = '''client0 bc-state box=name chatfocus=true'''
+expect = "state ok"
+
+[[step]]
+name = "Click the world while typing a name"
+send = '''client0 bc-click world'''
+expect = "clicked"
+
+[[step]]
+name = "Every box released after the world click from the name box"
+send = '''client0 bc-state box=nil focused=0 chatfocus=false'''
+expect = "state ok"
+
+[[step]]
+name = "Mark before walking again"
+send = '''client0 bc-keymark'''
+expect = "marked"
+
+[[step]]
+name = "Hold S to walk back (keys: s)"
+send = '''client0 bc-holdkey s 3'''
+expect = "sent"
+
+[[step]]
+name = "The game got S and the player walked"
+send = '''client0 bc-keyseen S'''
+expect = "keys ok"
+
+[[step]]
+name = "Whisper with a name, typing the message"
+send = '''client0 bc-reset whisper'''
+expect = "ready"
+
+[[step]]
+name = "Take a name, on to the message, then type (keys: B o b Tab Tab o k)"
+send = '''client0 bc-keys Left B o b Tab Tab o k'''
+expect = "sent"
+
+[[step]]
+name = "Typing landed in the whisper message"
+send = '''client0 bc-state box=message chatfocus=true'''
+expect = "state ok"
+
+[[step]]
+name = "Click the world while typing a whisper"
+send = '''client0 bc-click world'''
+expect = "clicked"
+
+[[step]]
+name = "Every box released after the world click from a whisper"
+send = '''client0 bc-state box=nil focused=0 chatfocus=false'''
+expect = "state ok"
+
+[[step]]
+name = "Mark before walking a third time"
+send = '''client0 bc-keymark'''
+expect = "marked"
+
+[[step]]
+name = "Hold W to walk (keys: w)"
+send = '''client0 bc-holdkey w 3'''
+expect = "sent"
+
+[[step]]
+name = "The game got W and the player walked after the whisper"
+send = '''client0 bc-keyseen W'''
+expect = "keys ok"
+
+[[step]]
+name = "Picker below the chat: whisper with an empty name"
+send = '''client0 bc-reset whisper'''
+expect = "ready"
+
+[[step]]
+name = "Picker below the chat: open the picker"
+send = '''client0 bc-click picker'''
+expect = "clicked"
+
+[[step]]
+name = "Picker below the chat: its rows hang below the chat window"
+send = '''client0 bc-pickerbelow Bob_Smith'''
+expect = "below"
+
+[[step]]
+name = "Picker below the chat: click a name"
+send = '''client0 bc-clickrow Bob_Smith'''
+expect = "sent"
+
+[[step]]
+name = "Picker below the chat: the pick kept the chat, the message has the keyboard"
+send = '''client0 bc-state recipient=Bob_Smith box=message focused=1 chatfocus=true'''
+expect = "state ok"
+
+[[step]]
+name = "Stream chip, world: Say, message box focused"
+send = '''client0 bc-reset say 2'''
+expect = "ready"
+
+[[step]]
+name = "Stream chip, world: type into the message (keys: h e l)"
+send = '''client0 bc-keys h e l'''
+expect = "sent"
+
+[[step]]
+name = "Stream chip, world: typing landed"
+send = '''client0 bc-state message=hel chatfocus=true'''
+expect = "state ok"
+
+[[step]]
+name = "Stream chip, world: click while typing"
+send = '''client0 bc-click world'''
+expect = "clicked"
+
+[[step]]
+name = "Stream chip, world: every box released"
+send = '''client0 bc-state focused=0 chatfocus=false'''
+expect = "state ok"
+
+[[step]]
+name = "Stream chip, world: mark"
+send = '''client0 bc-keymark'''
+expect = "marked"
+
+[[step]]
+name = "Stream chip, world: hold S (keys: s)"
+send = '''client0 bc-holdkey s 3'''
+expect = "sent"
+
+[[step]]
+name = "Stream chip, world: the game got S and the player walked"
+send = '''client0 bc-keyseen S'''
+expect = "keys ok"
+
+[[step]]
+name = "Classic, world: Say, message box focused"
+send = '''client0 bc-reset say 3'''
+expect = "ready"
+
+[[step]]
+name = "Classic, world: type into the message (keys: h e l)"
+send = '''client0 bc-keys h e l'''
+expect = "sent"
+
+[[step]]
+name = "Classic, world: typing landed"
+send = '''client0 bc-state message=hel chatfocus=true'''
+expect = "state ok"
+
+[[step]]
+name = "Classic, world: click while typing"
+send = '''client0 bc-click world'''
+expect = "clicked"
+
+[[step]]
+name = "Classic, world: every box released"
+send = '''client0 bc-state focused=0 chatfocus=false'''
+expect = "state ok"
+
+[[step]]
+name = "Classic, world: mark"
+send = '''client0 bc-keymark'''
+expect = "marked"
+
+[[step]]
+name = "Classic, world: hold W (keys: w)"
+send = '''client0 bc-holdkey w 3'''
+expect = "sent"
+
+[[step]]
+name = "Classic, world: the game got W and the player walked"
+send = '''client0 bc-keyseen W'''
+expect = "keys ok"
+
+[[step]]
+name = "Stream tabs, world: Say, message box focused"
+send = '''client0 bc-reset say 4'''
+expect = "ready"
+
+[[step]]
+name = "Stream tabs, world: type into the message (keys: h e l)"
+send = '''client0 bc-keys h e l'''
+expect = "sent"
+
+[[step]]
+name = "Stream tabs, world: typing landed"
+send = '''client0 bc-state message=hel chatfocus=true'''
+expect = "state ok"
+
+[[step]]
+name = "Stream tabs, world: click while typing"
+send = '''client0 bc-click world'''
+expect = "clicked"
+
+[[step]]
+name = "Stream tabs, world: every box released"
+send = '''client0 bc-state focused=0 chatfocus=false'''
+expect = "state ok"
+
+[[step]]
+name = "Stream tabs, world: mark"
+send = '''client0 bc-keymark'''
+expect = "marked"
+
+[[step]]
+name = "Stream tabs, world: hold S (keys: s)"
+send = '''client0 bc-holdkey s 3'''
+expect = "sent"
+
+[[step]]
+name = "Stream tabs, world: the game got S and the player walked"
+send = '''client0 bc-keyseen S'''
+expect = "keys ok"
+
+[[step]]
+name = "Segmented, inventory: Say, message box focused"
+send = '''client0 bc-reset say 1'''
+expect = "ready"
+
+[[step]]
+name = "Segmented, inventory: type into the message (keys: h e l)"
+send = '''client0 bc-keys h e l'''
+expect = "sent"
+
+[[step]]
+name = "Segmented, inventory: typing landed"
+send = '''client0 bc-state message=hel chatfocus=true'''
+expect = "state ok"
+
+[[step]]
+name = "Segmented, inventory: click while typing"
+send = '''client0 bc-click inventory'''
+expect = "clicked"
+
+[[step]]
+name = "Segmented, inventory: every box released"
+send = '''client0 bc-state focused=0 chatfocus=false'''
+expect = "state ok"
+
+[[step]]
+name = "Segmented, inventory: mark"
+send = '''client0 bc-keymark'''
+expect = "marked"
+
+[[step]]
+name = "Segmented, inventory: hold W (keys: w)"
+send = '''client0 bc-holdkey w 3'''
+expect = "sent"
+
+[[step]]
+name = "Segmented, inventory: the game got W and the player walked"
+send = '''client0 bc-keyseen W'''
+expect = "keys ok"
+
+[[step]]
+name = "Segmented, hotbar: Say, message box focused"
+send = '''client0 bc-reset say 1'''
+expect = "ready"
+
+[[step]]
+name = "Segmented, hotbar: type into the message (keys: h e l)"
+send = '''client0 bc-keys h e l'''
+expect = "sent"
+
+[[step]]
+name = "Segmented, hotbar: typing landed"
+send = '''client0 bc-state message=hel chatfocus=true'''
+expect = "state ok"
+
+[[step]]
+name = "Segmented, hotbar: click while typing"
+send = '''client0 bc-click hotbar'''
+expect = "clicked"
+
+[[step]]
+name = "Segmented, hotbar: every box released"
+send = '''client0 bc-state focused=0 chatfocus=false'''
+expect = "state ok"
+
+[[step]]
+name = "Segmented, hotbar: mark"
+send = '''client0 bc-keymark'''
+expect = "marked"
+
+[[step]]
+name = "Segmented, hotbar: hold S (keys: s)"
+send = '''client0 bc-holdkey s 3'''
+expect = "sent"
+
+[[step]]
+name = "Segmented, hotbar: the game got S and the player walked"
+send = '''client0 bc-keyseen S'''
+expect = "keys ok"

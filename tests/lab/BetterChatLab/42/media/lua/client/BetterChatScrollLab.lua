@@ -134,6 +134,34 @@ verb("scroll-fill", function(args)
     return afterFrames(3, function() return "filled " .. describe(state()) end)
 end)
 
+-- Deliver n lines one drawn frame apart, as a server's lines arrive after joining, without
+-- touching the chat (it stays faded, as it is when a player has just joined).
+verb("scroll-trickle", function(args)
+    local n, first = tonumber(args[1]), tonumber(args[2] or 1)
+    local i = first
+    return later(function()
+        if i > first + n - 1 then return "trickled " .. describe(state()) end
+        triggerEvent("OnAddMessage", message("scroll-probe-" .. i), 0)
+        i = i + 1
+    end)
+end)
+
+-- Switch the input layout, as the player does in Options. With stream tabs, open the
+-- Everything tab: the probe lines belong to no stream, so that is where they show.
+verb("scroll-layout", function(args)
+    setOption("layout", tonumber(args[1]))
+    local picked, target = tonumber(args[1]) ~= 4, frames + 3
+    return later(function()
+        if frames < target then return end
+        if not picked then
+            require("BetterChat/UI/StreamTabs").pick("all")
+            picked, target = true, frames + 3
+            return
+        end
+        return "layout " .. args[1] .. " " .. describe(state())
+    end)
+end)
+
 -- Compare observed state with expectations given as `name value` pairs.
 -- first/last are the text a painted first/last line must end with.
 verb("scroll-expect", function(args)
