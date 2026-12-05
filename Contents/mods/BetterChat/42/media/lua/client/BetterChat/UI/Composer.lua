@@ -15,6 +15,9 @@ local StreamChip = require("BetterChat/UI/StreamChip")
 local RecipientField = require("BetterChat/UI/RecipientField")
 local ListPopup = require("BetterChat/UI/ListPopup")
 local WordKeys = require("BetterChat/UI/WordKeys")
+local Toast = require("BetterChat/UI/Toast")
+local Conversations = require("BetterChat/UI/Conversations")
+local Press = require("BetterChat/UI/Press")
 local Draw = require("BetterChat/UI/Draw")
 local Navigation = require("BetterChat/Navigation")
 local Layout = require("BetterChat/Layout")
@@ -363,6 +366,55 @@ function Composer.guard()
 		if native:isFocused() then
 			native:unfocus()
 		end
+	end
+end
+
+-- A left click outside the chat hands the keyboard back to the game, wherever it
+-- lands (see Navigation.releasesOnClick). Called on every update of the chat,
+-- where the game handles the mouse (a quick click on a panel can fall between
+-- two draws). A press is decided at the next update, after every element had
+-- its turn to claim it. The draft is kept.
+local buttonWasDown = false
+local pending = nil
+
+local function inside(el, x, y)
+	local ax, ay = el:getAbsoluteX(), el:getAbsoluteY()
+	return x >= ax and y >= ay and x < ax + el:getWidth() and y < ay + el:getHeight()
+end
+
+function Composer.clickAway()
+	local down = isMouseButtonDown(0)
+	local pressedNow = isMouseButtonPressed(0) or (down and not buttonWasDown)
+	buttonWasDown = down
+	local s = state
+	if pending then
+		local p = pending
+		pending = nil
+		local claimed = Press.take()
+		if
+			s
+			and ISChat.focused
+			and Navigation.releasesOnClick({
+				focused = true,
+				pressed = true,
+				overChat = p.overChat,
+				overOwn = claimed or p.overOwn,
+				menuOpen = p.onMenu,
+			})
+		then
+			s.chat:unfocus()
+		end
+	end
+	if pressedNow and s and ISChat.focused then
+		local x, y = getMouseX(), getMouseY()
+		pending = {
+			overChat = inside(s.chat, x, y),
+			overOwn = ListPopup.pointerOver() or Toast.pointerOver() or Conversations.pointerOver(),
+			onMenu = Press.onChatMenu(x, y),
+		}
+	elseif not pending then
+		-- No press to decide: a claim left from another one speaks for nothing.
+		Press.take()
 	end
 end
 
@@ -947,6 +999,13 @@ function Composer.attach(chat, mode)
 	chat.render = function(self)
 		render(self)
 		Composer.renderStatus()
+	end
+	local update = chat.update
+	chat.update = function(self, ...)
+		if update then
+			update(self, ...)
+		end
+		Composer.clickAway()
 	end
 
 	if not listening then

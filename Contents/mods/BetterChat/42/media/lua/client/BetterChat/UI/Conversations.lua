@@ -7,6 +7,7 @@ require("ISUI/ISCollapsableWindow")
 local Theme = require("BetterChat/UI/Theme")
 local Draw = require("BetterChat/UI/Draw")
 local Port = require("BetterChat/UI/Port")
+local Press = require("BetterChat/UI/Press")
 
 local Conversations = ISCollapsableWindow:derive("BCConversations")
 
@@ -64,6 +65,7 @@ function Conversations:onMouseMoveOutside(dx, dy)
 end
 
 function Conversations:onMouseDown(x, y)
+	Press.claim()
 	if y <= self:titleBarHeight() then
 		return ISCollapsableWindow.onMouseDown(self, x, y)
 	end
@@ -161,6 +163,16 @@ function Conversations.hide()
 		instance:setVisible(false)
 		instance:removeFromUIManager()
 	end
+end
+
+-- Whether the pointer is on the open conversations window (it is the chat's own).
+function Conversations.pointerOver()
+	if not instance or not instance:getIsVisible() then
+		return false
+	end
+	local x, y = getMouseX(), getMouseY()
+	local ax, ay = instance:getAbsoluteX(), instance:getAbsoluteY()
+	return x >= ax and y >= ay and x < ax + instance:getWidth() and y < ay + instance:getHeight()
 end
 
 function Conversations.toggle()

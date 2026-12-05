@@ -75,4 +75,16 @@ function N.letter(streams, current, char)
 	return matches[1]
 end
 
+-- Whether a left click hands the keyboard back to the game. The game itself
+-- lets go of the chat only for a click on open ground: a click on any of its
+-- panels (inventory, hotbar, another window) leaves the chat holding the keys,
+-- so the player cannot move. `t` is { focused (the chat has the keyboard),
+-- pressed (the left button went down this frame), overChat (the pointer is on
+-- the chat window), overOwn (on one of the chat's own menus or windows: they
+-- take the click themselves), menuOpen (a context menu is open: the click picks
+-- from it) }.
+function N.releasesOnClick(t)
+	return t.focused == true and t.pressed == true and not t.overChat and not t.overOwn and not t.menuOpen
+end
+
 return N

@@ -6,8 +6,12 @@
 require("ISUI/ISPanel")
 local Theme = require("BetterChat/UI/Theme")
 local Draw = require("BetterChat/UI/Draw")
+local Press = require("BetterChat/UI/Press")
 
 local ListPopup = ISPanel:derive("BCListPopup")
+
+-- The popups open now, so a click on one is known to be the chat's own.
+local opened = {}
 
 local PAD_X = 8
 local PAD_Y = 3
@@ -163,6 +167,25 @@ function ListPopup:openAt(ax, ay, _aw, ah, preferUp)
 	self:setAlwaysOnTop(true)
 	self:bringToTop()
 	self:ensureVisible()
+	opened[self] = true
+end
+
+-- Whether the pointer is on any open popup.
+function ListPopup.pointerOver()
+	for popup in pairs(opened) do
+		if not popup:isOpen() then
+			opened[popup] = nil
+		elseif popup:isPointInside(getMouseX(), getMouseY()) then
+			return true
+		end
+	end
+	return false
+end
+
+-- Whether the screen point (x, y) is inside this element.
+function ListPopup:isPointInside(x, y)
+	local ax, ay = self:getAbsoluteX(), self:getAbsoluteY()
+	return x >= ax and y >= ay and x < ax + self:getWidth() and y < ay + self:getHeight()
 end
 
 function ListPopup:isOpen()
@@ -175,6 +198,7 @@ function ListPopup:close()
 	end
 	self:setVisible(false)
 	self:removeFromUIManager()
+	opened[self] = nil
 	if self.onClose then
 		self.onClose()
 	end
@@ -242,6 +266,7 @@ function ListPopup:onMouseMoveOutside(_dx, _dy)
 end
 
 function ListPopup:onMouseDown(_x, y)
+	Press.claim()
 	local i = self:rowAt(y)
 	if i ~= 0 then
 		if pickable(self.rows[i]) then

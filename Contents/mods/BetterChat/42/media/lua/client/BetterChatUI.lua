@@ -15,6 +15,7 @@ local Scroll = require("BetterChat/UI/Scroll")
 local StreamTabs = require("BetterChat/UI/StreamTabs")
 local Port = require("BetterChat/UI/Port")
 local GearMenu = require("BetterChat/UI/GearMenu")
+local Press = require("BetterChat/UI/Press")
 
 local UI = { attachedTo = nil, cursor = 0 }
 BetterChatUI = UI
@@ -197,6 +198,7 @@ local function extendGearMenu()
 		local menu = getPlayerContextMenu(0)
 		if menu and menu.addOption then
 			GearMenu.extend(menu, Conversations.toggle)
+			Press.openedMenu(menu)
 		end
 	end
 end

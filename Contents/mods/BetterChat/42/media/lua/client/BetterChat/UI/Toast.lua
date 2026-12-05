@@ -4,6 +4,7 @@
 require("ISUI/ISPanel")
 local Theme = require("BetterChat/UI/Theme")
 local Draw = require("BetterChat/UI/Draw")
+local Press = require("BetterChat/UI/Press")
 
 local Toast = ISPanel:derive("BCToast")
 
@@ -97,6 +98,7 @@ function Toast:prerender()
 end
 
 function Toast:onMouseDown(_x, _y)
+	Press.claim()
 	local click = self.spec.onClick
 	Toast.dismiss(self)
 	if click then
@@ -151,6 +153,22 @@ function Toast.dismiss(toast)
 	toast:setVisible(false)
 	toast:removeFromUIManager()
 	relayout()
+end
+
+local function inside(el, x, y)
+	local ax, ay = el:getAbsoluteX(), el:getAbsoluteY()
+	return x >= ax and y >= ay and x < ax + el:getWidth() and y < ay + el:getHeight()
+end
+
+-- Whether the pointer is on a toast (a click on one opens the chat).
+function Toast.pointerOver()
+	local x, y = getMouseX(), getMouseY()
+	for _, toast in ipairs(stack) do
+		if inside(toast, x, y) then
+			return true
+		end
+	end
+	return false
 end
 
 function Toast.clear()

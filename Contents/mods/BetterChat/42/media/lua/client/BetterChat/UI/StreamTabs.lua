@@ -26,6 +26,7 @@
 -- something changed.
 require("ISUI/ISPanel")
 require("ISUI/ISContextMenu")
+local Press = require("BetterChat/UI/Press")
 local Theme = require("BetterChat/UI/Theme")
 local Draw = require("BetterChat/UI/Draw")
 local Port = require("BetterChat/UI/Port")
@@ -404,6 +405,7 @@ function StreamTabs.menu(id, x, y)
 		return
 	end
 	local context = ISContextMenu.get(0, x, y)
+	Press.openedMenu(context)
 	-- After a choice the keyboard goes back to the chat's boxes, as after a left click on a tab.
 	local function option(name, enabled, fn, arg)
 		local o = context:addOption(name, arg, function(value)
